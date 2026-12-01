@@ -73,11 +73,8 @@ export function LeadsPage() {
   return (
     <>
       <div className="page-header">
-        <div>
-          <h1>Leads</h1>
-          <p>Every contact and opportunity in one place.</p>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <h1>Leads</h1>
+        <div className="header-actions">
           <button className="btn" onClick={() => leads && exportCsv(leads)} disabled={!leads?.length}>
             <Download size={15} aria-hidden /> Export CSV
           </button>
@@ -91,7 +88,7 @@ export function LeadsPage() {
           <input
             className="input"
             type="search"
-            placeholder="Search name, email, company, phone…"
+            placeholder="Search by name, email or company"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             aria-label="Search leads"
@@ -158,13 +155,13 @@ export function LeadsPage() {
           </table>
         </div>
         {isLoading && <div className="loading">Loading leads…</div>}
-        {isError && <div className="empty">Could not load leads. Is the API server running?</div>}
+        {isError && <div className="empty">Leads couldn't be loaded. Check that the server is running, then refresh.</div>}
         {leads && leads.length === 0 && (
           <div className="empty">{hasFilters ? 'No leads match these filters.' : 'No leads yet. Create your first one.'}</div>
         )}
         {leads && leads.length > 0 && (
           <div className="table-footer num">
-            {fmtNumber(leads.length)} {leads.length === 1 ? 'lead' : 'leads'} · {fmtCurrency(totalValue)} total value
+            {fmtNumber(leads.length)} {leads.length === 1 ? 'lead' : 'leads'}, worth {fmtCurrency(totalValue)} in total
           </div>
         )}
       </div>

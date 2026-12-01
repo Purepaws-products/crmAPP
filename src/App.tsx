@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { BarChart3, KanbanSquare, TrendingUp, Users } from 'lucide-react';
+import { BarChart3, KanbanSquare, Sprout, Users } from 'lucide-react';
 import { LeadsPage } from './pages/LeadsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
@@ -22,7 +22,7 @@ export function App() {
         <aside className="sidebar" aria-label="Main navigation">
           <div className="brand">
             <span className="brand-mark" aria-hidden>
-              <TrendingUp size={16} />
+              <Sprout size={16} />
             </span>
             CRM
           </div>
@@ -32,7 +32,6 @@ export function App() {
               {label}
             </NavLink>
           ))}
-          <div className="sidebar-footer subtle">v1.0</div>
         </aside>
         <main className="main">
           <Routes>

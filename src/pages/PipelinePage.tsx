@@ -44,8 +44,8 @@ export function PipelinePage() {
     update.mutate(
       { id: lead.id, patch: { stage } },
       {
-        onSuccess: () => toast(`${lead.first_name} ${lead.last_name} → ${STAGE_LABELS[stage]}`),
-        onError: () => toast('Could not move lead. Please try again.'),
+        onSuccess: () => toast(`Moved ${lead.first_name} ${lead.last_name} to ${STAGE_LABELS[stage]}`),
+        onError: () => toast("Couldn't move the lead. Check your connection and try again."),
       },
     );
   };
@@ -64,9 +64,11 @@ export function PipelinePage() {
       <div className="page-header">
         <div>
           <h1>Pipeline</h1>
-          <p className="num">
-            {open.length} open deals · {fmtCurrency(openValue)} in pipeline · {fmtCurrency(weighted)} weighted
-          </p>
+          <div className="stat-group num">
+            <div><span className="stat-value">{open.length}</span><span className="stat-label">Open deals</span></div>
+            <div><span className="stat-value">{fmtCurrency(openValue)}</span><span className="stat-label">In pipeline</span></div>
+            <div><span className="stat-value">{fmtCurrency(weighted)}</span><span className="stat-label">Weighted by stage</span></div>
+          </div>
         </div>
         <NewLeadButton />
       </div>
@@ -92,11 +94,11 @@ export function PipelinePage() {
           Show won &amp; lost
         </label>
         <span className="spacer" />
-        <span className="subtle">Drag cards between columns to change stage</span>
+        <span className="subtle">Drag a card to another column to change its stage</span>
       </div>
 
       {isLoading && <div className="loading">Loading pipeline…</div>}
-      {isError && <div className="empty">Could not load the pipeline. Is the API server running?</div>}
+      {isError && <div className="empty">The pipeline couldn't be loaded. Check that the server is running, then refresh.</div>}
 
       {leads && (
         <div className="board">
@@ -118,6 +120,7 @@ export function PipelinePage() {
             >
               <header className="column-header">
                 <div className="column-title">
+                  <span className="stage-swatch" aria-hidden />
                   <span>{STAGE_LABELS[stage]}</span>
                   <span className="column-count num">{items.length}</span>
                 </div>

@@ -11,11 +11,12 @@ import {
   fmtPercent,
   fmtRelative,
 } from '../format.ts';
-import { Owner, stageColor } from '../components/StageBadge.tsx';
-import { ACTIVITY_ICONS, useOpenLead } from '../components/LeadDrawer.tsx';
+import { Owner, StageBadge, stageColor } from '../components/StageBadge.tsx';
+import { ACTIVITY_ICONS, ACTIVITY_LABELS, useOpenLead } from '../components/LeadDrawer.tsx';
 
-const SERIES_1 = '#257de0'; // categorical slot 1 (blue)
-const AXIS = { fill: '#5c6370', fontSize: 12 };
+const SERIES_1 = '#3b6b4c'; // moss: the single data series colour
+const AXIS = { fill: '#5f6b63', fontSize: 12 };
+const GRID = '#e6ebe3';
 
 export function AnalyticsPage() {
   const { data, isLoading, isError } = useAnalytics();
@@ -23,13 +24,10 @@ export function AnalyticsPage() {
   return (
     <>
       <div className="page-header">
-        <div>
-          <h1>Analytics</h1>
-          <p>How the whole pipeline is performing, across every lead and rep.</p>
-        </div>
+        <h1>Analytics</h1>
       </div>
-      {isLoading && <div className="loading">Crunching numbers…</div>}
-      {isError && <div className="empty">Could not load analytics. Is the API server running?</div>}
+      {isLoading && <div className="loading">Loading analytics…</div>}
+      {isError && <div className="empty">Analytics couldn't be loaded. Check that the server is running, then refresh.</div>}
       {data && <Dashboard data={data} />}
     </>
   );
@@ -43,33 +41,41 @@ function Dashboard({ data }: { data: Analytics }) {
 
   return (
     <>
+      <section className="hero" aria-label="Revenue summary">
+        <div>
+          <div className="hero-label">Revenue won to date</div>
+          <div className="hero-value num">{fmtCurrency(totals.wonRevenue)}</div>
+          <div className="hero-sub">
+            From <strong className="num">{fmtNumber(totals.wonCount)}</strong> closed deals, with a{' '}
+            <strong className="num">{fmtPercent(totals.winRate)}</strong> win rate on everything that closed.
+          </div>
+        </div>
+      </section>
+
       <div className="kpis">
         <Kpi
-          label="Total leads"
-          value={fmtNumber(totals.leads)}
+          label="Open pipeline"
+          value={fmtCurrency(totals.openPipelineValue)}
+          sub={`${totals.openLeads} open deals`}
+        />
+        <Kpi label="Weighted pipeline" value={fmtCurrency(totals.weightedPipelineValue)} sub="Adjusted for stage odds" />
+        <Kpi
+          label="New leads, last 30 days"
+          value={fmtNumber(totals.newLast30Days)}
           sub={
-            <>
-              {fmtNumber(totals.newLast30Days)} new in last 30 days{' '}
-              {delta !== 0 && (
-                <span className={delta > 0 ? 'up' : 'down'}>
-                  ({delta > 0 ? '+' : ''}{delta} vs prior 30)
-                </span>
-              )}
-            </>
+            delta === 0 ? 'Same as the 30 days before' : (
+              <span className={delta > 0 ? 'up' : 'down'}>
+                {delta > 0 ? '+' : ''}{delta} on the 30 days before
+              </span>
+            )
           }
         />
+        <Kpi label="Total leads" value={fmtNumber(totals.leads)} sub={`${totals.lostCount} lost so far`} />
+        <Kpi label="Average deal" value={totals.avgDealSize == null ? '–' : fmtCurrency(Math.round(totals.avgDealSize))} sub="Across won deals" />
         <Kpi
-          label="Open pipeline"
-          value={fmtCompactCurrency(totals.openPipelineValue)}
-          sub={`${totals.openLeads} open deals · ${fmtCompactCurrency(totals.weightedPipelineValue)} weighted`}
-        />
-        <Kpi label="Revenue won" value={fmtCompactCurrency(totals.wonRevenue)} sub={`${totals.wonCount} deals closed won`} />
-        <Kpi label="Win rate" value={fmtPercent(totals.winRate)} sub={`${totals.wonCount} won · ${totals.lostCount} lost`} />
-        <Kpi label="Avg. deal size" value={totals.avgDealSize == null ? '–' : fmtCompactCurrency(totals.avgDealSize)} sub="Closed-won deals" />
-        <Kpi
-          label="Avg. time to close"
+          label="Time to close"
           value={totals.avgDaysToClose == null ? '–' : `${Math.round(totals.avgDaysToClose)} days`}
-          sub="Created → won"
+          sub="From created to won"
         />
       </div>
 
@@ -148,13 +154,16 @@ function Dashboard({ data }: { data: Analytics }) {
                 const Icon = ACTIVITY_ICONS[a.type] ?? MessageSquare;
                 return (
                   <li key={a.id}>
-                    <span className="feed-icon" aria-hidden><Icon size={14} /></span>
+                    <span className="feed-icon" title={ACTIVITY_LABELS[a.type]}>
+                      <Icon size={14} aria-hidden />
+                      <span className="sr-only">{ACTIVITY_LABELS[a.type]}</span>
+                    </span>
                     <div style={{ minWidth: 0 }}>
                       <div className="feed-text">
                         <a href={`?lead=${a.lead_id}`} onClick={(e) => { e.preventDefault(); openLead(a.lead_id); }}>
                           {a.lead_name}
-                        </a>{' '}
-                        <span className="muted">· {a.company}</span>
+                        </a>
+                        <span className="muted">, {a.company}</span>
                       </div>
                       <div className="feed-text muted">{a.description}</div>
                       <div className="subtle">{fmtRelative(a.created_at)}</div>
@@ -172,7 +181,7 @@ function Dashboard({ data }: { data: Analytics }) {
 
 function Kpi({ label, value, sub }: { label: string; value: string; sub?: ReactNode }) {
   return (
-    <div className="card kpi">
+    <div className="kpi">
       <div className="kpi-label">{label}</div>
       <div className="kpi-value num">{value}</div>
       {sub && <div className="kpi-sub">{sub}</div>}
@@ -243,8 +252,8 @@ function MonthlyBar({
   return (
     <ResponsiveContainer width="100%" height="100%">
       <BarChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barCategoryGap="22%">
-        <CartesianGrid vertical={false} stroke="#eceef2" />
-        <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: '#cfd4dc' }} tick={AXIS} />
+        <CartesianGrid vertical={false} stroke={GRID} />
+        <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: '#c9d2c6' }} tick={AXIS} />
         <YAxis
           tickLine={false}
           axisLine={false}
@@ -253,7 +262,7 @@ function MonthlyBar({
           tickFormatter={(v: number) => axisFormat(v)}
           allowDecimals={false}
         />
-        <Tooltip cursor={{ fill: 'rgb(37 125 224 / 8%)' }} content={<ChartTooltip format={format} />} />
+        <Tooltip cursor={{ fill: 'rgb(59 107 76 / 8%)' }} content={<ChartTooltip format={format} />} />
         <Bar dataKey={dataKey} fill={SERIES_1} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
       </BarChart>
     </ResponsiveContainer>
@@ -271,15 +280,14 @@ function Funnel({ data }: { data: Analytics }) {
           <div className="bar-track" style={{ borderRadius: 4 }}>
             <div className="funnel-bar" style={{ width: `${(r.value / max) * 100}%`, background: stageColor(r.stage) }} />
           </div>
-          <span className="funnel-val num">
-            <strong style={{ color: 'var(--text)' }}>{fmtCompactCurrency(r.value)}</strong> · {r.count} deals
-          </span>
+          <span className="funnel-val num">{fmtCompactCurrency(r.value)}</span>
+          <span className="funnel-count num">{r.count} {r.count === 1 ? 'deal' : 'deals'}</span>
         </div>
       ))}
-      <p className="subtle" style={{ marginTop: 4 }}>
-        Won: {data.byStage.find((s) => s.stage === 'won')?.count ?? 0} deals ·
-        Lost: {data.byStage.find((s) => s.stage === 'lost')?.count ?? 0} deals
-      </p>
+      <div className="funnel-foot num">
+        <span><StageBadge stage="won" /> {data.byStage.find((s) => s.stage === 'won')?.count ?? 0} deals</span>
+        <span><StageBadge stage="lost" /> {data.byStage.find((s) => s.stage === 'lost')?.count ?? 0} deals</span>
+      </div>
     </div>
   );
 }

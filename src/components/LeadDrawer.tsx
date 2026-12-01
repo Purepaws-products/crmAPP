@@ -25,6 +25,15 @@ import { LeadForm, leadToInput } from './LeadForm.tsx';
 import { Owner, StageBadge, stageColor } from './StageBadge.tsx';
 import { useToast } from './Toast.tsx';
 
+export const ACTIVITY_LABELS: Record<ActivityType, string> = {
+  note: 'Note',
+  call: 'Call',
+  email: 'Email',
+  meeting: 'Meeting',
+  stage_change: 'Stage change',
+  created: 'Created',
+};
+
 export const ACTIVITY_ICONS: Record<ActivityType, typeof Mail> = {
   note: StickyNote,
   call: Phone,
@@ -136,10 +145,9 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <h2>{name}</h2>
           <p className="muted">
-            {lead.title ? `${lead.title} · ` : ''}
-            {lead.company}
+            {lead.title ? `${lead.title} at ${lead.company}` : lead.company}
           </p>
-          <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center' }}>
             <StageBadge stage={lead.stage} />
             <span className="num" style={{ fontWeight: 650 }}>{fmtCurrency(lead.value)}</span>
           </div>
@@ -200,11 +208,14 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
               const Icon = ACTIVITY_ICONS[a.type] ?? MessageSquare;
               return (
                 <li key={a.id}>
-                  <span className="feed-icon" aria-hidden><Icon size={14} /></span>
+                  <span className="feed-icon" title={ACTIVITY_LABELS[a.type]}>
+                    <Icon size={14} aria-hidden />
+                    <span className="sr-only">{ACTIVITY_LABELS[a.type]}</span>
+                  </span>
                   <div>
                     <div className="feed-text">{a.description}</div>
                     <div className="t-time" title={new Date(a.created_at).toLocaleString()}>
-                      {a.type.replace('_', ' ')} · {fmtRelative(a.created_at)}
+                      {fmtRelative(a.created_at)}
                     </div>
                   </div>
                 </li>
