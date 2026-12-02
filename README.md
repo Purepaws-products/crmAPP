@@ -52,17 +52,17 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `PORT`          | `3001`           | Port the server listens on |
 | `DATABASE_PATH` | `./data/crm.db`  | SQLite database file |
 | `SEED_ON_EMPTY` | `true`           | Load mock data when the database is empty. Set to `false` for a clean production start. |
-|   | (none)           | Team password. When set, everyone must sign in. **Set this before the app is reachable on the internet.** |
-| | derived          | Random string used to sign session cookies. Changing it signs everyone out. |
-|       | store /   | Currency code for showing money. Defaults to the online store's currency once synced. |
-|        | (none)           | WooCommerce store URL, e.g. . |
-|  /  | (none) | WooCommerce REST API key with **Read** access. |
-|  |  | Owner given to newly imported store customers. |
-|  |           | How often the store is synced automatically. |
+| `APP_PASSWORD`  | (none)           | Team password. When set, everyone must sign in. **Set this before the app is reachable on the internet.** |
+| `SESSION_SECRET`| derived          | Random string used to sign session cookies. Changing it signs everyone out. |
+| `CURRENCY`      | store, else `USD`| Currency code for showing money. Defaults to the online store's currency once synced. |
+| `WOO_URL`       | (none)           | WooCommerce store URL, e.g. `https://example.com`. |
+| `WOO_CONSUMER_KEY` / `WOO_CONSUMER_SECRET` | (none) | WooCommerce REST API key with **Read** access. |
+| `WOO_DEFAULT_OWNER` | `Unassigned` | Owner given to newly imported store customers. |
+| `WOO_SYNC_MINUTES`  | `60`         | How often the store is synced automatically. |
 
 ### Online store (WooCommerce) sync
 
-With the  variables set, the CRM imports store customers (registered and guest checkouts) as leads with source **Online store**, matched by email. Each order appears on the customer's timeline; paid orders (processing/completed) set the lead's value to lifetime spend and move it to **Won**. Syncs run hourly and from the **Sync now** button on the Leads page. They never create duplicates and never overwrite owner, stage or notes edited in the CRM. Customer import is refused until  is set.
+With the `WOO_*` variables set, the CRM imports store customers (registered and guest checkouts) as leads with source **Online store**, matched by email. Each order appears on the customer's timeline; paid orders (processing/completed) set the lead's value to lifetime spend and move it to **Won**. Syncs run hourly and from the **Sync now** button on the Leads page. They never create duplicates and never overwrite owner, stage or notes edited in the CRM. Customer import is refused until `APP_PASSWORD` is set.
 
 ## Deploying
 
