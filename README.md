@@ -52,13 +52,24 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `PORT`          | `3001`           | Port the server listens on |
 | `DATABASE_PATH` | `./data/crm.db`  | SQLite database file |
 | `SEED_ON_EMPTY` | `true`           | Load mock data when the database is empty. Set to `false` for a clean production start. |
+|   | (none)           | Team password. When set, everyone must sign in. **Set this before the app is reachable on the internet.** |
+| | derived          | Random string used to sign session cookies. Changing it signs everyone out. |
+|       | store /   | Currency code for showing money. Defaults to the online store's currency once synced. |
+|        | (none)           | WooCommerce store URL, e.g. . |
+|  /  | (none) | WooCommerce REST API key with **Read** access. |
+|  |  | Owner given to newly imported store customers. |
+|  |           | How often the store is synced automatically. |
+
+### Online store (WooCommerce) sync
+
+With the  variables set, the CRM imports store customers (registered and guest checkouts) as leads with source **Online store**, matched by email. Each order appears on the customer's timeline; paid orders (processing/completed) set the lead's value to lifetime spend and move it to **Won**. Syncs run hourly and from the **Sync now** button on the Leads page. They never create duplicates and never overwrite owner, stage or notes edited in the CRM. Customer import is refused until  is set.
 
 ## Deploying
 
 The app is a single Node process: `npm ci && npm run build && npm start`.
 Any host that runs Node and offers a **persistent disk** for the SQLite file works (Render, Railway, Fly.io, a VPS). Point `DATABASE_PATH` at the persistent volume and set `SEED_ON_EMPTY=false` before going live with real data.
 
-Before exposing it on the public internet, add authentication. The API currently has no login, so anyone with the URL could read or change data.
+Set `APP_PASSWORD` before exposing it on the internet; without it anyone with the URL can read and change data.
 
 ## API
 
