@@ -1,10 +1,20 @@
-const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
-const compactCurrency = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  notation: 'compact',
-  maximumFractionDigits: 1,
-});
+// Money is shown in the store's currency (from /api/meta). setCurrency swaps the formatters.
+let currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+let compactCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
+let currentCode = 'USD';
+
+export function setCurrency(code: string) {
+  if (!code || code === currentCode) return;
+  try {
+    // en-IN groups rupees the Indian way (1,00,000); other currencies use en-US grouping.
+    const locale = code === 'INR' ? 'en-IN' : 'en-US';
+    currency = new Intl.NumberFormat(locale, { style: 'currency', currency: code, maximumFractionDigits: 0 });
+    compactCurrency = new Intl.NumberFormat(locale, { style: 'currency', currency: code, notation: 'compact', maximumFractionDigits: 1 });
+    currentCode = code;
+  } catch {
+    // Unknown currency code: keep the previous formatters.
+  }
+}
 const number = new Intl.NumberFormat('en-US');
 const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const monthFmt = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' });

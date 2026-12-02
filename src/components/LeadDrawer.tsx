@@ -7,6 +7,7 @@ import {
   MessageSquare,
   Pencil,
   Phone,
+  ShoppingBag,
   Sparkles,
   StickyNote,
   Trash2,
@@ -32,6 +33,7 @@ export const ACTIVITY_LABELS: Record<ActivityType, string> = {
   meeting: 'Meeting',
   stage_change: 'Stage change',
   created: 'Created',
+  order: 'Store order',
 };
 
 export const ACTIVITY_ICONS: Record<ActivityType, typeof Mail> = {
@@ -41,6 +43,7 @@ export const ACTIVITY_ICONS: Record<ActivityType, typeof Mail> = {
   meeting: Calendar,
   stage_change: ArrowRightLeft,
   created: Sparkles,
+  order: ShoppingBag,
 };
 
 /** Open the lead drawer from anywhere. The lead id lives in the URL (?lead=12) so it is linkable. */
@@ -186,7 +189,17 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
             <div><dt>Email</dt><dd><a href={`mailto:${lead.email}`}>{lead.email}</a></dd></div>
             <div><dt>Phone</dt><dd>{lead.phone ? <a href={`tel:${lead.phone}`}>{lead.phone}</a> : '–'}</dd></div>
             <div><dt>Owner</dt><dd><Owner name={lead.owner} /></dd></div>
-            <div><dt>Source</dt><dd>{SOURCE_LABELS[lead.source]}</dd></div>
+            <div><dt>Source</dt><dd>{SOURCE_LABELS[lead.source] ?? lead.source}</dd></div>
+            {lead.external_source === 'woocommerce' && (
+              <div>
+                <dt>Store orders</dt>
+                <dd>
+                  {lead.orders_count === 0
+                    ? 'No paid orders yet'
+                    : `${lead.orders_count} paid, last on ${fmtDate(lead.last_order_at)}`}
+                </dd>
+              </div>
+            )}
             <div><dt>Expected close</dt><dd>{fmtDate(lead.expected_close_date)}</dd></div>
             <div><dt>Created</dt><dd>{fmtDate(lead.created_at)}</dd></div>
             {lead.closed_at && <div><dt>Closed</dt><dd>{fmtDate(lead.closed_at)}</dd></div>}

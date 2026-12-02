@@ -2,7 +2,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { Db } from './db.ts';
+import { getSetting, type Db } from './db.ts';
+import { authConfigFromEnv, authRoutes, requireAuth, type AuthConfig } from './auth.ts';
+import { runSync, syncStatus, type Fetcher, type WooConfig } from './woocommerce.ts';
 import { computeAnalytics } from './analytics.ts';
 import {
   SORT_COLUMNS,
@@ -90,9 +92,27 @@ const parseId = (req: Request) => {
 
 // ---------- app ----------
 
-export function createApp(db: Db, opts: { staticDir?: string } = {}) {
+export interface AppOptions {
+  staticDir?: string;
+  auth?: AuthConfig;
+  woo?: WooConfig | null;
+  /** Test hook: replaces the HTTP client used to reach the store. */
+  wooFetcher?: Fetcher;
+  /** Require a team password before importing customer data. On unless ALLOW_SYNC_WITHOUT_PASSWORD=true. */
+  requirePasswordForSync?: boolean;
+}
+
+export function createApp(db: Db, opts: AppOptions = {}) {
+  const auth = opts.auth ?? authConfigFromEnv();
+  const woo = opts.woo ?? null;
+  const syncBlocked =
+    (opts.requirePasswordForSync ?? process.env.ALLOW_SYNC_WITHOUT_PASSWORD !== 'true') && !auth.password
+      ? 'Set a team password (APP_PASSWORD) before importing customer data.'
+      : null;
+
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1); // behind Hostinger's proxy: needed for secure cookies and client IPs
   app.use(express.json({ limit: '100kb' }));
 
   const api = express.Router();
@@ -101,8 +121,32 @@ export function createApp(db: Db, opts: { staticDir?: string } = {}) {
     res.json({ ok: true });
   });
 
+  const authHandlers = authRoutes(auth);
+  api.get('/auth/me', authHandlers.me);
+  api.post('/auth/login', authHandlers.login);
+  api.post('/auth/logout', authHandlers.logout);
+
+  // Everything below needs a signed-in session when a password is configured.
+  api.use(requireAuth(auth));
+
   api.get('/meta', (_req, res) => {
-    res.json({ stages: STAGES, sources: SOURCES, owners: listOwners(db) });
+    res.json({
+      stages: STAGES,
+      sources: SOURCES,
+      owners: listOwners(db),
+      currency: process.env.CURRENCY || getSetting(db, 'currency') || 'USD',
+    });
+  });
+
+  api.get('/integrations/woocommerce', (_req, res) => {
+    res.json(syncStatus(db, woo, syncBlocked));
+  });
+
+  api.post('/integrations/woocommerce/sync', async (_req, res) => {
+    if (!woo) throw new HttpError(400, 'The online store is not connected. Set WOO_URL, WOO_CONSUMER_KEY and WOO_CONSUMER_SECRET.');
+    if (syncBlocked) throw new HttpError(403, syncBlocked);
+    await runSync(db, woo, opts.wooFetcher);
+    res.json(syncStatus(db, woo, syncBlocked));
   });
 
   api.get('/leads', (req, res) => {

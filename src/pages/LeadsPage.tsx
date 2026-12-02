@@ -5,6 +5,7 @@ import { useLeads, useMeta, type LeadFilters } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { Owner, StageBadge } from '../components/StageBadge.tsx';
 import { NewLeadButton } from '../components/NewLeadButton.tsx';
+import { StoreSync } from '../components/StoreSync.tsx';
 import { useOpenLead } from '../components/LeadDrawer.tsx';
 
 type SortKey = 'last_name' | 'company' | 'stage' | 'value' | 'owner' | 'created_at';
@@ -81,6 +82,8 @@ export function LeadsPage() {
           <NewLeadButton />
         </div>
       </div>
+
+      <StoreSync />
 
       <div className="toolbar">
         <div className="search">

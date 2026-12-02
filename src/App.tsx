@@ -1,10 +1,14 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { BarChart3, KanbanSquare, Sprout, Users } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { BarChart3, KanbanSquare, LogOut, Sprout, Users } from 'lucide-react';
 import { LeadsPage } from './pages/LeadsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
+import { LoginPage } from './pages/LoginPage.tsx';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { ToastProvider } from './components/Toast.tsx';
+import { useAuth, useLogout, useMeta } from './api.ts';
+import { setCurrency } from './format.ts';
 
 // Charts are heavy, so the analytics page is loaded on demand.
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
@@ -16,6 +20,28 @@ const NAV = [
 ];
 
 export function App() {
+  const qc = useQueryClient();
+  const { data: auth, isLoading, isError } = useAuth();
+
+  // Any API call that comes back 401 (e.g. an expired session) sends the user to sign in.
+  useEffect(() => {
+    const onUnauthorized = () => qc.invalidateQueries({ queryKey: ['auth'] });
+    window.addEventListener('crm:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('crm:unauthorized', onUnauthorized);
+  }, [qc]);
+
+  if (isLoading) return <div className="loading">Loading…</div>;
+  if (isError) return <div className="empty">The CRM server can't be reached. Check your connection, then refresh.</div>;
+  if (auth?.required && !auth.authenticated) return <LoginPage />;
+  return <Workspace showSignOut={!!auth?.required} />;
+}
+
+function Workspace({ showSignOut }: { showSignOut: boolean }) {
+  const { data: meta } = useMeta();
+  const logout = useLogout();
+  if (!meta) return <div className="loading">Loading…</div>;
+  setCurrency(meta.currency); // before anything renders money
+
   return (
     <ToastProvider>
       <div className="shell">
@@ -32,6 +58,12 @@ export function App() {
               {label}
             </NavLink>
           ))}
+          {showSignOut && (
+            <button className="nav-link sign-out" onClick={() => logout.mutate()} disabled={logout.isPending}>
+              <LogOut size={17} aria-hidden />
+              Sign out
+            </button>
+          )}
         </aside>
         <main className="main">
           <Routes>

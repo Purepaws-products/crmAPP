@@ -275,3 +275,28 @@ table.table { width: 100%; border-collapse: collapse; }
   .form-grid, .detail-grid { grid-template-columns: 1fr; }
   .kpi { border-left: none; border-top: 1px solid var(--line); }
 }
+
+/* ---------- sign-in ---------- */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.login-sheet {
+  width: min(380px, 100%); background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-sheet);
+  padding: 32px 28px 28px; display: flex; flex-direction: column; gap: 16px;
+}
+.login-sheet .brand-mark { width: 36px; height: 36px; }
+.login-sheet h1 { font-size: 24px; font-weight: 450; letter-spacing: -0.02em; }
+.login-sheet .muted { margin-top: -10px; }
+.login-sheet .btn { height: 40px; }
+.sign-out { margin-top: auto; border: none; background: none; cursor: pointer; text-align: left; width: 100%; }
+
+/* ---------- online store sync ---------- */
+.store-sync {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; margin-bottom: 14px;
+  background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-control); font-size: 13.5px;
+}
+.store-sync > svg { color: var(--moss); flex-shrink: 0; }
+.store-sync > span { flex: 1; min-width: 0; }
+.store-sync.failed { border-color: #edc9c5; background: var(--danger-soft); }
+.store-sync.failed > svg { color: var(--danger); }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 800px) { .sign-out { margin-top: 0; width: auto; } }

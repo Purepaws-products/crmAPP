@@ -27,11 +27,12 @@ export const STAGE_PROBABILITY: Record<Stage, number> = {
   lost: 0,
 };
 
-export const SOURCES = ['website', 'referral', 'linkedin', 'cold_outreach', 'event', 'advertising'] as const;
+export const SOURCES = ['website', 'online_store', 'referral', 'linkedin', 'cold_outreach', 'event', 'advertising'] as const;
 export type Source = (typeof SOURCES)[number];
 
 export const SOURCE_LABELS: Record<Source, string> = {
   website: 'Website',
+  online_store: 'Online store',
   referral: 'Referral',
   linkedin: 'LinkedIn',
   cold_outreach: 'Cold outreach',
@@ -39,7 +40,7 @@ export const SOURCE_LABELS: Record<Source, string> = {
   advertising: 'Advertising',
 };
 
-export const ACTIVITY_TYPES = ['note', 'call', 'email', 'meeting', 'stage_change', 'created'] as const;
+export const ACTIVITY_TYPES = ['note', 'call', 'email', 'meeting', 'stage_change', 'created', 'order'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 
 /** Activity types a user can log by hand (the rest are written by the system). */
@@ -63,6 +64,12 @@ export interface Lead {
   updated_at: string;
   stage_changed_at: string;
   closed_at: string | null;
+  /** Set for leads imported from another system, e.g. 'woocommerce'. */
+  external_source: string | null;
+  external_id: string | null;
+  /** Paid online-store orders and when the latest was placed. */
+  orders_count: number;
+  last_order_at: string | null;
 }
 
 export interface Activity {
@@ -81,6 +88,24 @@ export interface Meta {
   stages: Stage[];
   sources: Source[];
   owners: string[];
+  /** ISO 4217 code used to display money, e.g. INR. */
+  currency: string;
+}
+
+export interface StoreSyncStatus {
+  configured: boolean;
+  /** Sync is blocked until a team password protects the app. */
+  blockedReason: string | null;
+  running: boolean;
+  last: {
+    at: string;
+    ok: boolean;
+    message: string;
+    customers: number;
+    orders: number;
+    created: number;
+    updated: number;
+  } | null;
 }
 
 export interface AnalyticsTotals {

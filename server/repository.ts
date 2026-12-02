@@ -3,7 +3,11 @@ import { transaction, type Db } from './db.ts';
 import type { Activity, ActivityType, Lead, LeadWithActivities, Stage } from '../shared/domain.ts';
 import { CLOSED_STAGES, STAGE_LABELS } from '../shared/domain.ts';
 
-export type LeadInput = Omit<Lead, 'id' | 'created_at' | 'updated_at' | 'stage_changed_at' | 'closed_at'>;
+export type LeadInput = Omit<
+  Lead,
+  | 'id' | 'created_at' | 'updated_at' | 'stage_changed_at' | 'closed_at'
+  | 'external_source' | 'external_id' | 'orders_count' | 'last_order_at'
+>;
 
 export interface LeadFilters {
   search?: string;

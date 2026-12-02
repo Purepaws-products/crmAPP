@@ -35,7 +35,7 @@ const SOURCE_WEIGHTS: [Source, number][] = [
 ];
 // Some sources convert better than others, which makes the analytics tab more interesting.
 const SOURCE_WIN_BIAS: Record<Source, number> = {
-  website: 0.5, referral: 0.72, linkedin: 0.48, cold_outreach: 0.3, event: 0.55, advertising: 0.38,
+  website: 0.5, online_store: 0.6, referral: 0.72, linkedin: 0.48, cold_outreach: 0.3, event: 0.55, advertising: 0.38,
 };
 
 const NOTE_SNIPPETS = [

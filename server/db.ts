@@ -43,13 +43,66 @@ CREATE INDEX IF NOT EXISTS idx_activities_lead    ON activities(lead_id);
 CREATE INDEX IF NOT EXISTS idx_activities_created ON activities(created_at);
 `;
 
+// Later additions. Each runs once: columns are only added when missing.
+const LEAD_COLUMNS: [string, string][] = [
+  ['external_source', 'TEXT'], // e.g. 'woocommerce' for leads imported from the online store
+  ['external_id', 'TEXT'], // stable id in that system (lower-cased email for WooCommerce)
+  ['orders_count', 'INTEGER NOT NULL DEFAULT 0'], // paid store orders
+  ['last_order_at', 'TEXT'],
+];
+
+const SCHEMA_V2 = `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_external ON leads(external_source, external_id)
+  WHERE external_source IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS store_orders (
+  source     TEXT    NOT NULL,
+  order_id   INTEGER NOT NULL,
+  lead_id    INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  number     TEXT    NOT NULL,
+  status     TEXT    NOT NULL,
+  total      REAL    NOT NULL,
+  currency   TEXT    NOT NULL,
+  created_at TEXT    NOT NULL,
+  PRIMARY KEY (source, order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_store_orders_lead ON store_orders(lead_id);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+function migrate(db: DatabaseSync) {
+  db.exec(SCHEMA);
+  const existing = new Set(
+    (db.prepare('PRAGMA table_info(leads)').all() as { name: string }[]).map((c) => c.name),
+  );
+  for (const [name, type] of LEAD_COLUMNS) {
+    if (!existing.has(name)) db.exec(`ALTER TABLE leads ADD COLUMN ${name} ${type}`);
+  }
+  db.exec(SCHEMA_V2);
+}
+
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */
 export function openDb(file: string = DEFAULT_DB_PATH): Db {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON;');
-  db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+export function getSetting(db: Db, key: string): string | undefined {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  return row?.value;
+}
+
+export function setSetting(db: Db, key: string, value: string) {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(key, value);
 }
 
 /** Run `fn` inside a transaction, rolling back if it throws. */

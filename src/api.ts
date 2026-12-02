@@ -7,6 +7,7 @@ import type {
   Meta,
   Source,
   Stage,
+  StoreSyncStatus,
 } from '../shared/domain.ts';
 
 export class ApiError extends Error {
@@ -26,6 +27,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    // Session expired or missing: let the app show the sign-in screen.
+    if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('crm:unauthorized'));
     throw new ApiError(res.status, body.error ?? res.statusText, body.details?.fieldErrors);
   }
   if (res.status === 204) return undefined as T;
@@ -62,6 +65,51 @@ const toQuery = (f: LeadFilters) => {
   const s = params.toString();
   return s ? `?${s}` : '';
 };
+
+// ---------- auth ----------
+
+export const useAuth = () =>
+  useQuery({
+    queryKey: ['auth'],
+    queryFn: () => request<{ required: boolean; authenticated: boolean }>('/auth/me'),
+    staleTime: Infinity,
+  });
+
+export function useLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (password: string) => request('/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+}
+
+export function useLogout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request('/auth/logout', { method: 'POST' }),
+    onSuccess: () => {
+      qc.clear();
+      qc.invalidateQueries({ queryKey: ['auth'] });
+    },
+  });
+}
+
+// ---------- online store ----------
+
+export const useStoreSync = () =>
+  useQuery({
+    queryKey: ['store-sync'],
+    queryFn: () => request<StoreSyncStatus>('/integrations/woocommerce'),
+    refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
+  });
+
+export function useRunStoreSync() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<StoreSyncStatus>('/integrations/woocommerce/sync', { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries(),
+  });
+}
 
 // ---------- queries ----------
 
