@@ -23,6 +23,7 @@ import {
 import { useAddActivity, useDeleteLead, useLead, useUpdateLead } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtRelative } from '../format.ts';
 import { LeadForm, leadToInput } from './LeadForm.tsx';
+import { OrderText } from './OrderText.tsx';
 import { Owner, StageBadge, stageColor } from './StageBadge.tsx';
 import { useToast } from './Toast.tsx';
 
@@ -155,7 +156,7 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
             <span className="num" style={{ fontWeight: 650 }}>{fmtCurrency(lead.value)}</span>
           </div>
         </div>
-        <button className="icon-btn" onClick={() => setEditing(true)} aria-label="Edit lead"><Pencil size={17} /></button>
+        <button className="icon-btn" onClick={() => setEditing(true)} aria-label="Edit lead"><Pencil size={18} /></button>
         <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button>
       </div>
 
@@ -226,7 +227,7 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
                     <span className="sr-only">{ACTIVITY_LABELS[a.type]}</span>
                   </span>
                   <div>
-                    <div className="feed-text">{a.description}</div>
+                    <div className="feed-text"><OrderText text={a.description} /></div>
                     <div className="t-time" title={new Date(a.created_at).toLocaleString()}>
                       {fmtRelative(a.created_at)}
                     </div>

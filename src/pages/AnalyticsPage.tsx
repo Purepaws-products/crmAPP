@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { MessageSquare } from 'lucide-react';
 import { OPEN_STAGES, SOURCE_LABELS, STAGE_LABELS, type Analytics } from '../../shared/domain.ts';
 import { useAnalytics } from '../api.ts';
@@ -12,11 +12,13 @@ import {
   fmtRelative,
 } from '../format.ts';
 import { Owner, StageBadge, stageColor } from '../components/StageBadge.tsx';
+import { OrderText } from '../components/OrderText.tsx';
 import { ACTIVITY_ICONS, ACTIVITY_LABELS, useOpenLead } from '../components/LeadDrawer.tsx';
 
-const SERIES_1 = '#3b6b4c'; // moss: the single data series colour
-const AXIS = { fill: '#5f6b63', fontSize: 12 };
-const GRID = '#e6ebe3';
+const ACCENT = '#b9121b'; // brand red: only the current month
+const NEUTRAL = '#8f8f8f'; // every other month
+const AXIS = { fill: '#737373', fontSize: 12 };
+const GRID = 'rgb(23 23 23 / 6%)';
 
 export function AnalyticsPage() {
   const { data, isLoading, isError } = useAnalytics();
@@ -38,17 +40,20 @@ function Dashboard({ data }: { data: Analytics }) {
   const openLead = useOpenLead();
   const delta = totals.newLast30Days - totals.newPrior30Days;
   const monthly = data.monthly.map((m) => ({ ...m, label: fmtMonth(m.month) }));
+  const recentMonths = [...data.monthly].reverse();
+  const maxNew = Math.max(1, ...recentMonths.map((m) => m.newLeads));
+  const currentMonth = data.monthly.at(-1)?.month;
+  // Accent the latest month with revenue, so early in a month the red bar is not empty.
+  const accentMonth = [...data.monthly].reverse().find((m) => m.wonValue > 0)?.month;
 
   return (
     <>
       <section className="hero" aria-label="Revenue summary">
-        <div>
-          <div className="hero-label">Revenue won to date</div>
-          <div className="hero-value num">{fmtCurrency(totals.wonRevenue)}</div>
-          <div className="hero-sub">
-            From <strong className="num">{fmtNumber(totals.wonCount)}</strong> closed deals, with a{' '}
-            <strong className="num">{fmtPercent(totals.winRate)}</strong> win rate on everything that closed.
-          </div>
+        <div className="hero-label">Revenue won to date</div>
+        <div className="hero-value num">{fmtCurrency(totals.wonRevenue)}</div>
+        <div className="hero-sub">
+          From <strong className="num">{fmtNumber(totals.wonCount)}</strong> customers won out of{' '}
+          <strong className="num">{fmtNumber(totals.leads)}</strong> leads in the book.
         </div>
       </section>
 
@@ -56,39 +61,32 @@ function Dashboard({ data }: { data: Analytics }) {
         <Kpi
           label="Open pipeline"
           value={fmtCurrency(totals.openPipelineValue)}
-          sub={`${totals.openLeads} open deals`}
+          sub={`${fmtCurrency(totals.weightedPipelineValue)} weighted · ${totals.openLeads} open`}
         />
-        <Kpi label="Weighted pipeline" value={fmtCurrency(totals.weightedPipelineValue)} sub="Adjusted for stage odds" />
         <Kpi
           label="New leads, last 30 days"
           value={fmtNumber(totals.newLast30Days)}
           sub={
             delta === 0 ? 'Same as the 30 days before' : (
-              <span className={delta > 0 ? 'up' : 'down'}>
-                {delta > 0 ? '+' : ''}{delta} on the 30 days before
-              </span>
+              <>
+                <span className={delta > 0 ? 'up' : 'down'}>{delta > 0 ? '+' : '−'}{Math.abs(delta)}</span> vs the 30 days before
+              </>
             )
           }
         />
-        <Kpi label="Total leads" value={fmtNumber(totals.leads)} sub={`${totals.lostCount} lost so far`} />
-        <Kpi label="Average deal" value={totals.avgDealSize == null ? '–' : fmtCurrency(Math.round(totals.avgDealSize))} sub="Across won deals" />
         <Kpi
-          label="Time to close"
-          value={totals.avgDaysToClose == null ? '–' : `${Math.round(totals.avgDaysToClose)} days`}
-          sub="From created to won"
+          label="Win rate"
+          value={fmtPercent(totals.winRate)}
+          sub={`${totals.wonCount} won · ${totals.lostCount} lost`}
+        />
+        <Kpi
+          label="Average deal"
+          value={totals.avgDealSize == null ? '–' : fmtCurrency(Math.round(totals.avgDealSize))}
+          sub={totals.avgDaysToClose == null ? 'Across won deals' : `Closes in ${Math.round(totals.avgDaysToClose)} days on average`}
         />
       </div>
 
-      <div className="grid-2">
-        <ChartCard
-          title="New leads per month"
-          table={{
-            head: ['Month', 'New leads'],
-            rows: data.monthly.map((m) => [fmtMonth(m.month, true), fmtNumber(m.newLeads)]),
-          }}
-        >
-          <MonthlyBar data={monthly} dataKey="newLeads" format={fmtNumber} />
-        </ChartCard>
+      <div className="grid-main">
         <ChartCard
           title="Revenue won per month"
           table={{
@@ -96,8 +94,24 @@ function Dashboard({ data }: { data: Analytics }) {
             rows: data.monthly.map((m) => [fmtMonth(m.month, true), fmtNumber(m.wonCount), fmtCurrency(m.wonValue)]),
           }}
         >
-          <MonthlyBar data={monthly} dataKey="wonValue" format={fmtCurrency} axisFormat={fmtCompactCurrency} />
+          <MonthlyBar data={monthly} current={accentMonth} />
         </ChartCard>
+        <div className="card">
+          <div className="card-header"><h2>New leads per month</h2></div>
+          <div className="card-body">
+            <ul className="month-list" aria-label="New leads, last 12 months">
+              {recentMonths.map((m) => (
+                <li key={m.month} className={m.month === currentMonth ? 'current' : undefined}>
+                  <span className="m">{fmtMonth(m.month)}</span>
+                  <span className="bar-track">
+                    <span className="bar-inline" style={{ display: 'block', width: `${(m.newLeads / maxNew) * 100}%` }} />
+                  </span>
+                  <span className="n">{m.newLeads}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
       </div>
 
       <div className="grid-2">
@@ -107,7 +121,7 @@ function Dashboard({ data }: { data: Analytics }) {
         </div>
         <div className="card">
           <div className="card-header"><h2>Lead sources</h2></div>
-          <div className="table-wrap" style={{ marginTop: 6 }}>
+          <div className="table-wrap" style={{ marginTop: 4 }}>
             <SourcesTable data={data} />
           </div>
         </div>
@@ -116,7 +130,7 @@ function Dashboard({ data }: { data: Analytics }) {
       <div className="grid-3-1">
         <div className="card">
           <div className="card-header"><h2>Team performance</h2></div>
-          <div className="table-wrap" style={{ marginTop: 6 }}>
+          <div className="table-wrap" style={{ marginTop: 4 }}>
             <table className="table">
               <thead>
                 <tr>
@@ -165,7 +179,7 @@ function Dashboard({ data }: { data: Analytics }) {
                         </a>
                         <span className="muted">, {a.company}</span>
                       </div>
-                      <div className="feed-text muted">{a.description}</div>
+                      <div className="feed-text muted"><OrderText text={a.description} /></div>
                       <div className="subtle">{fmtRelative(a.created_at)}</div>
                     </div>
                   </li>
@@ -240,30 +254,30 @@ function ChartTooltip({ active, payload, format }: TooltipProps) {
 
 function MonthlyBar({
   data,
-  dataKey,
-  format,
-  axisFormat = format,
+  current,
 }: {
   data: (Analytics['monthly'][number] & { label: string })[];
-  dataKey: 'newLeads' | 'wonValue';
-  format: (n: number) => string;
-  axisFormat?: (n: number) => string;
+  current?: string;
 }) {
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barCategoryGap="22%">
+      <BarChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barCategoryGap="24%">
         <CartesianGrid vertical={false} stroke={GRID} />
-        <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: '#c9d2c6' }} tick={AXIS} />
+        <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: 'rgb(23 23 23 / 14%)' }} tick={AXIS} />
         <YAxis
           tickLine={false}
           axisLine={false}
           tick={AXIS}
-          width={dataKey === 'wonValue' ? 56 : 32}
-          tickFormatter={(v: number) => axisFormat(v)}
+          width={56}
+          tickFormatter={(v: number) => fmtCompactCurrency(v)}
           allowDecimals={false}
         />
-        <Tooltip cursor={{ fill: 'rgb(59 107 76 / 8%)' }} content={<ChartTooltip format={format} />} />
-        <Bar dataKey={dataKey} fill={SERIES_1} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
+        <Tooltip cursor={{ fill: 'rgb(23 23 23 / 4%)' }} content={<ChartTooltip format={fmtCurrency} />} />
+        <Bar dataKey="wonValue" radius={[4, 4, 0, 0]} maxBarSize={40} isAnimationActive={false}>
+          {data.map((d) => (
+            <Cell key={d.month} fill={d.month === current ? ACCENT : NEUTRAL} />
+          ))}
+        </Bar>
       </BarChart>
     </ResponsiveContainer>
   );

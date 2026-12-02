@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, KanbanSquare, LogOut, Sprout, Users } from 'lucide-react';
+import { BarChart3, KanbanSquare, LogOut, Users } from 'lucide-react';
 import { LeadsPage } from './pages/LeadsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
@@ -48,19 +48,22 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
         <aside className="sidebar" aria-label="Main navigation">
           <div className="brand">
             <span className="brand-mark" aria-hidden>
-              <Sprout size={16} />
+              KJ
             </span>
-            CRM
+            <span className="brand-name">
+              Kochin Jerky
+              <span className="brand-sub">Customers and sales</span>
+            </span>
           </div>
           {NAV.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-              <Icon size={17} aria-hidden />
+              <Icon aria-hidden />
               {label}
             </NavLink>
           ))}
           {showSignOut && (
             <button className="nav-link sign-out" onClick={() => logout.mutate()} disabled={logout.isPending}>
-              <LogOut size={17} aria-hidden />
+              <LogOut aria-hidden />
               Sign out
             </button>
           )}
