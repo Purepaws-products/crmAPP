@@ -387,3 +387,62 @@ table.table { width: 100%; border-collapse: collapse; }
 
 /* one icon stroke everywhere */
 svg.lucide { stroke-width: 1.5; }
+
+/* ---------- workflows ---------- */
+.page-sub { margin-top: 4px; max-width: 48rem; }
+.title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.back-link { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); text-decoration: none; margin-bottom: 12px; }
+.back-link svg { width: 16px; height: 16px; }
+.back-link:hover { color: var(--ink); }
+.link-btn { background: none; border: none; padding: 0; cursor: pointer; color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; text-align: left; }
+.link-btn:hover { text-decoration-color: var(--red); }
+.link-btn:disabled { opacity: 0.5; cursor: default; }
+.good { color: var(--good); }
+.field-error { color: var(--danger); font-size: 12px; }
+
+.workflow-list { display: flex; flex-direction: column; gap: 12px; }
+.workflow-card {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: center; padding: 20px;
+  color: inherit; text-decoration: none; transition: border-color 150ms var(--ease);
+}
+.workflow-card:hover { border-color: var(--line-strong); }
+.workflow-card-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.workflow-card-title { display: flex; align-items: center; gap: 12px; }
+.workflow-card-title h2 { font-family: var(--font-display); font-size: 22px; line-height: 28px; font-weight: 500; }
+.workflow-card-stats { display: grid; grid-template-columns: repeat(4, 96px); gap: 16px; }
+.workflow-card-stats dt { font-size: 12px; line-height: 16px; color: var(--muted); }
+.workflow-card-stats dd { margin: 4px 0 0; font-family: var(--font-display); font-size: 24px; line-height: 28px; font-weight: 500; }
+@media (max-width: 1100px) { .workflow-card { grid-template-columns: 1fr; } .workflow-card-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+.workflow-stats { margin: 0 0 24px; }
+.sequence { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sequence li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 16px; align-items: start; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.sequence li:first-child { padding-top: 0; }
+.sequence li:last-child { border-bottom: none; padding-bottom: 0; }
+.sequence-day { font-family: var(--font-display); font-weight: 600; font-size: 15px; line-height: 20px; color: var(--ink-2); }
+.sequence-subject { font-weight: 600; }
+.sequence-snippet { color: var(--ink-2); font-size: 13px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.email-preview { border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; background: var(--raised); }
+.email-preview.empty { padding: 48px 16px; text-align: center; color: var(--muted); }
+.email-preview[aria-busy='true'] iframe { opacity: 0.6; }
+.email-preview-subject { display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; background: var(--sheet); border-bottom: 1px solid var(--line); }
+.email-preview iframe { display: block; width: 100%; border: 0; background: #f4f4f5; transition: opacity 150ms var(--ease); }
+.test-form { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.test-row { display: flex; gap: 8px; }
+.test-row .input { flex: 1; }
+
+.editor-section { margin-bottom: 24px; }
+.editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.editor-steps { display: flex; flex-direction: column; gap: 12px; }
+.editor-steps code { font-size: 12px; background: var(--raised); padding: 1px 4px; border-radius: 4px; }
+.editor-preview { position: sticky; top: 24px; }
+.step-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: border-color 150ms var(--ease); }
+.step-card.selected { border-color: var(--ink); }
+.step-head { display: flex; align-items: center; gap: 12px; }
+.step-tools { margin-left: auto; display: flex; gap: 2px; }
+.step-tools .icon-btn:disabled { opacity: 0.3; cursor: default; }
+.step-tools svg { width: 16px; height: 16px; }
+.delay-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap; }
+.delay-input { width: 72px; }
+@media (max-width: 1100px) { .editor-grid { grid-template-columns: 1fr; } .editor-preview { position: static; } }

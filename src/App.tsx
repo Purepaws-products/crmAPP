@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, KanbanSquare, LogOut, Users } from 'lucide-react';
+import { BarChart3, KanbanSquare, LogOut, Users, Workflow } from 'lucide-react';
 import { LeadsPage } from './pages/LeadsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
+import { WorkflowsPage } from './pages/WorkflowsPage.tsx';
+import { WorkflowDetailPage } from './pages/WorkflowDetailPage.tsx';
+import { WorkflowEditorPage } from './pages/WorkflowEditorPage.tsx';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { ToastProvider } from './components/Toast.tsx';
 import { useAuth, useLogout, useMeta } from './api.ts';
@@ -16,6 +19,7 @@ const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) =>
 const NAV = [
   { to: '/leads', label: 'Leads', icon: Users },
   { to: '/pipeline', label: 'Pipeline', icon: KanbanSquare },
+  { to: '/workflows', label: 'Workflows', icon: Workflow },
   { to: '/analytics', label: 'Analytics', icon: BarChart3 },
 ];
 
@@ -73,6 +77,10 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             <Route path="/" element={<Navigate to="/leads" replace />} />
             <Route path="/leads" element={<LeadsPage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
+            <Route path="/workflows" element={<WorkflowsPage />} />
+            <Route path="/workflows/new" element={<WorkflowEditorPage />} />
+            <Route path="/workflows/:id" element={<WorkflowDetailPage />} />
+            <Route path="/workflows/:id/edit" element={<WorkflowEditorPage />} />
             <Route
               path="/analytics"
               element={

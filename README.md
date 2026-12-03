@@ -59,10 +59,31 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `WOO_CONSUMER_KEY` / `WOO_CONSUMER_SECRET` | (none) | WooCommerce REST API key with **Read** access. |
 | `WOO_DEFAULT_OWNER` | `Unassigned` | Owner given to newly imported store customers. |
 | `WOO_SYNC_MINUTES`  | `60`         | How often the store is synced automatically. |
+| `RESEND_API_KEY`    | (none)       | Resend API key (sending access). Turns on workflow emails. |
+| `EMAIL_FROM`        | (none)       | Sender on a domain verified in Resend, e.g. `Kochin Jerky Co. <hello@kochinjerkycompany.com>`. |
+| `PUBLIC_URL`        | (none)       | This CRM's public address, used for unsubscribe links. |
+| `EMAIL_REPLY_TO`    | (none)       | Where customer replies go. |
+| `SHOP_URL`          | `WOO_URL`    | Where the email buttons link. |
+| `EMAIL_DAILY_LIMIT` | `90`         | Most workflow emails in any 24 hours (Resend's free plan allows 100 a day). |
+| `EMAIL_SEND_HOURS` / `EMAIL_TIMEZONE` | `9-19` / `Asia/Kolkata` | Emails only go out in this window. |
+| `WORKFLOW_RUN_MINUTES` | `15`      | How often workflows enrol people and send due emails. |
+| `EMAIL_ADDRESS` / `EMAIL_BRAND` | Kochin Jerky | Postal address and name in the email footer. |
 
 ### Online store (WooCommerce) sync
 
 With the `WOO_*` variables set, the CRM imports store customers (registered and guest checkouts) as leads with source **Online store**, matched by email. Each order appears on the customer's timeline; paid orders (processing/completed) set the lead's value to lifetime spend and move it to **Won**. Syncs run hourly and from the **Sync now** button on the Leads page. They never create duplicates and never overwrite owner, stage or notes edited in the CRM. Customer import is refused until `APP_PASSWORD` is set.
+
+### Workflows (re-engagement emails via Resend)
+
+The **Workflows** tab holds email sequences. A workflow picks an audience (customers who have ordered, leads who haven't, or everyone) and a number of quiet days (since the last order, or since being added). Every 15 minutes, active workflows:
+
+1. end sequences early for anyone who ordered again (counted as **Ordered**), unsubscribed or was marked lost;
+2. enrol everyone who now matches: one sequence per person at a time, never unsubscribed or lost contacts, and the same workflow again only after a new order;
+3. send due emails inside the sending hours and under the daily limit. Each email has an idempotency key, so a retry can't send it twice.
+
+Two ready-made sequences are added on first start, **paused**: "Win back quiet customers" (four emails over 21 days, 60 days after the last order) and "Nudge leads who haven't ordered" (three emails over 10 days). Edit them, preview them, send yourself a test, then switch them on. Workflows can't be switched on until Resend is set up and `APP_PASSWORD` is set.
+
+Every email includes the postal address and a signed unsubscribe link (`/unsubscribe`), plus `List-Unsubscribe` headers for one-click unsubscribe in Gmail and other mail apps. The team can also unsubscribe someone from the lead panel.
 
 ## Deploying
 

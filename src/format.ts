@@ -53,3 +53,13 @@ export const initials = (name: string) =>
     .join('')
     .slice(0, 2)
     .toUpperCase();
+
+/** A future (or past) moment relative to now: "today", "tomorrow", "in 5 days", or a date. */
+export function fmtUpcoming(iso: string | null) {
+  if (!iso) return '–';
+  const days = Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
+  if (days <= 0) return 'due now';
+  if (days === 1) return 'tomorrow';
+  if (days < 30) return `in ${days} days`;
+  return fmtDate(iso);
+}

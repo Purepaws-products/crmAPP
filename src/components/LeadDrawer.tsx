@@ -7,6 +7,7 @@ import {
   MessageSquare,
   Pencil,
   Phone,
+  Send,
   ShoppingBag,
   Sparkles,
   StickyNote,
@@ -20,7 +21,7 @@ import {
   STAGE_LABELS,
   type ActivityType,
 } from '../../shared/domain.ts';
-import { useAddActivity, useDeleteLead, useLead, useUpdateLead } from '../api.ts';
+import { useAddActivity, useDeleteLead, useLead, useUnsubscribeLead, useUpdateLead } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtRelative } from '../format.ts';
 import { LeadForm, leadToInput } from './LeadForm.tsx';
 import { OrderText } from './OrderText.tsx';
@@ -35,6 +36,7 @@ export const ACTIVITY_LABELS: Record<ActivityType, string> = {
   stage_change: 'Stage change',
   created: 'Created',
   order: 'Store order',
+  automation: 'Workflow',
 };
 
 export const ACTIVITY_ICONS: Record<ActivityType, typeof Mail> = {
@@ -45,6 +47,7 @@ export const ACTIVITY_ICONS: Record<ActivityType, typeof Mail> = {
   stage_change: ArrowRightLeft,
   created: Sparkles,
   order: ShoppingBag,
+  automation: Send,
 };
 
 /** Open the lead drawer from anywhere. The lead id lives in the URL (?lead=12) so it is linkable. */
@@ -91,6 +94,7 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
   const { data: lead, isLoading, isError } = useLead(id);
   const update = useUpdateLead();
   const del = useDeleteLead();
+  const unsubscribe = useUnsubscribeLead();
   const toast = useToast();
   const [editing, setEditing] = useState(false);
 
@@ -201,6 +205,28 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
                 </dd>
               </div>
             )}
+            <div>
+              <dt>Marketing emails</dt>
+              <dd>
+                {lead.email_opt_out_at ? (
+                  `Unsubscribed ${fmtDate(lead.email_opt_out_at)}`
+                ) : (
+                  <>
+                    Subscribed{' '}
+                    <button
+                      className="link-btn"
+                      disabled={unsubscribe.isPending}
+                      onClick={() => {
+                        if (confirm(`Stop all marketing emails to ${name}? This can't be undone from the CRM.`))
+                          unsubscribe.mutate(lead.id, { onSuccess: () => toast('Unsubscribed from marketing emails') });
+                      }}
+                    >
+                      Unsubscribe
+                    </button>
+                  </>
+                )}
+              </dd>
+            </div>
             <div><dt>Expected close</dt><dd>{fmtDate(lead.expected_close_date)}</dd></div>
             <div><dt>Created</dt><dd>{fmtDate(lead.created_at)}</dd></div>
             {lead.closed_at && <div><dt>Closed</dt><dd>{fmtDate(lead.closed_at)}</dd></div>}

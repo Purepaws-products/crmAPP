@@ -2,6 +2,11 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type {
   Activity,
   Analytics,
+  EmailStatus,
+  Workflow,
+  WorkflowDetail,
+  WorkflowInput,
+  WorkflowStep,
   Lead,
   LeadWithActivities,
   Meta,
@@ -191,5 +196,119 @@ export function useAddActivity() {
         body: JSON.stringify({ type, description }),
       }),
     onSuccess: (_d, { leadId }) => invalidate(leadId),
+  });
+}
+
+export function useUnsubscribeLead() {
+  const invalidate = useInvalidateAll();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => request<Lead>(`/leads/${id}/unsubscribe`, { method: 'POST' }),
+    onSuccess: (_d, id) => {
+      invalidate(id);
+      qc.invalidateQueries({ queryKey: ['workflows'] });
+      qc.invalidateQueries({ queryKey: ['workflow'] });
+    },
+  });
+}
+
+// ---------- workflows ----------
+
+export const useEmailStatus = () =>
+  useQuery({
+    queryKey: ['email-status'],
+    queryFn: () => request<EmailStatus>('/email/status'),
+    refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
+  });
+
+function useInvalidateWorkflows() {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: ['workflows'] });
+    qc.invalidateQueries({ queryKey: ['workflow'] });
+    qc.invalidateQueries({ queryKey: ['email-status'] });
+  };
+}
+
+export function useRunWorkflows() {
+  const invalidate = useInvalidateWorkflows();
+  const invalidateLeads = useInvalidateAll();
+  return useMutation({
+    mutationFn: () => request<EmailStatus>('/email/run', { method: 'POST' }),
+    onSettled: () => {
+      invalidate();
+      invalidateLeads();
+    },
+  });
+}
+
+export const useWorkflows = () => useQuery({ queryKey: ['workflows'], queryFn: () => request<Workflow[]>('/workflows') });
+
+export const useWorkflow = (id: number | null) =>
+  useQuery({
+    queryKey: ['workflow', id],
+    queryFn: () => request<WorkflowDetail>(`/workflows/${id}`),
+    enabled: id != null,
+  });
+
+export function useSaveWorkflow() {
+  const invalidate = useInvalidateWorkflows();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: number | null; input: WorkflowInput }) =>
+      id == null
+        ? request<Workflow>('/workflows', { method: 'POST', body: JSON.stringify(input) })
+        : request<Workflow>(`/workflows/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useSetWorkflowStatus() {
+  const invalidate = useInvalidateWorkflows();
+  return useMutation({
+    mutationFn: ({ id, status }: { id: number; status: 'active' | 'paused' }) =>
+      request<Workflow>(`/workflows/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useDeleteWorkflow() {
+  const invalidate = useInvalidateWorkflows();
+  return useMutation({
+    mutationFn: (id: number) => request<void>(`/workflows/${id}`, { method: 'DELETE' }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useRemoveEnrollment() {
+  const invalidate = useInvalidateWorkflows();
+  return useMutation({
+    mutationFn: ({ workflowId, enrollmentId }: { workflowId: number; enrollmentId: number }) =>
+      request<void>(`/workflows/${workflowId}/enrollments/${enrollmentId}/remove`, { method: 'POST' }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export const useEmailPreview = (
+  workflowId: number | null,
+  step: Pick<WorkflowStep, 'subject' | 'body' | 'button_label'> | null,
+  firstName?: string,
+) =>
+  useQuery({
+    queryKey: ['email-preview', workflowId, step, firstName],
+    queryFn: () =>
+      request<{ subject: string; html: string }>('/email/preview', {
+        method: 'POST',
+        body: JSON.stringify({ step, first_name: firstName, workflow_id: workflowId }),
+      }),
+    enabled: !!step && !!step.subject.trim() && !!step.body.trim(),
+    placeholderData: keepPreviousData,
+  });
+
+export function useSendTestEmail() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ workflowId, position, to }: { workflowId: number; position: number; to: string }) =>
+      request<{ ok: true }>(`/workflows/${workflowId}/test`, { method: 'POST', body: JSON.stringify({ position, to }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['email-status'] }),
   });
 }

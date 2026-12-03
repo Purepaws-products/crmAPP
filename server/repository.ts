@@ -6,7 +6,7 @@ import { CLOSED_STAGES, STAGE_LABELS } from '../shared/domain.ts';
 export type LeadInput = Omit<
   Lead,
   | 'id' | 'created_at' | 'updated_at' | 'stage_changed_at' | 'closed_at'
-  | 'external_source' | 'external_id' | 'orders_count' | 'last_order_at'
+  | 'external_source' | 'external_id' | 'orders_count' | 'last_order_at' | 'email_opt_out_at'
 >;
 
 export interface LeadFilters {

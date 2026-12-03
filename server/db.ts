@@ -49,6 +49,7 @@ const LEAD_COLUMNS: [string, string][] = [
   ['external_id', 'TEXT'], // stable id in that system (lower-cased email for WooCommerce)
   ['orders_count', 'INTEGER NOT NULL DEFAULT 0'], // paid store orders
   ['last_order_at', 'TEXT'],
+  ['email_opt_out_at', 'TEXT'], // unsubscribed from workflow emails
 ];
 
 const SCHEMA_V2 = `
@@ -74,6 +75,60 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
+// Workflows: automated email sequences for re-engaging quiet customers and leads.
+const SCHEMA_V3 = `
+CREATE TABLE IF NOT EXISTS workflows (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  name          TEXT    NOT NULL,
+  description   TEXT,
+  audience      TEXT    NOT NULL,
+  inactive_days INTEGER NOT NULL,
+  status        TEXT    NOT NULL DEFAULT 'paused',
+  created_at    TEXT    NOT NULL,
+  updated_at    TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_steps (
+  workflow_id  INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  position     INTEGER NOT NULL,
+  delay_days   INTEGER NOT NULL,
+  subject      TEXT    NOT NULL,
+  body         TEXT    NOT NULL,
+  button_label TEXT,
+  PRIMARY KEY (workflow_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS workflow_enrollments (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  workflow_id  INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  lead_id      INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  status       TEXT    NOT NULL,
+  next_step    INTEGER NOT NULL DEFAULT 0,
+  next_send_at TEXT,
+  enrolled_at  TEXT    NOT NULL,
+  ended_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_enrollments_due      ON workflow_enrollments(status, next_send_at);
+CREATE INDEX IF NOT EXISTS idx_enrollments_lead     ON workflow_enrollments(lead_id);
+CREATE INDEX IF NOT EXISTS idx_enrollments_workflow ON workflow_enrollments(workflow_id);
+
+CREATE TABLE IF NOT EXISTS email_sends (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  workflow_id   INTEGER REFERENCES workflows(id) ON DELETE SET NULL,
+  enrollment_id INTEGER REFERENCES workflow_enrollments(id) ON DELETE SET NULL,
+  lead_id       INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+  step_position INTEGER,
+  to_email      TEXT    NOT NULL,
+  subject       TEXT    NOT NULL,
+  status        TEXT    NOT NULL,
+  provider_id   TEXT,
+  error         TEXT,
+  sent_at       TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_sends_time     ON email_sends(sent_at);
+CREATE INDEX IF NOT EXISTS idx_email_sends_workflow ON email_sends(workflow_id);
+`;
+
 function migrate(db: DatabaseSync) {
   db.exec(SCHEMA);
   const existing = new Set(
@@ -83,6 +138,7 @@ function migrate(db: DatabaseSync) {
     if (!existing.has(name)) db.exec(`ALTER TABLE leads ADD COLUMN ${name} ${type}`);
   }
   db.exec(SCHEMA_V2);
+  db.exec(SCHEMA_V3);
 }
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

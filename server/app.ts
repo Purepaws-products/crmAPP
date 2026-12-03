@@ -6,6 +6,25 @@ import { getSetting, type Db } from './db.ts';
 import { authConfigFromEnv, authRoutes, requireAuth, type AuthConfig } from './auth.ts';
 import { runSync, syncStatus, type Fetcher, type WooConfig } from './woocommerce.ts';
 import { computeAnalytics } from './analytics.ts';
+import { emailConfigFromEnv, missingEmailSettings, resendSender, SendError, verifyUnsubscribeToken, type EmailConfig, type Sender } from './email.ts';
+import {
+  createWorkflow,
+  deleteWorkflow,
+  emailStatus,
+  getWorkflow,
+  getWorkflowDetail,
+  isRunning,
+  listWorkflows,
+  removeEnrollment,
+  renderStep,
+  runWorkflows,
+  sendTest,
+  setWorkflowStatus,
+  templateSettings,
+  unsubscribeLead,
+  updateWorkflow,
+} from './workflows.ts';
+import { unsubscribePage } from './unsubscribe-page.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -17,7 +36,7 @@ import {
   listOwners,
   updateLead,
 } from './repository.ts';
-import { MANUAL_ACTIVITY_TYPES, SOURCES, STAGES } from '../shared/domain.ts';
+import { MANUAL_ACTIVITY_TYPES, SOURCES, STAGES, WORKFLOW_AUDIENCES } from '../shared/domain.ts';
 
 // ---------- validation ----------
 
@@ -66,6 +85,38 @@ const activitySchema = z.object({
 
 const idSchema = z.coerce.number().int().positive();
 
+const workflowStepSchema = z.object({
+  delay_days: z.coerce.number().int().min(0, "Can't be negative").max(365, 'At most 365 days'),
+  subject: z.string().trim().min(1, 'Subject is required').max(200),
+  body: z.string().trim().min(1, 'Write the email').max(10_000),
+  button_label: z
+    .string()
+    .trim()
+    .max(40)
+    .nullish()
+    .transform((v) => (v ? v : null)),
+});
+
+const workflowSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  description: optionalText,
+  audience: z.enum(WORKFLOW_AUDIENCES),
+  inactive_days: z.coerce.number().int().min(1, 'At least 1 day').max(3650),
+  steps: z.array(workflowStepSchema).min(1, 'Add at least one email').max(10, 'At most 10 emails'),
+});
+
+const testEmailSchema = z.object({
+  position: z.coerce.number().int().min(0),
+  to: z.email('Enter a valid email address').trim(),
+  first_name: z.string().trim().max(100).optional(),
+});
+
+const previewSchema = z.object({
+  step: workflowStepSchema.pick({ subject: true, body: true, button_label: true }),
+  first_name: z.string().trim().max(100).optional(),
+  workflow_id: z.number().int().positive().nullish(),
+});
+
 class HttpError extends Error {
   status: number;
   details?: unknown;
@@ -84,8 +135,8 @@ function parse<T extends z.ZodType>(schema: T, data: unknown): z.output<T> {
   return result.data;
 }
 
-const parseId = (req: Request) => {
-  const r = idSchema.safeParse(req.params.id);
+const parseId = (req: Request, param = 'id') => {
+  const r = idSchema.safeParse(req.params[param]);
   if (!r.success) throw new HttpError(400, 'Invalid id');
   return r.data;
 };
@@ -100,6 +151,10 @@ export interface AppOptions {
   wooFetcher?: Fetcher;
   /** Require a team password before importing customer data. On unless ALLOW_SYNC_WITHOUT_PASSWORD=true. */
   requirePasswordForSync?: boolean;
+  /** Resend settings for workflow emails; null turns sending off. Defaults to the environment. */
+  email?: EmailConfig | null;
+  /** Test hook: replaces the Resend client. */
+  emailSender?: Sender;
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -110,10 +165,37 @@ export function createApp(db: Db, opts: AppOptions = {}) {
       ? 'Set a team password (APP_PASSWORD) before importing customer data.'
       : null;
 
+  const email = opts.email === undefined ? emailConfigFromEnv() : opts.email;
+  const sender = opts.emailSender ?? (email ? resendSender(email) : null);
+  const emailBlocked = syncBlocked ? 'Set a team password (APP_PASSWORD) before emailing customers.' : null;
+  const missingEmail = email ? [] : missingEmailSettings();
+  const requireEmail = () => {
+    if (!email || !sender)
+      throw new HttpError(400, `Connect Resend first. Missing on the server: ${missingEmail.join(', ') || 'email settings'}.`);
+    if (emailBlocked) throw new HttpError(403, emailBlocked);
+    return { email, sender };
+  };
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind Hostinger's proxy: needed for secure cookies and client IPs
-  app.use(express.json({ limit: '100kb' }));
+  app.use(express.json({ limit: '200kb' }));
+
+  // Public unsubscribe page, linked from every workflow email. GET only shows a confirmation so that
+  // link scanners can't unsubscribe anyone; POST (the button, or a mail app's one-click) does it.
+  app.get('/unsubscribe', (req, res) => {
+    const leadId = verifyUnsubscribeToken(req.query.t, auth.secret);
+    res.type('html').send(unsubscribePage(req.query.t === 'test' ? 'test' : leadId ? 'confirm' : 'invalid', String(req.query.t ?? '')));
+  });
+  app.post('/unsubscribe', express.urlencoded({ extended: false, limit: '2kb' }), (req, res) => {
+    const leadId = verifyUnsubscribeToken(req.query.t ?? req.body?.t, auth.secret);
+    if (!leadId) {
+      res.status(400).type('html').send(unsubscribePage('invalid', ''));
+      return;
+    }
+    unsubscribeLead(db, leadId);
+    res.type('html').send(unsubscribePage('done', ''));
+  });
 
   const api = express.Router();
 
@@ -183,6 +265,88 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     if (!getLead(db, id)) throw new HttpError(404, 'Lead not found');
     const { type, description } = parse(activitySchema, req.body);
     res.status(201).json(addActivity(db, id, type, description));
+  });
+
+  api.post('/leads/:id/unsubscribe', (req, res) => {
+    const id = parseId(req);
+    if (!unsubscribeLead(db, id)) throw new HttpError(404, 'Lead not found');
+    res.json(getLead(db, id));
+  });
+
+  // ---------- workflows ----------
+
+  api.get('/email/status', (_req, res) => {
+    res.json(emailStatus(db, email, missingEmail, emailBlocked));
+  });
+
+  api.post('/email/run', async (_req, res) => {
+    const { email: cfg, sender: send } = requireEmail();
+    if (!isRunning()) {
+      // Sending can take a while (one email every ~0.6s). Answer quickly; the page polls the status.
+      const run = runWorkflows(db, cfg, send, auth.secret);
+      await Promise.race([run, new Promise((r) => setTimeout(r, 4000))]);
+    }
+    res.json(emailStatus(db, email, missingEmail, emailBlocked));
+  });
+
+  api.get('/workflows', (_req, res) => {
+    res.json(listWorkflows(db));
+  });
+
+  api.post('/workflows', (req, res) => {
+    res.status(201).json(createWorkflow(db, parse(workflowSchema, req.body)));
+  });
+
+  api.get('/workflows/:id', (req, res) => {
+    const wf = getWorkflowDetail(db, parseId(req));
+    if (!wf) throw new HttpError(404, 'Workflow not found');
+    res.json(wf);
+  });
+
+  api.put('/workflows/:id', (req, res) => {
+    const wf = updateWorkflow(db, parseId(req), parse(workflowSchema, req.body));
+    if (!wf) throw new HttpError(404, 'Workflow not found');
+    res.json(wf);
+  });
+
+  api.post('/workflows/:id/status', (req, res) => {
+    const id = parseId(req);
+    const { status } = parse(z.object({ status: z.enum(['active', 'paused']) }), req.body);
+    if (!getWorkflow(db, id)) throw new HttpError(404, 'Workflow not found');
+    if (status === 'active') requireEmail();
+    res.json(setWorkflowStatus(db, id, status));
+  });
+
+  api.delete('/workflows/:id', (req, res) => {
+    if (!deleteWorkflow(db, parseId(req))) throw new HttpError(404, 'Workflow not found');
+    res.status(204).end();
+  });
+
+  api.post('/workflows/:id/enrollments/:eid/remove', (req, res) => {
+    if (!removeEnrollment(db, parseId(req), parseId(req, 'eid')))
+      throw new HttpError(404, 'That person is no longer in this workflow');
+    res.status(204).end();
+  });
+
+  // Renders an email (saved or still being edited) exactly as it will be sent.
+  api.post('/email/preview', (req, res) => {
+    const { step, first_name, workflow_id } = parse(previewSchema, req.body);
+    const msg = renderStep(templateSettings(email), workflow_id ?? 0, step, first_name || 'Asha', '#unsubscribe');
+    res.json({ subject: msg.subject, html: msg.html });
+  });
+
+  api.post('/workflows/:id/test', async (req, res) => {
+    const id = parseId(req);
+    const { email: cfg, sender: send } = requireEmail();
+    const { position, to, first_name } = parse(testEmailSchema, req.body);
+    try {
+      const sent = await sendTest(db, cfg, send, id, position, to, first_name || 'there');
+      if (!sent) throw new HttpError(404, 'Email not found. Save the workflow first.');
+    } catch (err) {
+      if (err instanceof SendError) throw new HttpError(502, `Resend couldn't send it: ${err.message}`);
+      throw err;
+    }
+    res.json({ ok: true });
   });
 
   api.get('/analytics', (_req, res) => {
