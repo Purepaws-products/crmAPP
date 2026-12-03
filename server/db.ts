@@ -228,6 +228,21 @@ CREATE INDEX IF NOT EXISTS idx_movements_item ON stock_movements(item_id, create
 CREATE INDEX IF NOT EXISTS idx_movements_ref  ON stock_movements(ref_type, ref_id);
 `;
 
+// Photos and PDFs of supplier bills. Files live on disk in an uploads folder next to the database;
+// purchase_id stays NULL between upload and saving the purchase.
+const SCHEMA_ERP_BILLS = `
+CREATE TABLE IF NOT EXISTS purchase_bills (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  purchase_id   INTEGER REFERENCES purchases(id) ON DELETE SET NULL,
+  stored_name   TEXT    NOT NULL UNIQUE,
+  original_name TEXT,
+  mime          TEXT    NOT NULL,
+  size          INTEGER NOT NULL,
+  created_at    TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bills_purchase ON purchase_bills(purchase_id);
+`;
+
 function migrate(db: DatabaseSync) {
   db.exec(SCHEMA);
   const existing = new Set(
@@ -239,6 +254,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_V2);
   db.exec(SCHEMA_V3);
   db.exec(SCHEMA_ERP1);
+  db.exec(SCHEMA_ERP_BILLS);
 }
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

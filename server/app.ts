@@ -134,6 +134,8 @@ export interface AppOptions {
   emailSender?: Sender;
   /** Database file, for backups. */
   dbFile?: string | null;
+  /** Where uploaded bills are stored. Defaults to an uploads folder next to the database file. */
+  uploadsDir?: string | null;
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -332,7 +334,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     res.json(computeAnalytics(db));
   });
 
-  api.use('/erp', erpRouter(db, opts.dbFile ?? null));
+  api.use('/erp', erpRouter(db, opts.dbFile ?? null, opts.uploadsDir ?? null));
 
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');

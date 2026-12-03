@@ -220,3 +220,62 @@ describe('ERP API', () => {
     assert.equal((await send('POST', '/backups')).status, 400);
   });
 });
+
+describe('bills', () => {
+  let server: Server;
+  let base: string;
+  let dir: string;
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
+  const PDF = Buffer.from('%PDF-1.7\n' + 'x'.repeat(100));
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-bills-'));
+    server = createApp(fresh(), { uploadsDir: dir }).listen(0);
+    await new Promise((r) => server.once('listening', r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/erp`;
+  });
+  after(() => {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const upload = (body: Buffer, type = 'image/jpeg', name = 'bill.jpg') =>
+    fetch(`${base}/bills`, { method: 'POST', headers: { 'content-type': type, 'x-file-name': encodeURIComponent(name) }, body });
+
+  test('uploads a photo and a PDF, attaches them to a purchase and serves them back', async () => {
+    const a = (await (await upload(JPEG)).json()) as { id: number; mime: string; purchase_id: null };
+    const b = (await (await upload(PDF, 'application/pdf', 'invoice 12.pdf')).json()) as { id: number; mime: string };
+    assert.equal(a.mime, 'image/jpeg');
+    assert.equal(b.mime, 'application/pdf');
+    const items = (await (await fetch(`${base}/items?stage=packing`)).json()) as { id: number }[];
+    const res = await fetch(`${base}/purchases`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        supplier_id: null, invoice_ref: null, purchased_at: '2026-12-02', notes: null, bill_ids: [a.id, b.id],
+        lines: [{ item_id: items[0].id, quantity: 10, unit_price: 5, lot_code: null, expires_at: null }],
+      }),
+    });
+    const p = (await res.json()) as { id: number; bills: { id: number }[]; bill_count: number };
+    assert.equal(res.status, 201);
+    assert.deepEqual(p.bills.map((x) => x.id), [a.id, b.id]);
+    const file = await fetch(`${base}/bills/${a.id}`);
+    assert.equal(file.status, 200);
+    assert.equal(file.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), JPEG);
+    // A bill can't be claimed by a second purchase.
+    const again = await fetch(`${base}/purchases/${p.id}/bills`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ bill_ids: [a.id] }) });
+    assert.equal(again.status, 400);
+  });
+
+  test('rejects files that are not images or PDFs, whatever the browser claims', async () => {
+    const res = await upload(Buffer.from('<html><script>alert(1)</script></html>'), 'image/jpeg', 'x.jpg');
+    assert.equal(res.status, 415);
+    assert.equal(fs.readdirSync(path.join(dir, 'bills')).length, 2);
+  });
+
+  test('deleting a bill removes the file', async () => {
+    const c = (await (await upload(JPEG)).json()) as { id: number };
+    assert.equal((await fetch(`${base}/bills/${c.id}`, { method: 'DELETE' })).status, 204);
+    assert.equal((await fetch(`${base}/bills/${c.id}`)).status, 404);
+    assert.equal(fs.readdirSync(path.join(dir, 'bills')).length, 2);
+  });
+});

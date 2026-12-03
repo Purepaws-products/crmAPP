@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { PackagePlus, Pencil, Plus, Trash2 } from 'lucide-react';
+import { PackagePlus, Paperclip, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Supplier } from '../../shared/erp.ts';
-import { useDeleteSupplier, usePurchase, usePurchases, useSuppliers } from '../api.ts';
+import { useAttachBills, useDeleteSupplier, usePurchase, usePurchases, useSuppliers } from '../api.ts';
+import { BillPicker } from '../components/BillPicker.tsx';
 import { fmtCurrency, fmtDate, fmtNumber, fmtPrice } from '../format.ts';
 import { Modal } from '../components/Modal.tsx';
 import { SupplierFormModal } from '../components/ErpParts.tsx';
@@ -85,7 +86,10 @@ function PurchaseList({ onOpen }: { onOpen: (id: number) => void }) {
                     <td>
                       <button className="link-btn cell-primary" onClick={(e) => { e.stopPropagation(); onOpen(p.id); }}>{p.supplier_name ?? 'No supplier'}</button>
                     </td>
-                    <td className="hide-sm num">{p.invoice_ref ?? '–'}</td>
+                    <td className="hide-sm num">
+                      {p.invoice_ref ?? '–'}
+                      {p.bill_count > 0 && <Paperclip className="clip" aria-label={`${p.bill_count} bill ${p.bill_count === 1 ? 'copy' : 'copies'}`} />}
+                    </td>
                     <td className="right num hide-sm">{p.line_count}</td>
                     <td className="right num">{fmtCurrency(p.total)}</td>
                   </tr>
@@ -101,6 +105,8 @@ function PurchaseList({ onOpen }: { onOpen: (id: number) => void }) {
 
 function PurchaseModal({ id, onClose }: { id: number; onClose: () => void }) {
   const { data: p } = usePurchase(id);
+  const attach = useAttachBills();
+  const toast = useToast();
   return (
     <Modal title={p ? `${p.supplier_name ?? 'Purchase'} · ${fmtDate(p.purchased_at)}` : 'Purchase'} onClose={onClose}>
       {!p ? (
@@ -111,6 +117,13 @@ function PurchaseModal({ id, onClose }: { id: number; onClose: () => void }) {
             {p.invoice_ref ? `Invoice ${p.invoice_ref} · ` : ''}Total {fmtCurrency(p.total)}
           </p>
           {p.notes && <p>{p.notes}</p>}
+          <div className="modal-section">
+            <h3 className="field-label">Bill</h3>
+            <BillPicker
+              bills={p.bills ?? []}
+              onAdd={(b) => attach.mutate({ purchaseId: p.id, ids: [b.id] }, { onError: (e) => toast(e.message) })}
+            />
+          </div>
           <div className="table-wrap">
             <table className="table">
               <thead>

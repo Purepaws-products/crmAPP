@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Plus, X } from 'lucide-react';
-import { ITEM_STAGES, ITEM_STAGE_LABELS, type ItemSummary } from '../../shared/erp.ts';
-import { ApiError, useItems, useRecordPurchase, useSuppliers } from '../api.ts';
+import { ITEM_STAGES, ITEM_STAGE_LABELS, type ItemSummary, type PurchaseBill } from '../../shared/erp.ts';
+import { ApiError, useDeleteBill, useItems, useRecordPurchase, useSuppliers } from '../api.ts';
+import { BillPicker } from '../components/BillPicker.tsx';
 import { fmtCurrency, fmtQty, todayISO } from '../format.ts';
 import { SupplierFormModal } from '../components/ErpParts.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -34,6 +35,8 @@ export function PurchaseFormPage() {
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<Line[]>(() => [blankLine(params.get('item') ?? '')]);
   const [error, setError] = useState<string | null>(null);
+  const [bills, setBills] = useState<PurchaseBill[]>([]);
+  const deleteBill = useDeleteBill();
 
   const stockable = (items ?? []).filter((i) => !i.is_bundle && i.active);
   const byId = new Map(stockable.map((i) => [String(i.id), i]));
@@ -53,6 +56,7 @@ export function PurchaseFormPage() {
         invoice_ref: invoice || null,
         purchased_at: date,
         notes: notes || null,
+        bill_ids: bills.map((b) => b.id),
         lines: filled.map((l) => ({
           item_id: Number(l.item_id),
           quantity: Number(l.quantity),
@@ -80,6 +84,23 @@ export function PurchaseFormPage() {
 
       <form onSubmit={submit} noValidate>
         {error && <div className="form-error" role="alert">{error}</div>}
+
+        <div className="card">
+          <div className="card-header">
+            <h2>Bill</h2>
+            <span className="subtle">Optional. Keeps a copy with the purchase.</span>
+          </div>
+          <div className="card-body">
+            <BillPicker
+              bills={bills}
+              onAdd={(b) => setBills((s) => [...s, b])}
+              onRemove={(b) => {
+                setBills((s) => s.filter((x) => x.id !== b.id));
+                deleteBill.mutate(b.id);
+              }}
+            />
+          </div>
+        </div>
 
         <div className="card">
           <div className="card-body form-grid purchase-head">

@@ -179,7 +179,18 @@ export interface Purchase {
   total: number;
   created_at: string;
   line_count: number;
+  bill_count: number;
   lines?: PurchaseLine[];
+  bills?: PurchaseBill[];
+}
+
+export interface PurchaseBill {
+  id: number;
+  purchase_id: number | null;
+  original_name: string | null;
+  mime: string;
+  size: number;
+  created_at: string;
 }
 
 export interface PurchaseInput {
@@ -187,6 +198,8 @@ export interface PurchaseInput {
   invoice_ref: string | null;
   purchased_at: string;
   notes: string | null;
+  /** Uploaded bill photos/PDFs to attach. */
+  bill_ids?: number[];
   lines: {
     item_id: number;
     quantity: number; // purchase units

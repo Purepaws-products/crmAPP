@@ -23,6 +23,7 @@ import type {
   ItemStage,
   ItemSummary,
   Purchase,
+  PurchaseBill,
   PurchaseInput,
   Supplier,
 } from '../shared/erp.ts';
@@ -428,6 +429,42 @@ export function useBackupNow() {
   const invalidate = useInvalidateErp();
   return useMutation({
     mutationFn: () => request<BackupInfo[]>('/erp/backups', { method: 'POST' }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+// ---------- bills ----------
+
+/** Sends a bill photo/PDF as the raw request body. */
+export async function uploadBill(file: Blob, name: string): Promise<PurchaseBill> {
+  const res = await fetch('/api/erp/bills', {
+    method: 'POST',
+    headers: { 'content-type': file.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(name) },
+    body: file,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401) window.dispatchEvent(new Event('crm:unauthorized'));
+    throw new ApiError(res.status, body.error ?? (res.status === 413 ? 'That file is too large' : res.statusText));
+  }
+  return res.json() as Promise<PurchaseBill>;
+}
+
+export const billUrl = (id: number) => `/api/erp/bills/${id}`;
+
+export function useDeleteBill() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: (id: number) => request<void>(`/erp/bills/${id}`, { method: 'DELETE' }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useAttachBills() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ purchaseId, ids }: { purchaseId: number; ids: number[] }) =>
+      request<PurchaseBill[]>(`/erp/purchases/${purchaseId}/bills`, { method: 'POST', body: JSON.stringify({ bill_ids: ids }) }),
     onSuccess: () => invalidate(),
   });
 }

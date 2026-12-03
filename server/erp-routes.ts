@@ -7,6 +7,8 @@ import { z } from 'zod';
 import type { Db } from './db.ts';
 import { HttpError, parse, parseId } from './http.ts';
 import { backupDir, listBackups, snapshot } from './backup.ts';
+import { attachBills, billPath, billsForPurchase, deleteBill, getBill, MAX_BILL_BYTES, saveBill } from './bills.ts';
+import { transaction } from './db.ts';
 import { adjustStock, createItem, getItem, getItemDetail, inventoryAlerts, listItems, updateItem } from './inventory.ts';
 import {
   createSupplier,
@@ -98,6 +100,7 @@ const purchaseSchema = z.object({
   invoice_ref: text(60),
   purchased_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick the purchase date'),
   notes: text(),
+  bill_ids: z.array(z.number().int().positive()).max(10).optional(),
   lines: z
     .array(
       z.object({
@@ -112,8 +115,14 @@ const purchaseSchema = z.object({
     .max(100),
 });
 
-export function erpRouter(db: Db, dbFile: string | null) {
+export function erpRouter(db: Db, dbFile: string | null, uploadsDir: string | null = null) {
   const r = express.Router();
+  // Bills are kept next to the database, outside the website folder.
+  const uploads = uploadsDir ?? (dbFile && dbFile !== ':memory:' ? path.join(path.dirname(dbFile), 'uploads') : null);
+  const requireUploads = () => {
+    if (!uploads) throw new HttpError(400, 'Bill uploads are not set up on this server');
+    return uploads;
+  };
 
   // ---------- items ----------
 
@@ -193,6 +202,42 @@ export function erpRouter(db: Db, dbFile: string | null) {
     const p = getPurchase(db, parseId(req));
     if (!p) throw new HttpError(404, 'Purchase not found');
     res.json(p);
+  });
+
+  // ---------- bills ----------
+
+  r.post('/bills', express.raw({ type: () => true, limit: MAX_BILL_BYTES + 1024 }), (req, res) => {
+    const root = requireUploads();
+    const name = typeof req.headers['x-file-name'] === 'string' ? decodeURIComponent(req.headers['x-file-name']) : null;
+    res.status(201).json(saveBill(db, root, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), name));
+  });
+
+  r.get('/bills/:id', (req, res) => {
+    const root = requireUploads();
+    const bill = getBill(db, parseId(req));
+    if (!bill) throw new HttpError(404, 'Bill not found');
+    const file = billPath(root, bill.stored_name);
+    if (!fs.existsSync(file)) throw new HttpError(404, 'The bill file is missing');
+    res.setHeader('Content-Type', bill.mime);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+    const ext = bill.stored_name.split('.').pop();
+    res.setHeader('Content-Disposition', `inline; filename="bill-${bill.id}.${ext}"`);
+    res.sendFile(file);
+  });
+
+  r.delete('/bills/:id', (req, res) => {
+    if (!deleteBill(db, requireUploads(), parseId(req))) throw new HttpError(404, 'Bill not found');
+    res.status(204).end();
+  });
+
+  r.post('/purchases/:id/bills', (req, res) => {
+    const id = parseId(req);
+    if (!getPurchase(db, id)) throw new HttpError(404, 'Purchase not found');
+    const { bill_ids } = parse(z.object({ bill_ids: z.array(z.number().int().positive()).min(1).max(10) }), req.body);
+    transaction(db, () => attachBills(db, id, bill_ids));
+    res.json(billsForPurchase(db, id));
   });
 
   // ---------- backups ----------

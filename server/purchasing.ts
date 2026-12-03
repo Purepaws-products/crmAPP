@@ -3,6 +3,7 @@
 import { transaction, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { addLot, getItem } from './inventory.ts';
+import { attachBills, billsForPurchase } from './bills.ts';
 import type { Purchase, PurchaseInput, PurchaseLine, Supplier } from '../shared/erp.ts';
 
 const iso = () => new Date().toISOString();
@@ -58,7 +59,8 @@ export function deleteSupplier(db: Db, id: number) {
 }
 
 const PURCHASE_SQL = `
-  SELECT p.*, s.name AS supplier_name, (SELECT COUNT(*) FROM purchase_lines pl WHERE pl.purchase_id = p.id) AS line_count
+  SELECT p.*, s.name AS supplier_name, (SELECT COUNT(*) FROM purchase_lines pl WHERE pl.purchase_id = p.id) AS line_count,
+         (SELECT COUNT(*) FROM purchase_bills b WHERE b.purchase_id = p.id) AS bill_count
   FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id`;
 
 export function listPurchases(db: Db, opts: { supplierId?: number; itemId?: number; limit?: number } = {}): Purchase[] {
@@ -91,7 +93,7 @@ export function getPurchase(db: Db, id: number): Purchase | null {
        WHERE pl.purchase_id = ? ORDER BY pl.id`,
     )
     .all(id) as unknown as PurchaseLine[];
-  return { ...p, lines };
+  return { ...p, lines, bills: billsForPurchase(db, id) };
 }
 
 export function recordPurchase(db: Db, input: PurchaseInput): Purchase {
@@ -129,6 +131,7 @@ export function recordPurchase(db: Db, input: PurchaseInput): Purchase {
       insLine.run(purchaseId, item.id, lot.id, line.quantity, line.unit_price, lineTotal);
     }
     db.prepare('UPDATE purchases SET total = ? WHERE id = ?').run(total, purchaseId);
+    if (input.bill_ids?.length) attachBills(db, purchaseId, input.bill_ids);
     return purchaseId;
   });
   return getPurchase(db, id)!;
