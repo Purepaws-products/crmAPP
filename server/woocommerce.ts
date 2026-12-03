@@ -9,6 +9,7 @@
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { addActivity } from './repository.ts';
 import { CLOSED_STAGES, type Stage, type StoreSyncStatus } from '../shared/domain.ts';
+import { importWooOrders, type WooOrderFull } from './order-sync.ts';
 
 const SOURCE = 'woocommerce';
 const PAID_STATUSES = new Set(['processing', 'completed']);
@@ -79,7 +80,7 @@ export function httpFetcher(cfg: WooConfig): Fetcher {
   };
 }
 
-async function fetchAll<T>(fetcher: Fetcher, path: string): Promise<T[]> {
+export async function fetchAll<T>(fetcher: Fetcher, path: string): Promise<T[]> {
   const all: T[] = [];
   for (let page = 1; ; page++) {
     const { items, totalPages } = await fetcher(path, page);
@@ -237,6 +238,10 @@ export async function syncWooCommerce(db: Db, fetcher: Fetcher, defaultOwner: st
 
     if (currency) setSetting(db, 'currency', currency);
   });
+
+  // The order pipeline (items, address, tracking) follows the store.
+  importWooOrders(db, orders as unknown as WooOrderFull[]);
+  setSetting(db, 'woo_orders_since', now);
 
   return { customers: customers.length, orders: orders.length, created, updated: Math.max(0, updated), currency };
 }

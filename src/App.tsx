@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, Boxes, CookingPot, KanbanSquare, LogOut, Truck, Users, Workflow } from 'lucide-react';
+import { House, LogOut } from 'lucide-react';
 import { LeadsPage } from './pages/LeadsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
@@ -16,6 +16,9 @@ import { ProductionPage } from './pages/ProductionPage.tsx';
 import { RecipeEditorPage } from './pages/RecipeEditorPage.tsx';
 import { BatchStartPage } from './pages/BatchStartPage.tsx';
 import { BatchDetailPage } from './pages/BatchDetailPage.tsx';
+import { OrdersPage } from './pages/OrdersPage.tsx';
+import { HomePage } from './pages/HomePage.tsx';
+import { NAV } from './nav.ts';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { ToastProvider } from './components/Toast.tsx';
 import { useAuth, useLogout, useMeta } from './api.ts';
@@ -24,15 +27,9 @@ import { setCurrency } from './format.ts';
 // Charts are heavy, so the analytics page is loaded on demand.
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
 
-const NAV = [
-  { to: '/leads', label: 'Leads', icon: Users },
-  { to: '/pipeline', label: 'Pipeline', icon: KanbanSquare },
-  { to: '/workflows', label: 'Workflows', icon: Workflow },
-  { to: '/analytics', label: 'Analytics', icon: BarChart3 },
-  { to: '/inventory', label: 'Inventory', icon: Boxes, group: 'Production' },
-  { to: '/production', label: 'Production', icon: CookingPot },
-  { to: '/purchases', label: 'Purchases', icon: Truck },
-];
+/** Phones start on the home screen; larger screens go straight to the sidebar sections. */
+const isPhone = () => window.matchMedia('(max-width: 800px)').matches;
+const START = () => (isPhone() ? '/home' : '/orders');
 
 export function App() {
   const qc = useQueryClient();
@@ -54,6 +51,7 @@ export function App() {
 function Workspace({ showSignOut }: { showSignOut: boolean }) {
   const { data: meta } = useMeta();
   const logout = useLogout();
+  const { pathname } = useLocation();
   if (!meta) return <div className="loading">Loading…</div>;
   setCurrency(meta.currency); // before anything renders money
 
@@ -70,6 +68,12 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
               <span className="brand-sub">Customers, sales and stock</span>
             </span>
           </div>
+          {pathname !== '/home' && (
+            <NavLink to="/home" className="home-btn show-sm" aria-label="Home: all sections">
+              <House aria-hidden />
+              <span>Home</span>
+            </NavLink>
+          )}
           <nav className="nav">
             {NAV.map(({ to, label, icon: Icon, group }) => [
               group && <span key={group} className="nav-group hide-sm">{group}</span>,
@@ -88,7 +92,9 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
         </aside>
         <main className="main">
           <Routes>
-            <Route path="/" element={<Navigate to="/leads" replace />} />
+            <Route path="/" element={<Navigate to={START()} replace />} />
+            <Route path="/home" element={<HomePage />} />
+            <Route path="/orders" element={<OrdersPage />} />
             <Route path="/leads" element={<LeadsPage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
             <Route path="/workflows" element={<WorkflowsPage />} />
@@ -112,7 +118,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
                 </Suspense>
               }
             />
-            <Route path="*" element={<Navigate to="/leads" replace />} />
+            <Route path="*" element={<Navigate to={START()} replace />} />
           </Routes>
         </main>
       </div>

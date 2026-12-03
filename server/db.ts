@@ -296,6 +296,107 @@ CREATE TABLE IF NOT EXISTS batch_events (
 );
 `;
 
+// Orders pipeline: website (WooCommerce) and offline orders, New → Shipped → Delivered.
+const SCHEMA_ORDERS = `
+CREATE TABLE IF NOT EXISTS orders (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel         TEXT    NOT NULL,          -- website | whatsapp | offline_retail | direct
+  external_source TEXT,                      -- woocommerce
+  external_id     INTEGER,
+  number          TEXT    NOT NULL,
+  lead_id         INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+  customer_name   TEXT    NOT NULL,
+  phone           TEXT,                      -- +91XXXXXXXXXX, or NULL when not a valid mobile
+  phone_raw       TEXT,
+  email           TEXT,
+  address_1       TEXT,
+  address_2       TEXT,
+  city            TEXT,
+  state           TEXT,
+  postcode        TEXT,
+  stage           TEXT    NOT NULL,          -- new | shipped | delivered | cancelled
+  exception       TEXT,                      -- ndr | rto
+  payment_status  TEXT    NOT NULL,          -- paid | pending | cod | credit | refunded
+  payment_method  TEXT,
+  woo_status      TEXT,
+  total           REAL    NOT NULL DEFAULT 0,
+  currency        TEXT    NOT NULL DEFAULT 'INR',
+  courier         TEXT,                      -- shiprocket | nimbuspost | other
+  courier_name    TEXT,
+  awb             TEXT,
+  tracking_url    TEXT,
+  history_only    INTEGER NOT NULL DEFAULT 0, -- imported from before go-live: no stock, no messages
+  stock_status    TEXT,                      -- after shipping: ok | short
+  notes           TEXT,
+  placed_at       TEXT    NOT NULL,
+  shipped_at      TEXT,
+  delivered_at    TEXT,
+  delivered_by    TEXT,                      -- app | woocommerce | courier | auto
+  cancelled_at    TEXT,
+  created_at      TEXT    NOT NULL,
+  updated_at      TEXT    NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_external ON orders(external_source, external_id) WHERE external_source IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_orders_stage ON orders(stage, placed_at);
+CREATE INDEX IF NOT EXISTS idx_orders_awb ON orders(awb);
+
+CREATE TABLE IF NOT EXISTS order_items (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id   INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  item_id    INTEGER REFERENCES items(id),
+  sku        TEXT    NOT NULL,
+  name       TEXT    NOT NULL,
+  quantity   REAL    NOT NULL,
+  unit_price REAL    NOT NULL DEFAULT 0,
+  line_total REAL    NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_order_items ON order_items(order_id);
+
+CREATE TABLE IF NOT EXISTS order_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id   INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  kind       TEXT    NOT NULL,
+  note       TEXT,
+  source     TEXT    NOT NULL,               -- app | woocommerce | courier | auto
+  created_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_order_events ON order_events(order_id);
+
+-- WhatsApp messages, prepared now and sent later. One per order and event.
+CREATE TABLE IF NOT EXISTS notifications (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id   INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  event      TEXT    NOT NULL,
+  phone      TEXT,
+  payload    TEXT    NOT NULL,
+  idem_key   TEXT    NOT NULL UNIQUE,
+  status     TEXT    NOT NULL,               -- logged | queued | skipped | sent | failed
+  error      TEXT,
+  created_at TEXT    NOT NULL,
+  sent_at    TEXT
+);
+
+-- Changes to send back to WooCommerce; retried until the store accepts them.
+CREATE TABLE IF NOT EXISTS woo_outbox (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id   INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  action     TEXT    NOT NULL,               -- shipped | completed | processing | cancelled
+  note       TEXT,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT    NOT NULL,
+  done_at    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS logistics_webhooks (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  received_at TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  order_id    INTEGER,
+  result      TEXT NOT NULL
+);
+`;
+
 function migrate(db: DatabaseSync) {
   db.exec(SCHEMA);
   const existing = new Set(
@@ -309,6 +410,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_ERP1);
   db.exec(SCHEMA_ERP_BILLS);
   db.exec(SCHEMA_ERP2);
+  db.exec(SCHEMA_ORDERS);
 }
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

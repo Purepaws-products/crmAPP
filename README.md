@@ -56,7 +56,7 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `SESSION_SECRET`| derived          | Random string used to sign session cookies. Changing it signs everyone out. |
 | `CURRENCY`      | store, else `USD`| Currency code for showing money. Defaults to the online store's currency once synced. |
 | `WOO_URL`       | (none)           | WooCommerce store URL, e.g. `https://example.com`. |
-| `WOO_CONSUMER_KEY` / `WOO_CONSUMER_SECRET` | (none) | WooCommerce REST API key with **Read** access. |
+| `WOO_CONSUMER_KEY` / `WOO_CONSUMER_SECRET` | (none) | WooCommerce REST API key. **Read** is enough for importing; **Read/Write** lets Orders update the store's status. |
 | `WOO_DEFAULT_OWNER` | `Unassigned` | Owner given to newly imported store customers. |
 | `WOO_SYNC_MINUTES`  | `60`         | How often the store is synced automatically. |
 | `RESEND_API_KEY`    | (none)       | Resend API key (sending access). Turns on workflow emails. |
@@ -68,6 +68,7 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `EMAIL_SEND_HOURS` / `EMAIL_TIMEZONE` | `9-19` / `Asia/Kolkata` | Emails only go out in this window. |
 | `WORKFLOW_RUN_MINUTES` | `15`      | How often workflows enrol people and send due emails. |
 | `EMAIL_ADDRESS` / `EMAIL_BRAND` | Kochin Jerky | Postal address and name in the email footer. |
+| `WHATSAPP_AUTOMATION_ENABLED` | `false` | When `true`, order WhatsApp messages are queued for sending instead of only being prepared and logged. |
 
 ### Online store (WooCommerce) sync
 
@@ -84,6 +85,19 @@ The **Workflows** tab holds email sequences. A workflow picks an audience (custo
 Two ready-made sequences are added on first start, **paused**: "Win back quiet customers" (four emails over 21 days, 60 days after the last order) and "Nudge leads who haven't ordered" (three emails over 10 days). Edit them, preview them, send yourself a test, then switch them on. Workflows can't be switched on until Resend is set up and `APP_PASSWORD` is set.
 
 Every email includes the postal address and a signed unsubscribe link (`/unsubscribe`), plus `List-Unsubscribe` headers for one-click unsubscribe in Gmail and other mail apps. The team can also unsubscribe someone from the lead panel.
+
+## Orders
+
+One board for website and offline (WhatsApp, B2B retail, direct) orders: **New → Shipped → Delivered**.
+
+- **Import**: website orders come in with the store sync (every 10 minutes for recent changes). Orders still open from the last 14 days before go-live join the board; older ones are imported as history only (no stock taken, no messages). On-hold orders sit in New marked *Payment pending* and can't be shipped from the app until payment is confirmed.
+- **New** orders show the batch codes they will be packed from (earliest expiry first) and whether stock on record covers them after older orders.
+- **Shipped**: reached when the store marks the order shipped or adds tracking, a courier webhook reports pickup or transit, or someone ships it in the app (Shiprocket, Nimbuspost, or another courier by name, with AWB and tracking link). Shipping takes the goods and packing supplies (courier bag by pouch count plus a label) out of stock, records the batch codes, and tells the store. If stock on record is short it still ships and is flagged.
+- **Delivered**: when the store or courier says so, or automatically 96 hours after shipping unless flagged NDR or RTO. The store is set to Completed.
+- **Courier webhook**: the address is shown under the settings button on the Orders page (`/hooks/logistics/<token>`; the token comes from `SESSION_SECRET`). Matches orders by AWB, then order number.
+- **WhatsApp**: order confirmed, shipped, out for delivery, delivered and failed-delivery messages are prepared once per order and event for +91 mobiles and shown on the order. Nothing is sent unless `WHATSAPP_AUTOMATION_ENABLED=true`.
+
+On phones the app opens on a **Home** screen with today's numbers and every section as a menu; the top bar's Home button returns to it.
 
 ## Inventory and purchases (ERP phase 1)
 

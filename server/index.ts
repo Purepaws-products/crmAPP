@@ -9,6 +9,7 @@ import { emailConfigFromEnv, resendSender } from './email.ts';
 import { ensureDefaultWorkflows, scheduleWorkflows } from './workflows.ts';
 import { scheduleDailyBackups, snapshotBeforeStart } from './backup.ts';
 import { ensureCatalogue } from './inventory.ts';
+import { scheduleOrderJob } from './order-sync.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,6 +44,8 @@ if (woo && (auth.password || process.env.ALLOW_SYNC_WITHOUT_PASSWORD === 'true')
   scheduleSync(db, woo, Math.max(5, Number(process.env.WOO_SYNC_MINUTES) || 60));
   console.log('Online store sync enabled.');
 }
+// Orders: pick up store changes, send updates back to the store and auto-deliver, every 10 minutes.
+scheduleOrderJob(db, woo && (auth.password || process.env.ALLOW_SYNC_WITHOUT_PASSWORD === 'true') ? woo : null);
 // Workflow emails: enrol and send every 15 minutes once Resend is set up and the app is protected.
 const email = emailConfigFromEnv();
 if (email && auth.password) {

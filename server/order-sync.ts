@@ -1,0 +1,322 @@
+// WooCommerce ⇄ order pipeline.
+//  - importWooOrders: creates/updates pipeline orders from store orders (items, address, payment,
+//    tracking added by the Shipment Tracker plugin) and moves them along when the store moves them.
+//  - processWooOutbox: sends the app's changes back (shipped / completed / processing / cancelled).
+//    Needs a Read/Write API key; with a read-only key the changes wait and the screen says so.
+import { getSetting, setSetting, transaction, type Db } from './db.ts';
+import { getItemBySku } from './inventory.ts';
+import {
+  autoDeliver,
+  cancelOrder,
+  confirmPayment,
+  deliverOrder,
+  getOrderRow,
+  goLive,
+  insertOrder,
+  logEvent,
+  queueNotification,
+  shipOrder,
+  updateTracking,
+} from './orders.ts';
+import { fetchAll, httpFetcher, type Fetcher, type WooConfig } from './woocommerce.ts';
+import type { Courier, OrderStage, PaymentStatus } from '../shared/orders.ts';
+
+interface WooAddr {
+  first_name?: string;
+  last_name?: string;
+  company?: string;
+  address_1?: string;
+  address_2?: string;
+  city?: string;
+  state?: string;
+  postcode?: string;
+  email?: string;
+  phone?: string;
+}
+
+export interface WooOrderFull {
+  id: number;
+  number?: string;
+  status: string;
+  currency?: string;
+  total: string;
+  date_created_gmt: string;
+  date_modified_gmt?: string;
+  date_completed_gmt?: string | null;
+  payment_method?: string;
+  payment_method_title?: string;
+  billing?: WooAddr;
+  shipping?: WooAddr;
+  line_items?: { sku?: string; name?: string; quantity?: number; price?: number | string; total?: string }[];
+  meta_data?: { key: string; value: unknown }[];
+}
+
+const HISTORY_DAYS = 14;
+const SKIP = new Set(['pending', 'checkout-draft', 'trash']);
+const gmt = (s?: string | null) => (s ? new Date(s.endsWith('Z') ? s : `${s}Z`).toISOString() : null);
+const clean = (s?: string | null) => (s ?? '').trim() || null;
+
+/** What the store's state means for the pipeline. */
+export function wooStage(o: WooOrderFull, tracking: Tracking): OrderStage {
+  const s = o.status;
+  if (s === 'cancelled' || s === 'failed' || s === 'refunded') return 'cancelled';
+  if (s === 'completed' || s === 'delivered' || /deliver/i.test(tracking.status ?? '')) return 'delivered';
+  if (s === 'shipped' || s === 'out-for-delivery' || s === 'in-transit' || tracking.awb) return 'shipped';
+  return 'new';
+}
+
+const wooPayment = (o: WooOrderFull): PaymentStatus =>
+  o.status === 'refunded' ? 'refunded' : o.payment_method === 'cod' ? 'cod' : o.status === 'on-hold' ? 'pending' : 'paid';
+
+interface Tracking {
+  courier: Courier | null;
+  courier_name: string | null;
+  awb: string | null;
+  tracking_url: string | null;
+  status: string | null;
+}
+
+/** Courier and AWB from the Shipment Tracker plugin (and similar plugins' meta). */
+export function wooTracking(o: WooOrderFull): Tracking {
+  const meta = new Map((o.meta_data ?? []).map((m) => [m.key, m.value]));
+  let t: Record<string, unknown> = {};
+  const raw = meta.get('_bt_shipment_tracking');
+  if (raw && typeof raw === 'object') t = raw as Record<string, unknown>;
+  else if (typeof raw === 'string') {
+    try {
+      t = JSON.parse(raw);
+    } catch {
+      t = {};
+    }
+  }
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null);
+  const awb = str(meta.get('_bt_shipping_awb')) ?? str(t.awb) ?? str(meta.get('awb')) ?? str(meta.get('AWB Number'));
+  const provider = (str(meta.get('_bt_shipping_provider')) ?? str(t.shipping_provider) ?? '').toLowerCase();
+  const courier: Courier | null = !awb ? null : provider.includes('shiprocket') ? 'shiprocket' : provider.includes('nimbus') ? 'nimbuspost' : 'other';
+  return {
+    courier,
+    courier_name: str(t.courier_name) ?? (courier === 'other' ? provider || null : null),
+    awb,
+    tracking_url: str(t.tracking_url) ?? str(meta.get('track_url')) ?? str(meta.get('Tracking Url')),
+    status: str(t.current_status),
+  };
+}
+
+/** Upserts pipeline orders from WooCommerce orders. Returns how many orders changed. */
+export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()) {
+  const live = new Date(goLive(db, now)).getTime();
+  const firstImport = !getSetting(db, 'orders_first_import_done');
+  const findByExternal = db.prepare("SELECT id FROM orders WHERE external_source = 'woocommerce' AND external_id = ?");
+  const leadByEmail = db.prepare("SELECT id FROM leads WHERE external_source = 'woocommerce' AND external_id = ?");
+  let changed = 0;
+
+  for (const o of orders) {
+    const existing = findByExternal.get(o.id) as { id: number } | undefined;
+    if (!existing && SKIP.has(o.status)) continue;
+    const tracking = wooTracking(o);
+    const target = wooStage(o, tracking);
+    const placedAt = gmt(o.date_created_gmt) ?? now.toISOString();
+    const b = o.billing ?? {};
+    const s = o.shipping ?? {};
+    const addr = clean(s.address_1) ? s : b;
+    const email = clean(b.email)?.toLowerCase() ?? null;
+    const leadId = email ? ((leadByEmail.get(email) as { id: number } | undefined)?.id ?? null) : null;
+
+    try {
+      transaction(db, () => {
+        if (!existing) {
+          // Before go-live, only recent unshipped orders enter the pipeline; the rest is history.
+          const placedMs = new Date(placedAt).getTime();
+          const beforeLive = placedMs < live;
+          const history = beforeLive && !(target === 'new' && placedMs >= live - HISTORY_DAYS * 86_400_000);
+          const id = insertOrder(db, {
+            channel: 'website',
+            external_source: 'woocommerce',
+            external_id: o.id,
+            number: String(o.number ?? o.id),
+            lead_id: leadId,
+            customer_name: [clean(addr.first_name) ?? clean(b.first_name), clean(addr.last_name) ?? clean(b.last_name)].filter(Boolean).join(' ') || email || 'Customer',
+            phone_raw: clean(b.phone) ?? clean(s.phone),
+            email,
+            address_1: clean(addr.address_1),
+            address_2: clean(addr.address_2),
+            city: clean(addr.city),
+            state: clean(addr.state),
+            postcode: clean(addr.postcode),
+            stage: history ? (target === 'new' ? 'delivered' : target) : 'new',
+            payment_status: wooPayment(o),
+            payment_method: clean(o.payment_method_title) ?? clean(o.payment_method),
+            woo_status: o.status,
+            total: Number(o.total) || 0,
+            currency: o.currency || 'INR',
+            history_only: history,
+            notes: null,
+            placed_at: placedAt,
+            shipped_at: history && target !== 'cancelled' ? placedAt : null,
+            delivered_at: history && (target === 'delivered' || target === 'new') ? (gmt(o.date_completed_gmt) ?? placedAt) : null,
+            delivered_by: history && (target === 'delivered' || target === 'new') ? 'woocommerce' : null,
+            cancelled_at: history && target === 'cancelled' ? (gmt(o.date_modified_gmt) ?? placedAt) : null,
+            courier: tracking.courier,
+            courier_name: tracking.courier_name,
+            awb: tracking.awb,
+            tracking_url: tracking.tracking_url,
+            items: (o.line_items ?? []).map((l) => {
+              const sku = clean(l.sku) ?? '';
+              const item = sku ? getItemBySku(db, sku) : null;
+              const qty = Number(l.quantity) || 0;
+              return { item_id: item?.id ?? null, sku, name: clean(l.name) ?? sku, quantity: qty, unit_price: Number(l.price) || 0, line_total: Number(l.total) || 0 };
+            }),
+          });
+          changed++;
+          if (history) {
+            logEvent(db, id, 'imported', `Imported from the store as history (${o.status})`, 'woocommerce');
+            return;
+          }
+          logEvent(db, id, 'placed', `Website order (${o.status})`, 'woocommerce', placedAt);
+          if (wooPayment(o) !== 'pending') queueNotification(db, id, 'order_confirmed');
+          // An order that is already further along in the store follows it.
+          if (target === 'shipped' || target === 'delivered') shipOrder(db, id, { source: 'woocommerce', ...tracking });
+          if (target === 'delivered') deliverOrder(db, id, 'woocommerce');
+          if (target === 'cancelled') cancelOrder(db, id, `Store status: ${o.status}`, 'woocommerce');
+          return;
+        }
+
+        const cur = getOrderRow(db, existing.id)!;
+        if (cur.woo_status !== o.status) {
+          db.prepare('UPDATE orders SET woo_status = ?, updated_at = ? WHERE id = ?').run(o.status, now.toISOString(), cur.id);
+          if (!cur.history_only) logEvent(db, cur.id, 'store_status', `Store status: ${o.status}`, 'woocommerce');
+          changed++;
+        }
+        if (cur.lead_id == null && leadId) db.prepare('UPDATE orders SET lead_id = ? WHERE id = ?').run(leadId, cur.id);
+        if (cur.history_only) return;
+        if (cur.payment_status === 'pending' && wooPayment(o) === 'paid') confirmPayment(db, cur.id, 'woocommerce');
+        if (cur.stage === 'new' && (target === 'shipped' || target === 'delivered')) {
+          shipOrder(db, cur.id, { source: 'woocommerce', ...tracking });
+          changed++;
+        } else if (cur.stage === 'shipped' && tracking.awb && !cur.awb) {
+          updateTracking(db, cur.id, tracking, 'woocommerce');
+        }
+        const after = getOrderRow(db, cur.id)!;
+        if (after.stage === 'shipped' && target === 'delivered') {
+          deliverOrder(db, cur.id, 'woocommerce');
+          changed++;
+        }
+        if ((after.stage === 'new' || after.stage === 'shipped') && target === 'cancelled') {
+          cancelOrder(db, cur.id, `Store status: ${o.status}`, 'woocommerce');
+          changed++;
+        }
+      });
+    } catch (err) {
+      console.error(`Order ${o.number ?? o.id} could not be imported:`, err instanceof Error ? err.message : err);
+    }
+  }
+  if (firstImport && orders.length) setSetting(db, 'orders_first_import_done', now.toISOString());
+  return changed;
+}
+
+// ---------- write-back ----------
+
+export type WooWriter = (method: 'PUT' | 'POST', path: string, body: unknown) => Promise<{ status: number; body: unknown }>;
+
+export function httpWriter(cfg: WooConfig): WooWriter {
+  const auth = 'Basic ' + Buffer.from(`${cfg.key}:${cfg.secret}`).toString('base64');
+  return async (method, path, body) => {
+    const res = await fetch(`${cfg.url}/wp-json/wc/v3/${path}`, {
+      method,
+      headers: { authorization: auth, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+}
+
+const WOO_STATUS = { shipped: 'shipped', completed: 'completed', processing: 'processing', cancelled: 'cancelled' } as const;
+
+/** Sends queued changes to WooCommerce. Stops early if the key can't write. */
+export async function processWooOutbox(db: Db, write: WooWriter) {
+  const pending = db
+    .prepare(
+      `SELECT w.id, w.action, w.note, w.attempts, o.external_id, o.number FROM woo_outbox w JOIN orders o ON o.id = w.order_id
+       WHERE w.done_at IS NULL AND w.attempts < 20 ORDER BY w.id LIMIT 50`,
+    )
+    .all() as { id: number; action: keyof typeof WOO_STATUS; note: string | null; attempts: number; external_id: number; number: string }[];
+  let sent = 0;
+  for (const job of pending) {
+    const fail = (msg: string) =>
+      db.prepare('UPDATE woo_outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?').run(msg.slice(0, 300), job.id);
+    try {
+      if (job.note) {
+        const n = await write('POST', `orders/${job.external_id}/notes`, { note: `Kochin Jerky CRM: ${job.note}`, customer_note: false });
+        if (n.status === 401 || n.status === 403) {
+          setSetting(db, 'woo_write_access', JSON.stringify({ state: 'denied', at: new Date().toISOString() }));
+          fail('The WooCommerce key is read-only');
+          return sent;
+        }
+      }
+      const r = await write('PUT', `orders/${job.external_id}`, { status: WOO_STATUS[job.action] });
+      if (r.status === 401 || r.status === 403) {
+        setSetting(db, 'woo_write_access', JSON.stringify({ state: 'denied', at: new Date().toISOString() }));
+        fail('The WooCommerce key is read-only');
+        return sent;
+      }
+      if (r.status >= 400) {
+        fail(`Store answered HTTP ${r.status}`);
+        continue;
+      }
+      setSetting(db, 'woo_write_access', JSON.stringify({ state: 'ok', at: new Date().toISOString() }));
+      db.prepare('UPDATE woo_outbox SET done_at = ?, attempts = attempts + 1, last_error = NULL WHERE id = ?').run(new Date().toISOString(), job.id);
+      sent++;
+    } catch (err) {
+      fail(err instanceof Error ? err.message : String(err));
+    }
+  }
+  return sent;
+}
+
+export function wooWriteState(db: Db): { state: 'unknown' | 'ok' | 'denied'; at: string | null } {
+  const raw = getSetting(db, 'woo_write_access');
+  if (!raw) return { state: 'unknown', at: null };
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { state: 'unknown', at: null };
+  }
+}
+
+// ---------- frequent order job ----------
+
+
+let jobRunning = false;
+
+/** Every few minutes: pull recently changed store orders, send queued updates back, auto-deliver. */
+export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetcher, writer?: WooWriter, now = new Date()) {
+  if (jobRunning) return;
+  jobRunning = true;
+  try {
+    if (cfg) {
+      const since = getSetting(db, 'woo_orders_since');
+      // Before the first full sync there is nothing to compare against; the hourly sync does the import.
+      if (since) {
+        const from = new Date(new Date(since).getTime() - 5 * 60_000).toISOString().slice(0, 19);
+        const recent = await fetchAll<WooOrderFull>(
+          fetcher ?? httpFetcher(cfg),
+          `orders?status=any&modified_after=${encodeURIComponent(from)}&dates_are_gmt=true&orderby=modified&order=asc`,
+        );
+        importWooOrders(db, recent, now);
+        setSetting(db, 'woo_orders_since', now.toISOString());
+      }
+      await processWooOutbox(db, writer ?? httpWriter(cfg));
+    }
+    autoDeliver(db, now);
+  } catch (err) {
+    console.error('Order job failed:', err instanceof Error ? err.message : err);
+  } finally {
+    jobRunning = false;
+  }
+}
+
+export function scheduleOrderJob(db: Db, cfg: WooConfig | null, minutes = 10) {
+  setTimeout(() => void runOrderJob(db, cfg), 60_000).unref();
+  setInterval(() => void runOrderJob(db, cfg), minutes * 60_000).unref();
+}

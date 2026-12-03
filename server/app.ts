@@ -27,6 +27,7 @@ import {
 } from './workflows.ts';
 import { unsubscribePage } from './unsubscribe-page.ts';
 import { erpRouter } from './erp-routes.ts';
+import { homeStats, logisticsWebhook, ordersRouter } from './order-routes.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -177,6 +178,9 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     unsubscribeLead(db, leadId);
     res.type('html').send(unsubscribePage('done', ''));
   });
+
+  // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
+  app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
 
   const api = express.Router();
 
@@ -332,6 +336,11 @@ export function createApp(db: Db, opts: AppOptions = {}) {
 
   api.get('/analytics', (_req, res) => {
     res.json(computeAnalytics(db));
+  });
+
+  api.use('/orders', ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null }));
+  api.get('/home', (_req, res) => {
+    res.json(homeStats(db));
   });
 
   api.use('/erp', erpRouter(db, opts.dbFile ?? null, opts.uploadsDir ?? null));

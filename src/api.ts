@@ -35,6 +35,7 @@ import type {
   PurchaseInput,
   Supplier,
 } from '../shared/erp.ts';
+import type { HomeStats, OfflineOrderInput, OrderBoard, OrderChannel, OrderDetail, OrderSettings, ShipPlan } from '../shared/orders.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -536,3 +537,61 @@ export function useCompleteBatch() {
     onSuccess: () => invalidate(),
   });
 }
+
+// ---------- orders ----------
+
+function useInvalidateOrders() {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: ['orders'] });
+    qc.invalidateQueries({ queryKey: ['erp'] });
+    qc.invalidateQueries({ queryKey: ['home'] });
+  };
+}
+
+export const useOrders = (filter: { channel?: OrderChannel | ''; search?: string }) =>
+  useQuery({
+    queryKey: ['orders', 'board', filter],
+    queryFn: () => {
+      const p = new URLSearchParams();
+      if (filter.channel) p.set('channel', filter.channel);
+      if (filter.search?.trim()) p.set('search', filter.search.trim());
+      return request<OrderBoard>(`/orders${p.size ? `?${p}` : ''}`);
+    },
+    placeholderData: keepPreviousData,
+    refetchInterval: 60_000, // ages, timers and store updates stay fresh
+  });
+
+export const useOrder = (id: number | null) =>
+  useQuery({ queryKey: ['orders', 'one', id], queryFn: () => request<OrderDetail>(`/orders/${id}`), enabled: id != null });
+
+export const useShipPlan = (id: number | null) =>
+  useQuery({ queryKey: ['orders', 'plan', id], queryFn: () => request<ShipPlan>(`/orders/${id}/ship-plan`), enabled: id != null });
+
+export const useOrderSettings = () =>
+  useQuery({ queryKey: ['orders', 'settings'], queryFn: () => request<OrderSettings>('/orders/settings') });
+
+export function useOrderAction() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: ({ id, action, body }: { id: number; action: 'ship' | 'deliver' | 'exception' | 'confirm-payment' | 'cancel' | 'tracking'; body?: unknown }) =>
+      request<OrderDetail>(`/orders/${id}/${action}`, { method: action === 'tracking' ? 'PATCH' : 'POST', body: JSON.stringify(body ?? {}) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useCreateOrder() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (input: OfflineOrderInput) => request<OrderDetail>('/orders', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useSyncOrders() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({ mutationFn: () => request<{ ok: true }>('/orders/sync', { method: 'POST' }), onSuccess: () => invalidate() });
+}
+
+export const useHomeStats = () =>
+  useQuery({ queryKey: ['home'], queryFn: () => request<HomeStats>('/home'), refetchInterval: 120_000 });
