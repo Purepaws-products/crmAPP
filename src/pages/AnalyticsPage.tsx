@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { MessageSquare } from 'lucide-react';
 import { OPEN_STAGES, SOURCE_LABELS, STAGE_LABELS, type Analytics } from '../../shared/domain.ts';
-import { useAnalytics } from '../api.ts';
+import { ORDER_SCOPES, SALES_SOURCE_LABELS, SCOPE_LABELS, type OrderScope, type SalesAnalytics } from '../../shared/orders.ts';
+import { useAnalytics, useSales } from '../api.ts';
 import {
   fmtCompactCurrency,
   fmtCurrency,
@@ -15,48 +17,275 @@ import { Owner, StageBadge, stageColor } from '../components/StageBadge.tsx';
 import { OrderText } from '../components/OrderText.tsx';
 import { ACTIVITY_ICONS, ACTIVITY_LABELS, useOpenLead } from '../components/LeadDrawer.tsx';
 
-const ACCENT = '#b9121b'; // brand red: only the current month
-const NEUTRAL = '#8f8f8f'; // every other month
+const ACCENT = '#b9121b'; // brand red: offline sales, or the latest month in a single series
+const INK = '#3f3f3f'; // online sales
+const NEUTRAL = '#a3a3a3'; // other months in a single series
 const AXIS = { fill: '#737373', fontSize: 12 };
 const GRID = 'rgb(23 23 23 / 6%)';
 
+const isScope = (v: string | null): v is OrderScope => !!v && (ORDER_SCOPES as readonly string[]).includes(v);
+
 export function AnalyticsPage() {
   const { data, isLoading, isError } = useAnalytics();
+  const sales = useSales();
+  const [params, setParams] = useSearchParams();
+  const scope: OrderScope = isScope(params.get('scope')) ? (params.get('scope') as OrderScope) : 'all';
+  const months = sales.data?.months;
 
   return (
     <>
       <div className="page-header">
-        <h1>Analytics</h1>
+        <div>
+          <h1>Analytics</h1>
+          {months && <p className="muted">{fmtMonth(months[0].month, true)} to {fmtMonth(months[11].month, true)}</p>}
+        </div>
       </div>
+      <div className="scope-bar">
+        <nav className="scope-tabs" aria-label="Which sales">
+          {ORDER_SCOPES.map((s) => (
+            <button
+              key={s}
+              className="scope-tab"
+              aria-current={scope === s ? 'page' : undefined}
+              onClick={() =>
+                setParams((p) => {
+                  const next = new URLSearchParams(p);
+                  if (s === 'all') next.delete('scope');
+                  else next.set('scope', s);
+                  return next;
+                })
+              }
+            >
+              {s === 'all' ? 'Online and offline' : SCOPE_LABELS[s]}
+            </button>
+          ))}
+        </nav>
+        <span className="scope-hint subtle hide-sm">
+          {scope === 'online' ? 'Website store' : scope === 'offline' ? 'Zoho Books invoices, WhatsApp, B2B retail and direct' : 'Every paid or invoiced order'}
+        </span>
+      </div>
+
+      {sales.isLoading && <div className="loading">Loading sales…</div>}
+      {sales.isError && <div className="empty">Sales couldn't be loaded. Check your connection, then refresh</div>}
+      {sales.data && <Sales data={sales.data} scope={scope} />}
+
+      <h2 className="section-heading">Leads and pipeline</h2>
       {isLoading && <div className="loading">Loading analytics…</div>}
-      {isError && <div className="empty">Analytics couldn't be loaded. Check that the server is running, then refresh.</div>}
+      {isError && <div className="empty">Analytics couldn't be loaded. Check your connection, then refresh</div>}
       {data && <Dashboard data={data} />}
     </>
   );
 }
 
+// ---------- sales (orders) ----------
+
+function change(now: number, before: number): ReactNode {
+  if (!before) return now ? 'Nothing last month' : 'Same as last month';
+  const pct = Math.round(((now - before) / before) * 100);
+  if (pct === 0) return 'Same as last month';
+  return (
+    <>
+      <span className={pct > 0 ? 'up' : 'down'}>{pct > 0 ? '+' : '−'}{Math.abs(pct)}%</span> vs last month
+    </>
+  );
+}
+
+function Sales({ data, scope }: { data: SalesAnalytics; scope: OrderScope }) {
+  const t = data.totals[scope];
+  const year = t.year;
+  const onlineYear = data.totals.online.year.revenue;
+  const offlineYear = data.totals.offline.year.revenue;
+  const sources = data.sources.filter((s) => scope === 'all' || (scope === 'online') === (s.source === 'website'));
+  const maxSource = Math.max(1, ...sources.map((s) => s.revenue));
+  const products = data.products[scope];
+  const maxProduct = Math.max(1, ...products.map((p) => p.revenue));
+  const customers = data.customers[scope];
+  const chart = data.months.map((m) => ({ ...m, label: fmtMonth(m.month), total: m.online + m.offline }));
+  const value = (m: (typeof chart)[number]) => (scope === 'online' ? m.online : scope === 'offline' ? m.offline : m.total);
+  const accentMonth = [...chart].reverse().find((m) => value(m) > 0)?.month;
+  const sharePct = (n: number) => (year.revenue ? Math.round((n / year.revenue) * 100) : 0);
+
+  return (
+    <>
+      <section className="hero" aria-label="Sales summary">
+        <div className="hero-label">{scope === 'all' ? 'Sales, last 12 months' : `${SCOPE_LABELS[scope]} sales, last 12 months`}</div>
+        <div className="hero-value num">{fmtCurrency(year.revenue)}</div>
+        <div className="hero-sub">
+          {scope === 'all' ? (
+            <>
+              <strong className="num">{fmtCurrency(onlineYear)}</strong> online and <strong className="num">{fmtCurrency(offlineYear)}</strong> offline, from{' '}
+              <strong className="num">{fmtNumber(year.orders)}</strong> orders
+            </>
+          ) : (
+            <>
+              <strong className="num">{fmtNumber(year.orders)}</strong> orders from <strong className="num">{fmtNumber(year.customers)}</strong> customers
+            </>
+          )}
+        </div>
+      </section>
+
+      <div className="kpis">
+        <Kpi label="This month" value={fmtCurrency(t.this_month.revenue)} sub={change(t.this_month.revenue, t.last_month.revenue)} />
+        <Kpi label="Orders this month" value={fmtNumber(t.this_month.orders)} sub={`${fmtNumber(t.last_month.orders)} last month`} />
+        <Kpi label="Average order" value={year.aov == null ? '–' : fmtCurrency(Math.round(year.aov))} sub="Over 12 months" />
+        <Kpi
+          label="Customers"
+          value={fmtNumber(year.customers)}
+          sub={year.customers ? `${fmtNumber(year.repeat_customers)} ordered more than once` : 'Over 12 months'}
+        />
+      </div>
+
+      <div className="grid-main">
+        <ChartCard
+          title="Sales per month"
+          legend={
+            scope === 'all' ? (
+              <span className="legend">
+                <span><i style={{ background: INK }} />Online</span>
+                <span><i style={{ background: ACCENT }} />Offline</span>
+              </span>
+            ) : null
+          }
+          table={{
+            head: scope === 'all' ? ['Month', 'Online', 'Offline', 'Total'] : ['Month', 'Orders', 'Sales'],
+            rows: chart.map((m) =>
+              scope === 'all'
+                ? [fmtMonth(m.month, true), fmtCurrency(m.online), fmtCurrency(m.offline), fmtCurrency(m.total)]
+                : [fmtMonth(m.month, true), fmtNumber(scope === 'online' ? m.online_orders : m.offline_orders), fmtCurrency(value(m))],
+            ),
+          }}
+        >
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chart} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barCategoryGap="24%">
+              <CartesianGrid vertical={false} stroke={GRID} />
+              <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: 'rgb(23 23 23 / 14%)' }} tick={AXIS} />
+              <YAxis tickLine={false} axisLine={false} tick={AXIS} width={56} tickFormatter={(v: number) => fmtCompactCurrency(v)} allowDecimals={false} />
+              <Tooltip cursor={{ fill: 'rgb(23 23 23 / 4%)' }} content={<SalesTooltip scope={scope} />} />
+              {scope === 'all' ? (
+                <>
+                  <Bar dataKey="online" stackId="s" fill={INK} maxBarSize={40} isAnimationActive={false} />
+                  <Bar dataKey="offline" stackId="s" fill={ACCENT} radius={[4, 4, 0, 0]} maxBarSize={40} isAnimationActive={false} />
+                </>
+              ) : (
+                <Bar dataKey={scope} radius={[4, 4, 0, 0]} maxBarSize={40} isAnimationActive={false}>
+                  {chart.map((d) => <Cell key={d.month} fill={d.month === accentMonth ? ACCENT : NEUTRAL} />)}
+                </Bar>
+              )}
+            </BarChart>
+          </ResponsiveContainer>
+        </ChartCard>
+
+        <div className="card">
+          <div className="card-header"><h2>Where sales come from</h2></div>
+          <div className="card-body">
+            {sources.length === 0 ? (
+              <p className="subtle">No sales in the last 12 months</p>
+            ) : (
+              <ul className="share-list">
+                {sources.map((s) => (
+                  <li key={s.source}>
+                    <div className="share-top">
+                      <span>{SALES_SOURCE_LABELS[s.source]}</span>
+                      <span className="num">{fmtCurrency(s.revenue)}</span>
+                    </div>
+                    <div className="bar-track"><span className="bar-inline" style={{ display: 'block', width: `${(s.revenue / maxSource) * 100}%` }} /></div>
+                    <div className="subtle num">{fmtNumber(s.orders)} {s.orders === 1 ? 'order' : 'orders'} · {sharePct(s.revenue)}% of sales</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header"><h2>Best-selling products</h2></div>
+          <div className="table-wrap" style={{ marginTop: 4 }}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th className="hide-sm" style={{ width: '28%' }}><span className="sr-only">Share</span></th>
+                  <th className="right">Sold</th>
+                  <th className="right">Sales</th>
+                </tr>
+              </thead>
+              <tbody>
+                {products.length === 0 && <tr><td colSpan={4} className="subtle">No line items yet</td></tr>}
+                {products.map((p) => (
+                  <tr key={p.sku || p.name}>
+                    <td>{p.name}</td>
+                    <td className="hide-sm"><div className="bar-track"><div className="bar-inline" style={{ width: `${(p.revenue / maxProduct) * 100}%` }} /></div></td>
+                    <td className="right num">{fmtNumber(p.quantity)}</td>
+                    <td className="right num">{fmtCurrency(p.revenue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {scope !== 'online' && data.offline_without_items > 0 && (
+            <div className="card-foot subtle">
+              {fmtNumber(data.offline_without_items)} offline {data.offline_without_items === 1 ? 'order has' : 'orders have'} no line items (Zoho invoices imported as history), so they count in sales but not here
+            </div>
+          )}
+        </div>
+        <div className="card">
+          <div className="card-header"><h2>Top customers</h2></div>
+          <div className="table-wrap" style={{ marginTop: 4 }}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  {scope === 'all' && <th className="hide-sm">Channel</th>}
+                  <th className="right">Orders</th>
+                  <th className="right">Sales</th>
+                </tr>
+              </thead>
+              <tbody>
+                {customers.length === 0 && <tr><td colSpan={4} className="subtle">No customers yet</td></tr>}
+                {customers.map((c, i) => (
+                  <tr key={`${c.name}-${i}`}>
+                    <td>{c.name}</td>
+                    {scope === 'all' && <td className="hide-sm subtle">{c.online ? 'Online' : 'Offline'}</td>}
+                    <td className="right num">{fmtNumber(c.orders)}</td>
+                    <td className="right num">{fmtCurrency(c.revenue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function SalesTooltip({ active, payload, scope }: { active?: boolean; payload?: readonly { payload?: SalesAnalytics['months'][number] }[]; scope: OrderScope }) {
+  const m = payload?.[0]?.payload;
+  if (!active || !m) return null;
+  return (
+    <div className="chart-tooltip sales-tt">
+      <div className="t-label">{fmtMonth(m.month, true)}</div>
+      {scope !== 'offline' && <div className="num">Online {fmtCurrency(m.online)} · {m.online_orders} orders</div>}
+      {scope !== 'online' && <div className="num">Offline {fmtCurrency(m.offline)} · {m.offline_orders} orders</div>}
+      {scope === 'all' && <div className="num t-total">Total {fmtCurrency(m.online + m.offline)}</div>}
+    </div>
+  );
+}
+
+// ---------- leads and pipeline ----------
+
 function Dashboard({ data }: { data: Analytics }) {
   const { totals } = data;
   const openLead = useOpenLead();
   const delta = totals.newLast30Days - totals.newPrior30Days;
-  const monthly = data.monthly.map((m) => ({ ...m, label: fmtMonth(m.month) }));
   const recentMonths = [...data.monthly].reverse();
   const maxNew = Math.max(1, ...recentMonths.map((m) => m.newLeads));
   const currentMonth = data.monthly.at(-1)?.month;
-  // Accent the latest month with revenue, so early in a month the red bar is not empty.
-  const accentMonth = [...data.monthly].reverse().find((m) => m.wonValue > 0)?.month;
 
   return (
     <>
-      <section className="hero" aria-label="Revenue summary">
-        <div className="hero-label">Revenue won to date</div>
-        <div className="hero-value num">{fmtCurrency(totals.wonRevenue)}</div>
-        <div className="hero-sub">
-          From <strong className="num">{fmtNumber(totals.wonCount)}</strong> customers won out of{' '}
-          <strong className="num">{fmtNumber(totals.leads)}</strong> leads in the book.
-        </div>
-      </section>
-
       <div className="kpis">
         <Kpi
           label="Open pipeline"
@@ -80,22 +309,17 @@ function Dashboard({ data }: { data: Analytics }) {
           sub={`${totals.wonCount} won · ${totals.lostCount} lost`}
         />
         <Kpi
-          label="Average deal"
-          value={totals.avgDealSize == null ? '–' : fmtCurrency(Math.round(totals.avgDealSize))}
-          sub={totals.avgDaysToClose == null ? 'Across won deals' : `Closes in ${Math.round(totals.avgDaysToClose)} days on average`}
+          label="Customers in the book"
+          value={fmtNumber(totals.wonCount)}
+          sub={`Out of ${fmtNumber(totals.leads)} leads`}
         />
       </div>
 
-      <div className="grid-main">
-        <ChartCard
-          title="Revenue won per month"
-          table={{
-            head: ['Month', 'Deals won', 'Revenue'],
-            rows: data.monthly.map((m) => [fmtMonth(m.month, true), fmtNumber(m.wonCount), fmtCurrency(m.wonValue)]),
-          }}
-        >
-          <MonthlyBar data={monthly} current={accentMonth} />
-        </ChartCard>
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header"><h2>Open pipeline by stage</h2></div>
+          <div className="card-body"><Funnel data={data} /></div>
+        </div>
         <div className="card">
           <div className="card-header"><h2>New leads per month</h2></div>
           <div className="card-body">
@@ -114,16 +338,10 @@ function Dashboard({ data }: { data: Analytics }) {
         </div>
       </div>
 
-      <div className="grid-2">
-        <div className="card">
-          <div className="card-header"><h2>Open pipeline by stage</h2></div>
-          <div className="card-body"><Funnel data={data} /></div>
-        </div>
-        <div className="card">
-          <div className="card-header"><h2>Lead sources</h2></div>
-          <div className="table-wrap" style={{ marginTop: 4 }}>
-            <SourcesTable data={data} />
-          </div>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="card-header"><h2>Lead sources</h2></div>
+        <div className="table-wrap" style={{ marginTop: 4 }}>
+          <SourcesTable data={data} />
         </div>
       </div>
 
@@ -204,12 +422,13 @@ function Kpi({ label, value, sub }: { label: string; value: string; sub?: ReactN
 }
 
 /** Card with a Chart / Table toggle so every chart has an accessible data view. */
-function ChartCard({ title, children, table }: { title: string; children: ReactNode; table: { head: string[]; rows: string[][] } }) {
+function ChartCard({ title, children, table, legend }: { title: string; children: ReactNode; table: { head: string[]; rows: string[][] }; legend?: ReactNode }) {
   const [view, setView] = useState<'chart' | 'table'>('chart');
   return (
     <div className="card">
       <div className="card-header">
         <h2>{title}</h2>
+        {legend}
         <div className="seg" role="group" aria-label={`${title} view`}>
           <button aria-pressed={view === 'chart'} onClick={() => setView('chart')}>Chart</button>
           <button aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button>
@@ -235,53 +454,6 @@ function ChartCard({ title, children, table }: { title: string; children: ReactN
   );
 }
 
-interface TooltipProps {
-  active?: boolean;
-  payload?: readonly { value?: unknown; payload?: { month?: string } }[];
-  format: (n: number) => string;
-}
-
-function ChartTooltip({ active, payload, format }: TooltipProps) {
-  if (!active || !payload?.length) return null;
-  const p = payload[0];
-  return (
-    <div className="chart-tooltip">
-      <div className="t-label">{p.payload?.month ? fmtMonth(p.payload.month, true) : ''}</div>
-      <div className="num">{format(Number(p.value))}</div>
-    </div>
-  );
-}
-
-function MonthlyBar({
-  data,
-  current,
-}: {
-  data: (Analytics['monthly'][number] & { label: string })[];
-  current?: string;
-}) {
-  return (
-    <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barCategoryGap="24%">
-        <CartesianGrid vertical={false} stroke={GRID} />
-        <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: 'rgb(23 23 23 / 14%)' }} tick={AXIS} />
-        <YAxis
-          tickLine={false}
-          axisLine={false}
-          tick={AXIS}
-          width={56}
-          tickFormatter={(v: number) => fmtCompactCurrency(v)}
-          allowDecimals={false}
-        />
-        <Tooltip cursor={{ fill: 'rgb(23 23 23 / 4%)' }} content={<ChartTooltip format={fmtCurrency} />} />
-        <Bar dataKey="wonValue" radius={[4, 4, 0, 0]} maxBarSize={40} isAnimationActive={false}>
-          {data.map((d) => (
-            <Cell key={d.month} fill={d.month === current ? ACCENT : NEUTRAL} />
-          ))}
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
-  );
-}
 
 function Funnel({ data }: { data: Analytics }) {
   const rows = data.byStage.filter((s) => OPEN_STAGES.includes(s.stage));

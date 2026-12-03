@@ -85,7 +85,7 @@ export function OrderCardView({
       onDragEnd={onDragEnd}
     >
       <div className="oc-top">
-        <span className="oc-number num">#{o.number}</span>
+        <span className="ticket">#{o.number}</span>
         <ChannelBadge channel={o.channel} />
         {isZoho(o) && <ZohoBadge />}
         <span className="oc-total num">{fmtCurrency(o.total)}</span>

@@ -6,8 +6,7 @@ import { NAV } from '../nav.ts';
 /** Phone home screen: what needs attention today, then every section as a big tap target. */
 export function HomePage() {
   const { data: s } = useHomeStats();
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const today = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
 
   const tiles = [
     { to: '/orders', label: 'To ship', value: s?.orders_new, sub: s?.orders_payment_pending ? `${s.orders_payment_pending} awaiting payment` : 'New orders', alert: false },
@@ -27,8 +26,8 @@ export function HomePage() {
     <div className="home">
       <div className="page-header">
         <div>
-          <h1>{greeting}</h1>
-          <p className="muted">Here's what needs you today.</p>
+          <h1>{today}</h1>
+          <p className="muted">Orders, stock and batches that need you</p>
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, KanbanSquare, List, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
 import {
   AUTO_DELIVER_HOURS,
   BOARD_STAGES,
@@ -9,15 +9,21 @@ import {
   COURIER_LABELS,
   EXCEPTION_LABELS,
   ORDER_CHANNELS,
+  ORDER_SCOPES,
+  ORDER_STAGES,
   ORDER_STAGE_LABELS,
+  PAYMENT_LABELS,
+  SCOPE_LABELS,
+  inScope,
   isZoho,
+  type OrderScope,
   type Courier,
   type OrderCard,
   type OrderChannel,
   type OrderDetail,
   type OrderStage,
 } from '../../shared/orders.ts';
-import { ApiError, useOrder, useOrderAction, useOrderSettings, useOrders, useSyncOrders, useZohoSync } from '../api.ts';
+import { ApiError, useOrder, useOrderAction, useOrderList, useOrderSettings, useOrders, useSyncOrders, useZohoSync } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtQty, fmtRelative } from '../format.ts';
 import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, ZohoBadge, courierText } from '../components/OrderParts.tsx';
 import { useOpenLead } from '../components/LeadDrawer.tsx';
@@ -45,7 +51,20 @@ function useOpenOrder() {
   );
 }
 
+const isScope = (v: string | null): v is OrderScope => !!v && (ORDER_SCOPES as readonly string[]).includes(v);
+
 export function OrdersPage() {
+  const [params, setParams] = useSearchParams();
+  const scope: OrderScope = isScope(params.get('scope')) ? (params.get('scope') as OrderScope) : 'all';
+  const view = params.get('view') === 'list' ? 'list' : 'board';
+  const setParam = (key: string, value: string | null) =>
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      if (value == null) next.delete(key);
+      else next.set(key, value);
+      return next;
+    });
+
   const [channel, setChannel] = useState<OrderChannel | ''>('');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -60,7 +79,6 @@ export function OrdersPage() {
   const [dragId, setDragId] = useState<number | null>(null);
   const [overStage, setOverStage] = useState<OrderStage | null>(null);
   const move = useMoveOrder();
-  const [params] = useSearchParams();
   const raw = params.get('order');
   const openId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
 
@@ -70,20 +88,27 @@ export function OrdersPage() {
     return () => clearTimeout(t);
   }, [search]);
 
+  const scoped = useMemo(() => (data?.orders ?? []).filter((o) => inScope(scope, o.channel)), [data, scope]);
+  const openCounts = useMemo(() => {
+    const open = (data?.orders ?? []).filter((o) => o.stage !== 'delivered');
+    return Object.fromEntries(ORDER_SCOPES.map((s) => [s, open.filter((o) => inScope(s, o.channel)).length])) as Record<OrderScope, number>;
+  }, [data]);
+
   const columns = useMemo(
     () =>
       BOARD_STAGES.map((stage) => {
-        const items = (data?.orders ?? []).filter((o) => o.stage === stage);
+        const items = scoped.filter((o) => o.stage === stage);
         // New: oldest first, so the next to pack is on top. Others: most recent activity first.
         if (stage === 'new') items.sort((a, b) => a.placed_at.localeCompare(b.placed_at));
         if (stage === 'shipped') items.sort((a, b) => Number(!!b.exception) - Number(!!a.exception) || (a.shipped_at ?? '').localeCompare(b.shipped_at ?? ''));
         if (stage === 'delivered') items.sort((a, b) => (b.delivered_at ?? '').localeCompare(a.delivered_at ?? ''));
         return { stage, items, total: items.reduce((s, o) => s + o.total, 0) };
       }),
-    [data],
+    [scoped],
   );
   const [newCol, shippedCol] = columns;
   const zoho = settings?.zoho;
+  const channels = ORDER_CHANNELS.filter((c) => inScope(scope, c));
 
   const onDrop = (e: DragEvent, stage: OrderStage) => {
     e.preventDefault();
@@ -98,10 +123,10 @@ export function OrdersPage() {
       onSuccess: (r) =>
         toast(
           r.created || r.updated
-            ? `Zoho Books: ${r.created} new, ${r.updated} updated${r.more ? '. More to come on the next sync' : ''}`
+            ? `Zoho Books: ${r.created} new, ${r.updated} updated${r.more ? '. More on the next sync' : ''}`
             : 'Zoho Books: nothing new',
         ),
-      onError: (err) => toast(err instanceof ApiError ? err.message : "Couldn't reach Zoho Books. Try again shortly."),
+      onError: (err) => toast(err instanceof ApiError ? err.message : "Couldn't reach Zoho Books. Try again shortly"),
     });
   const pending = newCol.items.filter((o) => o.payment_status === 'pending').length;
   const flagged = shippedCol.items.filter((o) => o.exception).length;
@@ -118,14 +143,14 @@ export function OrdersPage() {
             {flagged > 0 && <div><span className="stat-value" style={{ color: 'var(--red)' }}>{flagged}</span><span className="stat-label">Delivery problems</span></div>}
           </div>
         </div>
-        <div className="header-actions" style={{ display: 'flex', gap: 8 }}>
+        <div className="header-actions">
           <button className="icon-btn" onClick={() => setShowSettings(true)} aria-label="Order settings" title="Order settings">
             <Settings2 size={18} />
           </button>
           <button
             className="btn"
             disabled={sync.isPending}
-            onClick={() => sync.mutate(undefined, { onSuccess: () => toast('Orders checked with the store'), onError: () => toast("Couldn't reach the store. Try again shortly.") })}
+            onClick={() => sync.mutate(undefined, { onSuccess: () => toast('Orders checked with the store'), onError: () => toast("Couldn't reach the store. Try again shortly") })}
           >
             <RefreshCw aria-hidden className={sync.isPending ? 'spin' : undefined} /> {sync.isPending ? 'Checking…' : 'Sync website'}
           </button>
@@ -143,82 +168,229 @@ export function OrdersPage() {
         </div>
       </div>
 
-      <div className="toolbar">
-        <div className="search">
-          <Search size={15} aria-hidden />
-          <input className="input" type="search" placeholder="Order #, name, phone, AWB or city…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search orders" />
+      <div className="scope-bar">
+        <nav className="scope-tabs" aria-label="Which orders">
+          {ORDER_SCOPES.map((s) => (
+            <button
+              key={s}
+              className="scope-tab"
+              aria-current={scope === s ? 'page' : undefined}
+              onClick={() => {
+                setParam('scope', s === 'all' ? null : s);
+                if (channel && !inScope(s, channel)) setChannel('');
+              }}
+            >
+              {SCOPE_LABELS[s]}
+              {view === 'board' && data && <span className="scope-count num" title="Not yet delivered">{openCounts[s]}</span>}
+            </button>
+          ))}
+        </nav>
+        <span className="scope-hint subtle hide-sm">
+          {scope === 'online' ? 'Website store' : scope === 'offline' ? 'Zoho Books invoices, WhatsApp, B2B retail and direct' : 'Website and offline together'}
+        </span>
+        <div className="seg" role="group" aria-label="View">
+          <button aria-pressed={view === 'board'} onClick={() => setParam('view', null)}>
+            <KanbanSquare aria-hidden size={14} /> Board
+          </button>
+          <button aria-pressed={view === 'list'} onClick={() => setParam('view', 'list')}>
+            <List aria-hidden size={14} /> All orders
+          </button>
         </div>
-        <select className="select" value={channel} onChange={(e) => setChannel(e.target.value as OrderChannel | '')} aria-label="Filter by channel">
-          <option value="">All channels</option>
-          {ORDER_CHANNELS.map((c) => <option key={c} value={c}>{CHANNEL_LABELS[c]}</option>)}
-        </select>
-        <span className="spacer" />
-        {zoho?.last && (
-          <span className={zoho.last.error ? 'field-error' : 'subtle'} title={zoho.last.error ?? undefined}>
-            Zoho {fmtRelative(zoho.last.at)}: {zoho.last.error ? 'failed' : `${zoho.last.created} new, ${zoho.last.updated} updated`}
-          </span>
-        )}
-        {data && data.cancelled > 0 && <span className="subtle">{data.cancelled} cancelled in the last 30 days</span>}
-        <span className="subtle hide-sm">Drag a card to move it</span>
-        <span className="subtle show-sm">Swipe between stages. Open an order to move it.</span>
       </div>
 
-      {isLoading && <div className="loading">Loading orders…</div>}
-      {isError && <div className="empty">Orders couldn't be loaded. Check your connection, then refresh.</div>}
+      {view === 'list' ? (
+        <OrderList scope={scope} onOpen={openOrder} />
+      ) : (
+        <>
+          <div className="toolbar">
+            <div className="search">
+              <Search size={15} aria-hidden />
+              <input className="input" type="search" placeholder="Search orders" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search orders" />
+            </div>
+            {channels.length > 1 && (
+              <select className="select" value={channel} onChange={(e) => setChannel(e.target.value as OrderChannel | '')} aria-label="Filter by channel">
+                <option value="">All channels</option>
+                {channels.map((c) => <option key={c} value={c}>{CHANNEL_LABELS[c]}</option>)}
+              </select>
+            )}
+            <span className="spacer" />
+            {zoho?.last && scope !== 'online' && (
+              <span className={zoho.last.error ? 'field-error' : 'subtle'} title={zoho.last.error ?? undefined}>
+                Zoho synced {fmtRelative(zoho.last.at)}: {zoho.last.error ? 'failed' : `${zoho.last.created} new, ${zoho.last.updated} updated`}
+              </span>
+            )}
+            {data && data.cancelled > 0 && <span className="subtle">{data.cancelled} cancelled in 30 days</span>}
+            <span className="subtle hide-sm">Drag a card to move it</span>
+            <span className="subtle show-sm">Swipe between stages. Open an order to move it</span>
+          </div>
 
-      {data && (
-        <div className="board board-orders">
-          {columns.map(({ stage, items, total }) => (
-            <section
-              key={stage}
-              className={`column${overStage === stage && dragId != null ? ' drop-target' : ''}`}
-              style={{ ['--stage-color' as string]: STAGE_COLORS[stage] }}
-              aria-label={`${ORDER_STAGE_LABELS[stage]} column`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                if (overStage !== stage) setOverStage(stage);
-              }}
-              onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverStage(null);
-              }}
-              onDrop={(e) => onDrop(e, stage)}
-            >
-              <header className="column-header">
-                <div className="column-title">
-                  <span className="stage-swatch" aria-hidden />
-                  <span>{ORDER_STAGE_LABELS[stage]}</span>
-                  <span className="column-count num">{items.length}</span>
-                </div>
-                <div className="column-value num">{fmtCurrency(total)}{stage === 'delivered' ? ' · last 30 days' : ''}</div>
-              </header>
-              <div className="column-cards">
-                {items.length === 0 && (
-                  <div className="column-empty">{stage === 'new' ? 'Nothing waiting to ship' : stage === 'shipped' ? 'Nothing on the way' : 'Nothing delivered yet'}</div>
-                )}
-                {items.map((o) => (
-                  <OrderCardView
-                    key={o.id}
-                    o={o}
-                    onOpen={() => openOrder(o.id)}
-                    dragging={dragId === o.id}
-                    onDragStart={() => setDragId(o.id)}
-                    onDragEnd={() => {
-                      setDragId(null);
-                      setOverStage(null);
-                    }}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
+          {isLoading && <div className="loading">Loading orders…</div>}
+          {isError && <div className="empty">Orders couldn't be loaded. Check your connection, then refresh</div>}
+
+          {data && (
+            <div className="board board-orders">
+              {columns.map(({ stage, items, total }) => (
+                <section
+                  key={stage}
+                  className={`column${overStage === stage && dragId != null ? ' drop-target' : ''}`}
+                  style={{ ['--stage-color' as string]: STAGE_COLORS[stage] }}
+                  aria-label={`${ORDER_STAGE_LABELS[stage]} column`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (overStage !== stage) setOverStage(stage);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverStage(null);
+                  }}
+                  onDrop={(e) => onDrop(e, stage)}
+                >
+                  <header className="column-header">
+                    <div className="column-title">
+                      <span className="stage-swatch" aria-hidden />
+                      <span>{ORDER_STAGE_LABELS[stage]}</span>
+                      <span className="column-count num">{items.length}</span>
+                    </div>
+                    <div className="column-value num">{fmtCurrency(total)}{stage === 'delivered' ? ' · last 30 days' : ''}</div>
+                  </header>
+                  <div className="column-cards">
+                    {items.length === 0 && (
+                      <div className="column-empty">{stage === 'new' ? 'Nothing waiting to ship' : stage === 'shipped' ? 'Nothing on the way' : 'Nothing delivered in 30 days'}</div>
+                    )}
+                    {items.map((o) => (
+                      <OrderCardView
+                        key={o.id}
+                        o={o}
+                        onOpen={() => openOrder(o.id)}
+                        dragging={dragId === o.id}
+                        onDragStart={() => setDragId(o.id)}
+                        onDragEnd={() => {
+                          setDragId(null);
+                          setOverStage(null);
+                        }}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       {adding && <NewOrderModal onClose={() => setAdding(false)} onCreated={(id) => openOrder(id)} />}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       {openId != null && <OrderDrawer key={openId} id={openId} onClose={() => openOrder(null)} move={move} />}
       {move.modal}
+    </>
+  );
+}
+
+// ---------- every order, as a list ----------
+
+const thisYear = new Date().getFullYear();
+/** "24 Nov", with the year only for other years. */
+const shortDate = (iso: string) => {
+  const d = new Date(iso);
+  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', ...(d.getFullYear() === thisYear ? {} : { year: 'numeric' }) }).format(d);
+};
+
+function StageText({ stage }: { stage: OrderStage }) {
+  return (
+    <span className="stage-text">
+      <span className="dot" style={{ background: STAGE_COLORS[stage] }} aria-hidden />
+      {ORDER_STAGE_LABELS[stage]}
+    </span>
+  );
+}
+
+function OrderList({ scope, onOpen }: { scope: OrderScope; onOpen: (id: number) => void }) {
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [stage, setStage] = useState<OrderStage | ''>('');
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQuery(search);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [search]);
+  useEffect(() => setPage(1), [scope, stage]);
+  const { data, isLoading, isError, isFetching } = useOrderList({ scope, search: query, stage, page });
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+  const from = data && data.total ? (data.page - 1) * data.page_size + 1 : 0;
+  const to = data ? Math.min(data.total, data.page * data.page_size) : 0;
+
+  return (
+    <>
+      <div className="toolbar">
+        <div className="search">
+          <Search size={15} aria-hidden />
+          <input className="input" type="search" placeholder="Search all orders" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search all orders" />
+        </div>
+        <select className="select" value={stage} onChange={(e) => setStage(e.target.value as OrderStage | '')} aria-label="Filter by stage">
+          <option value="">Every stage</option>
+          {ORDER_STAGES.map((s) => <option key={s} value={s}>{ORDER_STAGE_LABELS[s]}</option>)}
+        </select>
+        <span className="spacer" />
+        {data && <span className="subtle num">{data.total ? `${fmtNumber(from)}–${fmtNumber(to)} of ${fmtNumber(data.total)}` : 'No orders'}</span>}
+      </div>
+      {isLoading && <div className="loading">Loading orders…</div>}
+      {isError && <div className="empty">Orders couldn't be loaded. Check your connection, then refresh</div>}
+      {data && (
+        <div className="card">
+          <div className="table-wrap">
+            <table className={`table order-table${isFetching ? ' is-fetching' : ''}`}>
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Customer</th>
+                  <th className="hide-sm">Channel</th>
+                  <th className="hide-sm">Items</th>
+                  <th>Stage</th>
+                  <th className="hide-sm">Payment</th>
+                  <th className="right">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.rows.length === 0 && (
+                  <tr><td colSpan={7} className="subtle" style={{ textAlign: 'center', height: 96 }}>No orders match</td></tr>
+                )}
+                {data.rows.map((r) => (
+                  <tr key={r.id} className="clickable" tabIndex={0} onClick={() => onOpen(r.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(r.id)}>
+                    <td>
+                      <span className="ticket">#{r.number}</span>
+                      <div className="subtle num nowrap">{shortDate(r.placed_at)}</div>
+                    </td>
+                    <td>
+                      <div className="cell-strong">{r.customer_name}</div>
+                      {r.city && <div className="subtle">{r.city}</div>}
+                    </td>
+                    <td className="hide-sm">
+                      <span className="badge-row">
+                        <ChannelBadge channel={r.channel} />
+                        {isZoho(r) && <ZohoBadge />}
+                      </span>
+                    </td>
+                    <td className="hide-sm order-items-cell">{r.items || <span className="subtle">{r.history_only ? 'Not imported' : '–'}</span>}</td>
+                    <td><StageText stage={r.stage} /></td>
+                    <td className={`hide-sm pay-text pay-${r.payment_status}`}>{PAYMENT_LABELS[r.payment_status]}</td>
+                    <td className="right num cell-strong">{fmtCurrency(r.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pages > 1 && (
+            <div className="pager">
+              <button className="btn btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
+              <span className="subtle num">Page {page} of {pages}</span>
+              <button className="btn btn-sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Next</button>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -344,7 +516,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
             <div className="drawer-header">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <h2>
-                  <span className="num">#{o.number}</span> <span className="muted" style={{ fontSize: 20 }}>· {ORDER_STAGE_LABELS[o.stage]}</span>
+                  <span className="ticket ticket-lg">#{o.number}</span> <span className="muted drawer-stage">{ORDER_STAGE_LABELS[o.stage]}</span>
                 </h2>
                 <p className="muted">{o.customer_name}</p>
                 <div className="order-badges">
@@ -353,7 +525,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                   <PaymentBadge status={o.payment_status} />
                   {o.exception && <span className="badge stock-out"><AlertTriangle aria-hidden /> {EXCEPTION_LABELS[o.exception]}</span>}
                   {o.stock_status === 'short' && <span className="badge stock-out">Shipped short</span>}
-                  <span className="num" style={{ fontWeight: 650 }}>{fmtCurrency(o.total)}</span>
+                  <span className="num" style={{ fontWeight: 600 }}>{fmtCurrency(o.total)}</span>
                 </div>
                 {!o.exception && <div style={{ marginTop: 8 }}><OrderClock o={o} /></div>}
               </div>
@@ -404,7 +576,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                   <div className="component-row order-item-row">
                     <span style={{ fontWeight: 600 }}>Total</span>
                     <span />
-                    <span className="num" style={{ fontWeight: 650 }}>{fmtCurrency(o.total)}</span>
+                    <span className="num" style={{ fontWeight: 600 }}>{fmtCurrency(o.total)}</span>
                   </div>
                 </div>
                 {o.stage === 'new' && o.batches.length > 0 && (

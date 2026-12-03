@@ -236,3 +236,68 @@ export interface HomeStats {
   batches_open: number;
   leads_new_week: number;
 }
+
+// ---------- online / offline views ----------
+
+export const ORDER_SCOPES = ['all', 'online', 'offline'] as const;
+export type OrderScope = (typeof ORDER_SCOPES)[number];
+export const SCOPE_LABELS: Record<OrderScope, string> = { all: 'All orders', online: 'Online', offline: 'Offline' };
+/** Online = the website store. Offline = Zoho Books invoices, WhatsApp, B2B retail and direct orders. */
+export const inScope = (scope: OrderScope, channel: OrderChannel) =>
+  scope === 'all' || (scope === 'online') === (channel === 'website');
+
+/** Where a sale came from, for reporting: Zoho Books invoices are told apart from B2B orders entered in the app. */
+export const SALES_SOURCES = ['website', 'zoho', 'offline_retail', 'whatsapp', 'direct'] as const;
+export type SalesSource = (typeof SALES_SOURCES)[number];
+export const SALES_SOURCE_LABELS: Record<SalesSource, string> = {
+  website: 'Website store',
+  zoho: 'Zoho Books invoices',
+  offline_retail: 'B2B retail (in the app)',
+  whatsapp: 'WhatsApp',
+  direct: 'Direct',
+};
+
+export interface OrderListRow {
+  id: number;
+  number: string;
+  channel: OrderChannel;
+  external_source: string | null;
+  customer_name: string;
+  city: string | null;
+  stage: OrderStage;
+  payment_status: PaymentStatus;
+  total: number;
+  placed_at: string;
+  history_only: boolean;
+  items: string;
+}
+
+export interface OrderListPage {
+  rows: OrderListRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface SalesTotals {
+  revenue: number;
+  orders: number;
+  /** Average order value. */
+  aov: number | null;
+  customers: number;
+  /** Customers with more than one order in the period. */
+  repeat_customers: number;
+}
+
+export interface SalesAnalytics {
+  /** Last 12 months, oldest first; revenue and orders by online/offline. */
+  months: { month: string; online: number; offline: number; online_orders: number; offline_orders: number }[];
+  /** Per scope: the last 12 months, this month and last month. */
+  totals: Record<OrderScope, { year: SalesTotals; this_month: SalesTotals; last_month: SalesTotals }>;
+  sources: { source: SalesSource; revenue: number; orders: number }[];
+  products: Record<OrderScope, { name: string; sku: string; quantity: number; revenue: number }[]>;
+  customers: Record<OrderScope, { name: string; orders: number; revenue: number; online: boolean }[]>;
+  /** Offline orders with no line items (Zoho invoices imported as history), so missing from the product list. */
+  offline_without_items: number;
+  first_order_at: string | null;
+}

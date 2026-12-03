@@ -16,7 +16,6 @@ import { ProductionPage } from './pages/ProductionPage.tsx';
 import { RecipeEditorPage } from './pages/RecipeEditorPage.tsx';
 import { BatchStartPage } from './pages/BatchStartPage.tsx';
 import { BatchDetailPage } from './pages/BatchDetailPage.tsx';
-import { OrdersPage } from './pages/OrdersPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { NAV } from './nav.ts';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
@@ -25,6 +24,7 @@ import { useAuth, useLogout, useMeta } from './api.ts';
 import { setCurrency } from './format.ts';
 
 // Charts are heavy, so the analytics page is loaded on demand.
+const OrdersPage = lazy(() => import('./pages/OrdersPage.tsx').then((m) => ({ default: m.OrdersPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
 
 /** Phones start on the home screen; larger screens go straight to the sidebar sections. */
@@ -94,7 +94,14 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
           <Routes>
             <Route path="/" element={<Navigate to={START()} replace />} />
             <Route path="/home" element={<HomePage />} />
-            <Route path="/orders" element={<OrdersPage />} />
+            <Route
+              path="/orders"
+              element={
+                <Suspense fallback={<div className="loading">Loading…</div>}>
+                  <OrdersPage />
+                </Suspense>
+              }
+            />
             <Route path="/leads" element={<LeadsPage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
             <Route path="/workflows" element={<WorkflowsPage />} />

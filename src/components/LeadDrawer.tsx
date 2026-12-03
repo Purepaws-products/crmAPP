@@ -157,7 +157,7 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
           </p>
           <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center' }}>
             <StageBadge stage={lead.stage} />
-            <span className="num" style={{ fontWeight: 650 }}>{fmtCurrency(lead.value)}</span>
+            <span className="num" style={{ fontWeight: 600 }}>{fmtCurrency(lead.value)}</span>
           </div>
         </div>
         <button className="icon-btn" onClick={() => setEditing(true)} aria-label="Edit lead"><Pencil size={18} /></button>

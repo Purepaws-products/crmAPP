@@ -104,6 +104,10 @@ One board for website and offline (WhatsApp, B2B retail, direct) orders: **New â
 - **Courier webhook**: the address is shown under the settings button on the Orders page (`/hooks/logistics/<token>`; the token comes from `SESSION_SECRET`). Matches orders by AWB, then order number.
 - **WhatsApp**: order confirmed, shipped, out for delivery, delivered and failed-delivery messages are prepared once per order and event for +91 mobiles and shown on the order. Nothing is sent unless `WHATSAPP_AUTOMATION_ENABLED=true`.
 
+**All orders, Online, Offline**: tabs at the top of Orders. Online is the website store; offline is Zoho Books invoices, WhatsApp, B2B retail and direct. *Board* shows the live pipeline; *All orders* lists every order (history and cancelled included) with search, stage filter and pages.
+
+**Analytics** starts with sales from real orders for the last 12 months, switchable between online and offline together, online, or offline: total, this month vs last month, average order, customers and repeat customers, sales per month (online and offline stacked), where sales come from, best-selling products and top customers. A sale is any order that isn't cancelled, refunded or awaiting payment. Leads and pipeline figures follow below.
+
 On phones the app opens on a **Home** screen with today's numbers and every section as a menu; the top bar's Home button returns to it.
 
 ## Inventory and purchases (ERP phase 1)

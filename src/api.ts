@@ -35,7 +35,20 @@ import type {
   PurchaseInput,
   Supplier,
 } from '../shared/erp.ts';
-import type { HomeStats, OfflineOrderInput, OrderBoard, OrderChannel, OrderDetail, OrderSettings, ShipPlan, ZohoSyncResult } from '../shared/orders.ts';
+import type {
+  HomeStats,
+  OfflineOrderInput,
+  OrderBoard,
+  OrderChannel,
+  OrderDetail,
+  OrderListPage,
+  OrderScope,
+  OrderSettings,
+  OrderStage,
+  SalesAnalytics,
+  ShipPlan,
+  ZohoSyncResult,
+} from '../shared/orders.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -561,6 +574,21 @@ export const useOrders = (filter: { channel?: OrderChannel | ''; search?: string
     placeholderData: keepPreviousData,
     refetchInterval: 60_000, // ages, timers and store updates stay fresh
   });
+
+export const useOrderList = (q: { scope: OrderScope; search: string; stage: OrderStage | ''; page: number }) =>
+  useQuery({
+    queryKey: ['orders', 'list', q],
+    queryFn: () => {
+      const p = new URLSearchParams({ page: String(q.page) });
+      if (q.scope !== 'all') p.set('scope', q.scope);
+      if (q.stage) p.set('stage', q.stage);
+      if (q.search.trim()) p.set('search', q.search.trim());
+      return request<OrderListPage>(`/orders/list?${p}`);
+    },
+    placeholderData: keepPreviousData,
+  });
+
+export const useSales = () => useQuery({ queryKey: ['orders', 'sales'], queryFn: () => request<SalesAnalytics>('/orders/sales') });
 
 export const useOrder = (id: number | null) =>
   useQuery({ queryKey: ['orders', 'one', id], queryFn: () => request<OrderDetail>(`/orders/${id}`), enabled: id != null });

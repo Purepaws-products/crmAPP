@@ -23,9 +23,10 @@ import {
 } from './orders.ts';
 import { runOrderJob, wooWriteState } from './order-sync.ts';
 import { inventoryAlerts } from './inventory.ts';
+import { computeSales, listAllOrders } from './sales.ts';
 import type { WooConfig } from './woocommerce.ts';
 import { httpZohoSource, requireZoho, runZohoSync, zohoStatus, type ZohoConfig, type ZohoSource } from './zoho.ts';
-import { AUTO_DELIVER_HOURS, COURIERS, OFFLINE_CHANNELS, ORDER_CHANNELS, PAYMENT_STATUSES, type HomeStats, type OrderSettings } from '../shared/orders.ts';
+import { AUTO_DELIVER_HOURS, COURIERS, OFFLINE_CHANNELS, ORDER_CHANNELS, ORDER_SCOPES, ORDER_STAGES, PAYMENT_STATUSES, type HomeStats, type OrderSettings } from '../shared/orders.ts';
 
 const text = (max = 500) =>
   z
@@ -97,6 +98,23 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
 
   r.post('/', (req, res) => {
     res.status(201).json(createOfflineOrder(db, parse(offlineSchema, req.body)));
+  });
+
+  r.get('/list', (req, res) => {
+    const q = parse(
+      z.object({
+        scope: z.enum(ORDER_SCOPES).optional(),
+        search: z.string().max(100).optional(),
+        stage: z.enum(ORDER_STAGES).optional(),
+        page: z.coerce.number().int().positive().optional(),
+      }),
+      req.query,
+    );
+    res.json(listAllOrders(db, q));
+  });
+
+  r.get('/sales', (_req, res) => {
+    res.json(computeSales(db));
   });
 
   r.get('/settings', (_req, res) => {
