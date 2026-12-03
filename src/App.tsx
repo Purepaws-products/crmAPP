@@ -1,13 +1,17 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, KanbanSquare, LogOut, Users, Workflow } from 'lucide-react';
+import { BarChart3, Boxes, KanbanSquare, LogOut, Truck, Users, Workflow } from 'lucide-react';
 import { LeadsPage } from './pages/LeadsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { WorkflowsPage } from './pages/WorkflowsPage.tsx';
 import { WorkflowDetailPage } from './pages/WorkflowDetailPage.tsx';
 import { WorkflowEditorPage } from './pages/WorkflowEditorPage.tsx';
+import { InventoryPage } from './pages/InventoryPage.tsx';
+import { ItemDetailPage } from './pages/ItemDetailPage.tsx';
+import { PurchasesPage } from './pages/PurchasesPage.tsx';
+import { PurchaseFormPage } from './pages/PurchaseFormPage.tsx';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { ToastProvider } from './components/Toast.tsx';
 import { useAuth, useLogout, useMeta } from './api.ts';
@@ -21,6 +25,8 @@ const NAV = [
   { to: '/pipeline', label: 'Pipeline', icon: KanbanSquare },
   { to: '/workflows', label: 'Workflows', icon: Workflow },
   { to: '/analytics', label: 'Analytics', icon: BarChart3 },
+  { to: '/inventory', label: 'Inventory', icon: Boxes, group: 'Production' },
+  { to: '/purchases', label: 'Purchases', icon: Truck },
 ];
 
 export function App() {
@@ -56,16 +62,17 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             </span>
             <span className="brand-name">
               Kochin Jerky
-              <span className="brand-sub">Customers and sales</span>
+              <span className="brand-sub">Customers, sales and stock</span>
             </span>
           </div>
           <nav className="nav">
-            {NAV.map(({ to, label, icon: Icon }) => (
+            {NAV.map(({ to, label, icon: Icon, group }) => [
+              group && <span key={group} className="nav-group hide-sm">{group}</span>,
               <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
                 <Icon aria-hidden />
                 <span>{label}</span>
-              </NavLink>
-            ))}
+              </NavLink>,
+            ])}
           </nav>
           {showSignOut && (
             <button className="nav-link sign-out" onClick={() => logout.mutate()} disabled={logout.isPending}>
@@ -83,6 +90,10 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             <Route path="/workflows/new" element={<WorkflowEditorPage />} />
             <Route path="/workflows/:id" element={<WorkflowDetailPage />} />
             <Route path="/workflows/:id/edit" element={<WorkflowEditorPage />} />
+            <Route path="/inventory" element={<InventoryPage />} />
+            <Route path="/inventory/:id" element={<ItemDetailPage />} />
+            <Route path="/purchases" element={<PurchasesPage />} />
+            <Route path="/purchases/new" element={<PurchaseFormPage />} />
             <Route
               path="/analytics"
               element={

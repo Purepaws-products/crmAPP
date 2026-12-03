@@ -7,11 +7,21 @@ import { authConfigFromEnv } from './auth.ts';
 import { scheduleSync, wooConfigFromEnv } from './woocommerce.ts';
 import { emailConfigFromEnv, resendSender } from './email.ts';
 import { ensureDefaultWorkflows, scheduleWorkflows } from './workflows.ts';
+import { scheduleDailyBackups, snapshotBeforeStart } from './backup.ts';
+import { ensureCatalogue } from './inventory.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// Keep a copy of the existing database before migrations run, then one a day.
+try {
+  const saved = snapshotBeforeStart(DEFAULT_DB_PATH);
+  if (saved) console.log(`Database snapshot saved: ${path.basename(saved)}`);
+} catch (err) {
+  console.error('Startup snapshot failed:', err instanceof Error ? err.message : err);
+}
 const db = openDb();
+scheduleDailyBackups(db, DEFAULT_DB_PATH);
 
 // First run: load mock data so the app has something to show. Set SEED_ON_EMPTY=false to start blank.
 if (process.env.SEED_ON_EMPTY !== 'false' && isEmpty(db)) {
@@ -21,10 +31,12 @@ if (process.env.SEED_ON_EMPTY !== 'false' && isEmpty(db)) {
 
 // Ready-made email sequences, added once and paused until the team switches them on.
 ensureDefaultWorkflows(db);
+// The ERP item catalogue (names and units only, no stock or costs), added once.
+ensureCatalogue(db);
 
 const auth = authConfigFromEnv();
 const woo = wooConfigFromEnv();
-const app = createApp(db, { staticDir: path.join(rootDir, 'dist'), auth, woo });
+const app = createApp(db, { staticDir: path.join(rootDir, 'dist'), auth, woo, dbFile: DEFAULT_DB_PATH });
 
 // Pull new store customers and orders automatically (hourly by default) once the app is protected.
 if (woo && (auth.password || process.env.ALLOW_SYNC_WITHOUT_PASSWORD === 'true')) {

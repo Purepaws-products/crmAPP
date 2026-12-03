@@ -1,0 +1,225 @@
+// /api/erp/* : item master, stock, suppliers, purchases, alerts and database backups.
+// Mounted behind requireAuth.
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import type { Db } from './db.ts';
+import { HttpError, parse, parseId } from './http.ts';
+import { backupDir, listBackups, snapshot } from './backup.ts';
+import { adjustStock, createItem, getItem, getItemDetail, inventoryAlerts, listItems, updateItem } from './inventory.ts';
+import {
+  createSupplier,
+  deleteSupplier,
+  getPurchase,
+  getSupplier,
+  listPurchases,
+  listSuppliers,
+  recordPurchase,
+  updateSupplier,
+} from './purchasing.ts';
+import { ITEM_CATEGORIES, ITEM_STAGES } from '../shared/erp.ts';
+
+const text = (max = 2000) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullish()
+    .transform((v) => (v ? v : null));
+
+const date = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}/, 'Use a date like 2026-12-31')
+  .nullish()
+  .or(z.literal(''))
+  .transform((v) => (v ? v.slice(0, 10) : null));
+
+const optionalNumber = (min = 0) =>
+  z
+    .union([z.coerce.number().min(min), z.literal(''), z.null()])
+    .optional()
+    .transform((v) => (v === '' || v == null ? null : v));
+
+const itemSchema = z.object({
+  sku: z
+    .string()
+    .trim()
+    .min(1, 'SKU is required')
+    .max(40)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Letters, numbers, - and _ only'),
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  stage: z.enum(ITEM_STAGES),
+  category: z.enum(ITEM_CATEGORIES),
+  unit: z.string().trim().min(1).max(20),
+  purchase_unit: z.string().trim().min(1).max(20),
+  purchase_factor: z.coerce.number().positive('Must be more than zero'),
+  reorder_level: optionalNumber(),
+  regulated: z.boolean().optional(),
+  cold_storage: z.boolean().optional(),
+  shelf_life_days: optionalNumber(1).transform((v) => (v == null ? null : Math.round(v))),
+  pack_grams: optionalNumber(),
+  sale_price: optionalNumber(),
+  is_bundle: z.boolean().optional(),
+  notes: text(),
+  active: z.boolean().optional(),
+  components: z
+    .array(z.object({ component_id: z.number().int().positive(), quantity: z.coerce.number().positive() }))
+    .max(20)
+    .optional(),
+});
+
+const itemPatchSchema = itemSchema.partial().refine((p) => Object.keys(p).length > 0, 'No fields to update');
+
+const adjustmentSchema = z.object({
+  change: z.coerce.number().refine((n) => n !== 0 && Number.isFinite(n), 'Enter a quantity'),
+  reason: z.enum(['opening', 'adjustment', 'wastage', 'return']),
+  note: text(500),
+  lot_code: text(60),
+  expires_at: date,
+  unit_cost: optionalNumber(),
+  lot_id: z.number().int().positive().nullish(),
+});
+
+const supplierSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  contact: text(120),
+  phone: text(40),
+  email: z
+    .union([z.email('Enter a valid email address').trim().max(200), z.literal(''), z.null()])
+    .optional()
+    .transform((v) => (v ? v : null)),
+  gstin: text(20),
+  notes: text(),
+});
+
+const purchaseSchema = z.object({
+  supplier_id: z.number().int().positive().nullable(),
+  invoice_ref: text(60),
+  purchased_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick the purchase date'),
+  notes: text(),
+  lines: z
+    .array(
+      z.object({
+        item_id: z.number().int().positive(),
+        quantity: z.coerce.number().positive('Quantity must be more than zero'),
+        unit_price: z.coerce.number().min(0, "Price can't be negative"),
+        lot_code: text(60),
+        expires_at: date,
+      }),
+    )
+    .min(1, 'Add at least one item')
+    .max(100),
+});
+
+export function erpRouter(db: Db, dbFile: string | null) {
+  const r = express.Router();
+
+  // ---------- items ----------
+
+  r.get('/items', (req, res) => {
+    const { stage, all } = parse(
+      z.object({ stage: z.enum(ITEM_STAGES).optional(), all: z.enum(['1', 'true']).optional() }),
+      req.query,
+    );
+    res.json(listItems(db, { stage, includeInactive: !!all }));
+  });
+
+  r.post('/items', (req, res) => {
+    const input = parse(itemSchema, req.body);
+    res.status(201).json(createItem(db, input));
+  });
+
+  r.get('/items/:id', (req, res) => {
+    const item = getItemDetail(db, parseId(req));
+    if (!item) throw new HttpError(404, 'Item not found');
+    res.json(item);
+  });
+
+  r.patch('/items/:id', (req, res) => {
+    const id = parseId(req);
+    if (!updateItem(db, id, parse(itemPatchSchema, req.body))) throw new HttpError(404, 'Item not found');
+    res.json(getItemDetail(db, id));
+  });
+
+  r.post('/items/:id/adjust', (req, res) => {
+    const id = parseId(req);
+    if (!getItem(db, id)) throw new HttpError(404, 'Item not found');
+    res.json(adjustStock(db, id, parse(adjustmentSchema, req.body)));
+  });
+
+  r.get('/alerts', (_req, res) => {
+    res.json(inventoryAlerts(db));
+  });
+
+  // ---------- suppliers ----------
+
+  r.get('/suppliers', (_req, res) => {
+    res.json(listSuppliers(db));
+  });
+
+  r.post('/suppliers', (req, res) => {
+    res.status(201).json(createSupplier(db, parse(supplierSchema, req.body)));
+  });
+
+  r.patch('/suppliers/:id', (req, res) => {
+    const s = updateSupplier(db, parseId(req), parse(supplierSchema.partial(), req.body));
+    if (!s) throw new HttpError(404, 'Supplier not found');
+    res.json(s);
+  });
+
+  r.delete('/suppliers/:id', (req, res) => {
+    const id = parseId(req);
+    if (!getSupplier(db, id)) throw new HttpError(404, 'Supplier not found');
+    deleteSupplier(db, id);
+    res.status(204).end();
+  });
+
+  // ---------- purchases ----------
+
+  r.get('/purchases', (req, res) => {
+    const q = parse(
+      z.object({ supplier_id: z.coerce.number().int().positive().optional(), item_id: z.coerce.number().int().positive().optional() }),
+      req.query,
+    );
+    res.json(listPurchases(db, { supplierId: q.supplier_id, itemId: q.item_id }));
+  });
+
+  r.post('/purchases', (req, res) => {
+    res.status(201).json(recordPurchase(db, parse(purchaseSchema, req.body)));
+  });
+
+  r.get('/purchases/:id', (req, res) => {
+    const p = getPurchase(db, parseId(req));
+    if (!p) throw new HttpError(404, 'Purchase not found');
+    res.json(p);
+  });
+
+  // ---------- backups ----------
+
+  const requireFile = () => {
+    if (!dbFile || dbFile === ':memory:') throw new HttpError(400, 'Backups are not available for this database');
+    return dbFile;
+  };
+
+  r.get('/backups', (_req, res) => {
+    res.json(dbFile && dbFile !== ':memory:' ? listBackups(dbFile) : []);
+  });
+
+  r.post('/backups', (_req, res) => {
+    const file = requireFile();
+    snapshot(db, file, 'manual');
+    res.status(201).json(listBackups(file));
+  });
+
+  r.get('/backups/:name', (req, res) => {
+    const file = requireFile();
+    const name = String(req.params.name);
+    if (!/^crm-[\w-]+\.db$/.test(name)) throw new HttpError(400, 'Invalid backup name');
+    const full = path.join(backupDir(file), name);
+    if (!fs.existsSync(full)) throw new HttpError(404, 'Backup not found');
+    res.download(full, name);
+  });
+
+  return r;
+}

@@ -85,6 +85,18 @@ Two ready-made sequences are added on first start, **paused**: "Win back quiet c
 
 Every email includes the postal address and a signed unsubscribe link (`/unsubscribe`), plus `List-Unsubscribe` headers for one-click unsubscribe in Gmail and other mail apps. The team can also unsubscribe someone from the lead panel.
 
+## Inventory and purchases (ERP phase 1)
+
+- **Inventory** lists every item in four stages: pre-production (meat, spices, sauces), post-production (pouches, absorbers, labels, nitrogen), packing (courier covers, boxes, shipping labels) and finished goods (jerky and combo packs). The catalogue is loaded once on first start with names and units only; stock, costs and reorder levels are entered by the team.
+- Stock is held in **lots**, each with its own quantity, cost and expiry. Stock is always used first-expiry-first-out. Every change (purchase, opening stock, count correction, wastage, return) is written to a stock ledger shown on the item page.
+- **Purchases** record supplier deliveries. Each line becomes a lot, and the item's weighted-average cost updates. Quantities are entered in the purchase unit (kg, l, pcs) and stored in the base unit (g, ml, pcs).
+- **Alerts** show out-of-stock and low-stock items (when a reorder level is set) and lots that have expired or expire soon.
+- Combo packs (CMBO_BEEF, CMBO_ALL, CMBO_CHKN) hold no stock of their own; they show how many can be made from their contents.
+
+### Backups
+
+The server copies the database at every start (before any schema change) and once a day, into a `backups` folder next to the database file, keeping the newest 14. The Inventory page lists them with a download link and a "Back up now" button. Customer data is never committed to Git. The git tag `v1.0-pre-erp` marks the code before the ERP work.
+
 ## Deploying
 
 The app is a single Node process: `npm ci && npm run build && npm start`.

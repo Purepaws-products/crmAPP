@@ -14,6 +14,18 @@ import type {
   Stage,
   StoreSyncStatus,
 } from '../shared/domain.ts';
+import type {
+  AdjustmentInput,
+  BackupInfo,
+  InventoryAlert,
+  Item,
+  ItemDetail,
+  ItemStage,
+  ItemSummary,
+  Purchase,
+  PurchaseInput,
+  Supplier,
+} from '../shared/erp.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -310,5 +322,112 @@ export function useSendTestEmail() {
     mutationFn: ({ workflowId, position, to }: { workflowId: number; position: number; to: string }) =>
       request<{ ok: true }>(`/workflows/${workflowId}/test`, { method: 'POST', body: JSON.stringify({ position, to }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['email-status'] }),
+  });
+}
+
+// ---------- ERP: inventory, suppliers, purchases ----------
+
+export type ItemInput = Partial<
+  Pick<
+    Item,
+    | 'sku' | 'name' | 'stage' | 'category' | 'unit' | 'purchase_unit' | 'purchase_factor' | 'reorder_level'
+    | 'regulated' | 'cold_storage' | 'shelf_life_days' | 'pack_grams' | 'sale_price' | 'is_bundle' | 'notes' | 'active'
+  >
+> & { components?: { component_id: number; quantity: number }[] };
+
+export type SupplierInput = Pick<Supplier, 'name' | 'contact' | 'phone' | 'email' | 'gstin' | 'notes'>;
+
+function useInvalidateErp() {
+  const qc = useQueryClient();
+  return () => qc.invalidateQueries({ queryKey: ['erp'] });
+}
+
+export const useItems = (stage?: ItemStage) =>
+  useQuery({
+    queryKey: ['erp', 'items', stage ?? 'all'],
+    queryFn: () => request<ItemSummary[]>(`/erp/items${stage ? `?stage=${stage}` : ''}`),
+  });
+
+export const useItem = (id: number | null) =>
+  useQuery({
+    queryKey: ['erp', 'item', id],
+    queryFn: () => request<ItemDetail>(`/erp/items/${id}`),
+    enabled: id != null,
+  });
+
+export const useInventoryAlerts = () =>
+  useQuery({ queryKey: ['erp', 'alerts'], queryFn: () => request<InventoryAlert[]>('/erp/alerts') });
+
+export function useSaveItem() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: number | null; input: ItemInput }) =>
+      id == null
+        ? request<Item>('/erp/items', { method: 'POST', body: JSON.stringify(input) })
+        : request<ItemDetail>(`/erp/items/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useAdjustStock() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: number; input: AdjustmentInput }) =>
+      request<ItemDetail>(`/erp/items/${id}/adjust`, { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export const useSuppliers = () =>
+  useQuery({ queryKey: ['erp', 'suppliers'], queryFn: () => request<Supplier[]>('/erp/suppliers') });
+
+export function useSaveSupplier() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: number | null; input: SupplierInput }) =>
+      id == null
+        ? request<Supplier>('/erp/suppliers', { method: 'POST', body: JSON.stringify(input) })
+        : request<Supplier>(`/erp/suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useDeleteSupplier() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: (id: number) => request<void>(`/erp/suppliers/${id}`, { method: 'DELETE' }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export const usePurchases = (filter: { itemId?: number } = {}) =>
+  useQuery({
+    queryKey: ['erp', 'purchases', filter.itemId ?? 'all'],
+    queryFn: () => request<Purchase[]>(`/erp/purchases${filter.itemId ? `?item_id=${filter.itemId}` : ''}`),
+  });
+
+export const usePurchase = (id: number | null) =>
+  useQuery({
+    queryKey: ['erp', 'purchase', id],
+    queryFn: () => request<Purchase>(`/erp/purchases/${id}`),
+    enabled: id != null,
+  });
+
+export function useRecordPurchase() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: (input: PurchaseInput) => request<Purchase>('/erp/purchases', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export const useBackups = () =>
+  useQuery({ queryKey: ['erp', 'backups'], queryFn: () => request<BackupInfo[]>('/erp/backups') });
+
+export function useBackupNow() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: () => request<BackupInfo[]>('/erp/backups', { method: 'POST' }),
+    onSuccess: () => invalidate(),
   });
 }

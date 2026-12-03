@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { HttpError, parse, parseId } from './http.ts';
 import { getSetting, type Db } from './db.ts';
 import { authConfigFromEnv, authRoutes, requireAuth, type AuthConfig } from './auth.ts';
 import { runSync, syncStatus, type Fetcher, type WooConfig } from './woocommerce.ts';
@@ -25,6 +26,7 @@ import {
   updateWorkflow,
 } from './workflows.ts';
 import { unsubscribePage } from './unsubscribe-page.ts';
+import { erpRouter } from './erp-routes.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -83,7 +85,6 @@ const activitySchema = z.object({
   description: z.string().trim().min(1, 'Description is required').max(2000),
 });
 
-const idSchema = z.coerce.number().int().positive();
 
 const workflowStepSchema = z.object({
   delay_days: z.coerce.number().int().min(0, "Can't be negative").max(365, 'At most 365 days'),
@@ -117,30 +118,6 @@ const previewSchema = z.object({
   workflow_id: z.number().int().positive().nullish(),
 });
 
-class HttpError extends Error {
-  status: number;
-  details?: unknown;
-  constructor(status: number, message: string, details?: unknown) {
-    super(message);
-    this.status = status;
-    this.details = details;
-  }
-}
-
-function parse<T extends z.ZodType>(schema: T, data: unknown): z.output<T> {
-  const result = schema.safeParse(data);
-  if (!result.success) {
-    throw new HttpError(400, 'Validation failed', z.flattenError(result.error as z.ZodError<Record<string, unknown>>));
-  }
-  return result.data;
-}
-
-const parseId = (req: Request, param = 'id') => {
-  const r = idSchema.safeParse(req.params[param]);
-  if (!r.success) throw new HttpError(400, 'Invalid id');
-  return r.data;
-};
-
 // ---------- app ----------
 
 export interface AppOptions {
@@ -155,6 +132,8 @@ export interface AppOptions {
   email?: EmailConfig | null;
   /** Test hook: replaces the Resend client. */
   emailSender?: Sender;
+  /** Database file, for backups. */
+  dbFile?: string | null;
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -352,6 +331,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   api.get('/analytics', (_req, res) => {
     res.json(computeAnalytics(db));
   });
+
+  api.use('/erp', erpRouter(db, opts.dbFile ?? null));
 
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');

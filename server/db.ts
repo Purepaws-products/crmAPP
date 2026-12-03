@@ -129,6 +129,105 @@ CREATE INDEX IF NOT EXISTS idx_email_sends_time     ON email_sends(sent_at);
 CREATE INDEX IF NOT EXISTS idx_email_sends_workflow ON email_sends(workflow_id);
 `;
 
+// ERP phase 1: item master, stock lots, the stock ledger, suppliers and purchases.
+// Quantities are stored in each item's base unit (g, ml, pcs, ...). Stock on hand is the sum of
+// remaining quantity across an item's lots; every change is also written to stock_movements.
+const SCHEMA_ERP1 = `
+CREATE TABLE IF NOT EXISTS items (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  sku             TEXT    NOT NULL UNIQUE,
+  name            TEXT    NOT NULL,
+  stage           TEXT    NOT NULL,             -- pre_production | post_production | packing | finished
+  category        TEXT    NOT NULL,
+  unit            TEXT    NOT NULL,             -- base unit used everywhere: g, ml, pcs, cylinder, roll, labels
+  purchase_unit   TEXT    NOT NULL,             -- what suppliers sell: kg, l, pcs, ...
+  purchase_factor REAL    NOT NULL DEFAULT 1,   -- base units per purchase unit (1 kg = 1000 g)
+  reorder_level   REAL,                         -- base units; NULL = no low-stock alert
+  unit_cost       REAL    NOT NULL DEFAULT 0,   -- weighted average cost per base unit
+  regulated       INTEGER NOT NULL DEFAULT 0,   -- curing agents with strict dosing rules
+  cold_storage    INTEGER NOT NULL DEFAULT 0,
+  shelf_life_days INTEGER,                      -- finished goods: best-before offset for new batches
+  pack_grams      REAL,                         -- finished goods: net weight per pouch
+  sale_price      REAL,                         -- finished goods: list price
+  is_bundle       INTEGER NOT NULL DEFAULT 0,
+  notes           TEXT,
+  active          INTEGER NOT NULL DEFAULT 1,
+  created_at      TEXT    NOT NULL,
+  updated_at      TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_items_stage ON items(stage);
+
+CREATE TABLE IF NOT EXISTS bundle_components (
+  bundle_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  component_id INTEGER NOT NULL REFERENCES items(id),
+  quantity     REAL    NOT NULL,
+  PRIMARY KEY (bundle_id, component_id)
+);
+
+CREATE TABLE IF NOT EXISTS suppliers (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  contact    TEXT,
+  phone      TEXT,
+  email      TEXT,
+  gstin      TEXT,
+  notes      TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS purchases (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  supplier_id  INTEGER REFERENCES suppliers(id),
+  invoice_ref  TEXT,
+  purchased_at TEXT NOT NULL,
+  notes        TEXT,
+  total        REAL NOT NULL DEFAULT 0,
+  created_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stock_lots (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id            INTEGER NOT NULL REFERENCES items(id),
+  lot_code           TEXT    NOT NULL,          -- supplier lot, batch code, or generated
+  quantity_received  REAL    NOT NULL,
+  quantity_remaining REAL    NOT NULL,
+  unit_cost          REAL    NOT NULL DEFAULT 0, -- per base unit
+  received_at        TEXT    NOT NULL,
+  expires_at         TEXT,
+  source             TEXT    NOT NULL,          -- purchase | opening | adjustment | production
+  purchase_id        INTEGER REFERENCES purchases(id),
+  batch_id           INTEGER,
+  created_at         TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lots_item ON stock_lots(item_id, quantity_remaining);
+
+CREATE TABLE IF NOT EXISTS purchase_lines (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+  item_id     INTEGER NOT NULL REFERENCES items(id),
+  lot_id      INTEGER REFERENCES stock_lots(id),
+  quantity    REAL    NOT NULL,   -- in purchase units
+  unit_price  REAL    NOT NULL,   -- per purchase unit
+  line_total  REAL    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stock_movements (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id    INTEGER NOT NULL REFERENCES items(id),
+  lot_id     INTEGER REFERENCES stock_lots(id),
+  change     REAL    NOT NULL,    -- signed, base units
+  reason     TEXT    NOT NULL,    -- purchase | opening | adjustment | wastage | production_use | production_output | order | dispatch | return | consignment
+  ref_type   TEXT,
+  ref_id     INTEGER,
+  unit_cost  REAL,
+  note       TEXT,
+  created_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_movements_item ON stock_movements(item_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_movements_ref  ON stock_movements(ref_type, ref_id);
+`;
+
 function migrate(db: DatabaseSync) {
   db.exec(SCHEMA);
   const existing = new Set(
@@ -139,6 +238,7 @@ function migrate(db: DatabaseSync) {
   }
   db.exec(SCHEMA_V2);
   db.exec(SCHEMA_V3);
+  db.exec(SCHEMA_ERP1);
 }
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */
@@ -161,8 +261,9 @@ export function setSetting(db: Db, key: string, value: string) {
   ).run(key, value);
 }
 
-/** Run `fn` inside a transaction, rolling back if it throws. */
+/** Run `fn` inside a transaction, rolling back if it throws. Nested calls join the outer transaction. */
 export function transaction<T>(db: Db, fn: () => T): T {
+  if (db.isTransaction) return fn();
   db.exec('BEGIN');
   try {
     const result = fn();
