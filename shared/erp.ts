@@ -90,6 +90,9 @@ export interface StockLot {
   source: string;
   purchase_id: number | null;
   batch_id: number | null;
+  /** Traceability: the batch that produced this lot, and batches this lot went into. */
+  batch_code?: string | null;
+  used_in?: LotUse[];
 }
 
 export const MOVEMENT_REASONS = [
@@ -243,4 +246,151 @@ export interface BackupInfo {
   name: string;
   size: number;
   created_at: string;
+}
+
+// ---------- Phase 2: recipes and production batches ----------
+
+export const RECIPE_BASES = ['per_kg_meat', 'per_pouch'] as const;
+export type RecipeBasis = (typeof RECIPE_BASES)[number];
+
+export interface RecipeLine {
+  item_id: number;
+  sku: string;
+  name: string;
+  unit: string;
+  stage: ItemStage;
+  basis: RecipeBasis;
+  /** Base units per kg of raw meat, or per pouch. */
+  quantity: number;
+  unit_cost: number;
+  on_hand: number;
+  regulated: boolean;
+}
+
+export interface Recipe {
+  id: number;
+  product_id: number;
+  product_sku: string;
+  product_name: string;
+  pack_grams: number | null;
+  sale_price: number | null;
+  meat_item_id: number | null;
+  meat_name: string | null;
+  meat_unit_cost: number;
+  yield_pct: number | null;
+  notes: string | null;
+  lines: RecipeLine[];
+  updated_at: string;
+  /** At today's average costs. */
+  est_cost_per_kg_meat: number;
+  est_packaging_per_pouch: number;
+  est_cost_per_pouch: number | null;
+}
+
+/** Finished products and whether each has a recipe. */
+export interface RecipeSummary {
+  product_id: number;
+  product_sku: string;
+  product_name: string;
+  sale_price: number | null;
+  pack_grams: number | null;
+  recipe_id: number | null;
+  line_count: number;
+  yield_pct: number | null;
+  est_cost_per_pouch: number | null;
+  last_batch_cost_per_pouch: number | null;
+}
+
+export interface RecipeInput {
+  meat_item_id: number | null;
+  yield_pct: number | null;
+  notes: string | null;
+  lines: { item_id: number; basis: RecipeBasis; quantity: number }[];
+}
+
+export const BATCH_STATUSES = ['prep', 'marination', 'drying', 'packing', 'ready', 'cancelled'] as const;
+export type BatchStatus = (typeof BATCH_STATUSES)[number];
+export const BATCH_FLOW: BatchStatus[] = ['prep', 'marination', 'drying', 'packing', 'ready'];
+export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = {
+  prep: 'Prep',
+  marination: 'Marination',
+  drying: 'Drying',
+  packing: 'Packing',
+  ready: 'Ready for sale',
+  cancelled: 'Cancelled',
+};
+
+export interface Batch {
+  id: number;
+  code: string;
+  product_id: number;
+  product_sku: string;
+  product_name: string;
+  status: BatchStatus;
+  raw_meat_g: number;
+  expected_yield_pct: number | null;
+  dried_g: number | null;
+  pouches: number | null;
+  started_at: string;
+  packed_at: string | null;
+  best_before: string | null;
+  notes: string | null;
+  ingredient_cost: number;
+  packaging_cost: number;
+  cost_per_pouch: number | null;
+  sale_price: number | null;
+  pack_grams: number | null;
+  output_lot_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BatchInputLine {
+  item_id: number;
+  sku: string;
+  name: string;
+  unit: string;
+  lot_id: number | null;
+  lot_code: string | null;
+  expires_at: string | null;
+  quantity: number;
+  unit_cost: number;
+}
+
+export interface BatchEvent {
+  id: number;
+  status: BatchStatus;
+  note: string | null;
+  created_at: string;
+}
+
+export interface BatchDetail extends Batch {
+  ingredients: BatchInputLine[];
+  packaging: BatchInputLine[];
+  output_lot: StockLot | null;
+  events: BatchEvent[];
+}
+
+export interface BatchStartInput {
+  product_id: number;
+  meat_item_id: number | null;
+  raw_meat_g: number;
+  started_at: string;
+  notes: string | null;
+  /** Everything used at the start, meat included, in base units. */
+  ingredients: { item_id: number; quantity: number }[];
+}
+
+export interface BatchCompleteInput {
+  pouches: number;
+  dried_g: number | null;
+  packed_at: string;
+  best_before: string | null;
+  packaging: { item_id: number; quantity: number }[];
+}
+
+export interface LotUse {
+  batch_id: number;
+  code: string;
+  quantity: number;
 }

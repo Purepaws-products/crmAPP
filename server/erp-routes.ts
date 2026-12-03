@@ -20,7 +20,8 @@ import {
   recordPurchase,
   updateSupplier,
 } from './purchasing.ts';
-import { ITEM_CATEGORIES, ITEM_STAGES } from '../shared/erp.ts';
+import { advanceBatch, cancelBatch, completeBatch, getBatch, getRecipe, listBatches, listRecipes, saveRecipe, startBatch } from './production.ts';
+import { BATCH_STATUSES, ITEM_CATEGORIES, ITEM_STAGES, RECIPE_BASES } from '../shared/erp.ts';
 
 const text = (max = 2000) =>
   z
@@ -115,6 +116,37 @@ const purchaseSchema = z.object({
     .max(100),
 });
 
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date');
+const usedLines = z
+  .array(z.object({ item_id: z.number().int().positive(), quantity: z.coerce.number().min(0) }))
+  .max(60);
+
+const recipeSchema = z.object({
+  meat_item_id: z.number().int().positive().nullable(),
+  yield_pct: optionalNumber().refine((v) => v == null || (v > 0 && v <= 100), 'Between 1 and 100'),
+  notes: text(),
+  lines: z
+    .array(z.object({ item_id: z.number().int().positive(), basis: z.enum(RECIPE_BASES), quantity: z.coerce.number().positive('Must be more than zero') }))
+    .max(60),
+});
+
+const batchStartSchema = z.object({
+  product_id: z.number().int().positive(),
+  meat_item_id: z.number().int().positive().nullable(),
+  raw_meat_g: z.coerce.number().positive('Enter the raw meat weight'),
+  started_at: day,
+  notes: text(),
+  ingredients: usedLines.min(1, 'Add the meat and ingredients used'),
+});
+
+const batchCompleteSchema = z.object({
+  pouches: z.coerce.number().int('Whole pouches only').positive('Enter how many pouches were packed'),
+  dried_g: optionalNumber(),
+  packed_at: day,
+  best_before: date,
+  packaging: usedLines,
+});
+
 export function erpRouter(db: Db, dbFile: string | null, uploadsDir: string | null = null) {
   const r = express.Router();
   // Bills are kept next to the database, outside the website folder.
@@ -202,6 +234,50 @@ export function erpRouter(db: Db, dbFile: string | null, uploadsDir: string | nu
     const p = getPurchase(db, parseId(req));
     if (!p) throw new HttpError(404, 'Purchase not found');
     res.json(p);
+  });
+
+  // ---------- recipes ----------
+
+  r.get('/recipes', (_req, res) => {
+    res.json(listRecipes(db));
+  });
+
+  r.get('/recipes/:productId', (req, res) => {
+    res.json(getRecipe(db, parseId(req, 'productId')));
+  });
+
+  r.put('/recipes/:productId', (req, res) => {
+    res.json(saveRecipe(db, parseId(req, 'productId'), parse(recipeSchema, req.body)));
+  });
+
+  // ---------- production batches ----------
+
+  r.get('/batches', (req, res) => {
+    const q = parse(
+      z.object({ product_id: z.coerce.number().int().positive().optional(), open: z.enum(['1', '0']).optional() }),
+      req.query,
+    );
+    res.json(listBatches(db, { productId: q.product_id, open: q.open === undefined ? undefined : q.open === '1' }));
+  });
+
+  r.post('/batches', (req, res) => {
+    res.status(201).json(startBatch(db, parse(batchStartSchema, req.body)));
+  });
+
+  r.get('/batches/:id', (req, res) => {
+    const b = getBatch(db, parseId(req));
+    if (!b) throw new HttpError(404, 'Batch not found');
+    res.json(b);
+  });
+
+  r.post('/batches/:id/status', (req, res) => {
+    const { status, note } = parse(z.object({ status: z.enum(BATCH_STATUSES), note: text(500) }), req.body);
+    const id = parseId(req);
+    res.json(status === 'cancelled' ? cancelBatch(db, id, note) : advanceBatch(db, id, status, note));
+  });
+
+  r.post('/batches/:id/complete', (req, res) => {
+    res.json(completeBatch(db, parseId(req), parse(batchCompleteSchema, req.body)));
   });
 
   // ---------- bills ----------

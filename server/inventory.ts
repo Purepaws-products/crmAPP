@@ -17,6 +17,7 @@ import type {
   ItemDetail,
   ItemStage,
   ItemSummary,
+  LotUse,
   MovementReason,
   StockLot,
   StockMovement,
@@ -145,6 +146,17 @@ export function getItemDetail(db: Db, id: number): ItemDetail | null {
        WHERE bc.component_id = ? ORDER BY i.sku`,
     )
     .all(id) as ItemDetail['used_in_bundles'];
+  // Traceability: which batch made each lot, and which batches each lot went into.
+  const made = db.prepare('SELECT code FROM production_batches WHERE id = ?');
+  const uses = db.prepare(
+    `SELECT b.id AS batch_id, b.code, -SUM(m.change) AS quantity
+     FROM stock_movements m JOIN production_batches b ON b.id = m.ref_id
+     WHERE m.lot_id = ? AND m.ref_type = 'batch' GROUP BY b.id ORDER BY b.id`,
+  );
+  for (const lot of lots) {
+    lot.batch_code = lot.batch_id ? ((made.get(lot.batch_id) as { code: string } | undefined)?.code ?? null) : null;
+    lot.used_in = uses.all(lot.id) as unknown as LotUse[];
+  }
   return { ...toSummary(db, row), lots, movements, components: bundleComponents(db, id), used_in_bundles };
 }
 

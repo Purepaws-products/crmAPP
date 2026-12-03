@@ -16,6 +16,14 @@ import type {
 } from '../shared/domain.ts';
 import type {
   AdjustmentInput,
+  Batch,
+  BatchCompleteInput,
+  BatchDetail,
+  BatchStartInput,
+  BatchStatus,
+  Recipe,
+  RecipeInput,
+  RecipeSummary,
   BackupInfo,
   InventoryAlert,
   Item,
@@ -465,6 +473,66 @@ export function useAttachBills() {
   return useMutation({
     mutationFn: ({ purchaseId, ids }: { purchaseId: number; ids: number[] }) =>
       request<PurchaseBill[]>(`/erp/purchases/${purchaseId}/bills`, { method: 'POST', body: JSON.stringify({ bill_ids: ids }) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+// ---------- production: recipes and batches ----------
+
+export const useRecipes = () =>
+  useQuery({ queryKey: ['erp', 'recipes'], queryFn: () => request<RecipeSummary[]>('/erp/recipes') });
+
+export const useRecipe = (productId: number | null) =>
+  useQuery({
+    queryKey: ['erp', 'recipe', productId],
+    queryFn: () => request<Recipe | null>(`/erp/recipes/${productId}`),
+    enabled: productId != null,
+  });
+
+export function useSaveRecipe() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ productId, input }: { productId: number; input: RecipeInput }) =>
+      request<Recipe>(`/erp/recipes/${productId}`, { method: 'PUT', body: JSON.stringify(input) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export const useBatches = (open?: boolean) =>
+  useQuery({
+    queryKey: ['erp', 'batches', open ?? 'all'],
+    queryFn: () => request<Batch[]>(`/erp/batches${open === undefined ? '' : `?open=${open ? 1 : 0}`}`),
+  });
+
+export const useBatch = (id: number | null) =>
+  useQuery({
+    queryKey: ['erp', 'batch', id],
+    queryFn: () => request<BatchDetail>(`/erp/batches/${id}`),
+    enabled: id != null,
+  });
+
+export function useStartBatch() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: (input: BatchStartInput) => request<BatchDetail>('/erp/batches', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useBatchStatus() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ id, status, note }: { id: number; status: BatchStatus; note?: string | null }) =>
+      request<BatchDetail>(`/erp/batches/${id}/status`, { method: 'POST', body: JSON.stringify({ status, note: note ?? null }) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useCompleteBatch() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: number; input: BatchCompleteInput }) =>
+      request<BatchDetail>(`/erp/batches/${id}/complete`, { method: 'POST', body: JSON.stringify(input) }),
     onSuccess: () => invalidate(),
   });
 }

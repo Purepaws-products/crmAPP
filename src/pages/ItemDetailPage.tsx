@@ -81,6 +81,11 @@ function Detail({ item }: { item: ItemDetail }) {
             <p className="note-line">No reorder level set, so this item never shows a low-stock alert. <button className="link-btn" onClick={() => setEditing(true)}>Set one</button></p>
           )}
           {item.notes && <p className="note-line">{item.notes}</p>}
+          {item.stage === 'finished' && (
+            <p className="note-line">
+              <Link to={`/production/recipes/${item.id}`}>Recipe and cost per pouch</Link> · <Link to={`/production/new?product=${item.id}`}>Start a batch</Link>
+            </p>
+          )}
 
           <div className="card">
             <div className="card-header">
@@ -110,7 +115,15 @@ function Detail({ item }: { item: ItemDetail }) {
                   <tbody>
                     {lots.map((l) => (
                       <tr key={l.id} className={l.quantity_remaining <= 0 ? 'row-done' : undefined}>
-                        <td className="num">{l.lot_code}<div className="cell-secondary">{l.source === 'purchase' ? 'Purchase' : l.source === 'opening' ? 'Opening stock' : l.source === 'production' ? 'Production' : l.source === 'return' ? 'Return' : 'Adjustment'}</div></td>
+                        <td className="num">
+                          {l.batch_id ? <Link to={`/production/${l.batch_id}`}>{l.lot_code}</Link> : l.lot_code}
+                          <div className="cell-secondary">
+                            {l.source === 'purchase' ? 'Purchase' : l.source === 'opening' ? 'Opening stock' : l.source === 'production' ? `Batch ${l.batch_code ?? ''}` : l.source === 'return' ? 'Return' : 'Adjustment'}
+                            {!!l.used_in?.length && (
+                              <> · used in {l.used_in.map((u, i) => <span key={u.batch_id}>{i > 0 && ', '}<Link to={`/production/${u.batch_id}`}>{u.code}</Link></span>)}</>
+                            )}
+                          </div>
+                        </td>
                         <td className="right num">{fmtQty(l.quantity_remaining, item.unit)}</td>
                         <td className="right num hide-sm">{fmtQty(l.quantity_received, item.unit)}</td>
                         <td className="right num hide-sm">{l.unit_cost > 0 ? fmtPrice(l.unit_cost * item.purchase_factor) : '–'}</td>

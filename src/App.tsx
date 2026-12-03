@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, Boxes, KanbanSquare, LogOut, Truck, Users, Workflow } from 'lucide-react';
+import { BarChart3, Boxes, CookingPot, KanbanSquare, LogOut, Truck, Users, Workflow } from 'lucide-react';
 import { LeadsPage } from './pages/LeadsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
@@ -12,6 +12,10 @@ import { InventoryPage } from './pages/InventoryPage.tsx';
 import { ItemDetailPage } from './pages/ItemDetailPage.tsx';
 import { PurchasesPage } from './pages/PurchasesPage.tsx';
 import { PurchaseFormPage } from './pages/PurchaseFormPage.tsx';
+import { ProductionPage } from './pages/ProductionPage.tsx';
+import { RecipeEditorPage } from './pages/RecipeEditorPage.tsx';
+import { BatchStartPage } from './pages/BatchStartPage.tsx';
+import { BatchDetailPage } from './pages/BatchDetailPage.tsx';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { ToastProvider } from './components/Toast.tsx';
 import { useAuth, useLogout, useMeta } from './api.ts';
@@ -26,6 +30,7 @@ const NAV = [
   { to: '/workflows', label: 'Workflows', icon: Workflow },
   { to: '/analytics', label: 'Analytics', icon: BarChart3 },
   { to: '/inventory', label: 'Inventory', icon: Boxes, group: 'Production' },
+  { to: '/production', label: 'Production', icon: CookingPot },
   { to: '/purchases', label: 'Purchases', icon: Truck },
 ];
 
@@ -94,6 +99,11 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             <Route path="/inventory/:id" element={<ItemDetailPage />} />
             <Route path="/purchases" element={<PurchasesPage />} />
             <Route path="/purchases/new" element={<PurchaseFormPage />} />
+            <Route path="/production" element={<ProductionPage />} />
+            <Route path="/production/recipes" element={<ProductionPage />} />
+            <Route path="/production/recipes/:productId" element={<RecipeEditorPage />} />
+            <Route path="/production/new" element={<BatchStartPage />} />
+            <Route path="/production/:id" element={<BatchDetailPage />} />
             <Route
               path="/analytics"
               element={

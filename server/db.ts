@@ -243,6 +243,59 @@ CREATE TABLE IF NOT EXISTS purchase_bills (
 CREATE INDEX IF NOT EXISTS idx_bills_purchase ON purchase_bills(purchase_id);
 `;
 
+// ERP phase 2: recipes (bill of materials) and production batches.
+// Recipe lines are per kg of raw meat (ingredients) or per pouch (packaging), in each item's base unit.
+const SCHEMA_ERP2 = `
+CREATE TABLE IF NOT EXISTS recipes (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id   INTEGER NOT NULL UNIQUE REFERENCES items(id),
+  meat_item_id INTEGER REFERENCES items(id),
+  yield_pct    REAL,                 -- dried weight as % of raw meat weight
+  notes        TEXT,
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS recipe_lines (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  item_id   INTEGER NOT NULL REFERENCES items(id),
+  basis     TEXT    NOT NULL,        -- per_kg_meat | per_pouch
+  quantity  REAL    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recipe_lines ON recipe_lines(recipe_id);
+
+CREATE TABLE IF NOT EXISTS production_batches (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  code            TEXT    NOT NULL UNIQUE,   -- e.g. OGB001
+  product_id      INTEGER NOT NULL REFERENCES items(id),
+  meat_item_id    INTEGER REFERENCES items(id),
+  status          TEXT    NOT NULL,          -- prep | marination | drying | packing | ready | cancelled
+  raw_meat_g      REAL    NOT NULL,
+  expected_yield_pct REAL,
+  dried_g         REAL,
+  pouches         INTEGER,
+  started_at      TEXT    NOT NULL,
+  packed_at       TEXT,
+  best_before     TEXT,
+  notes           TEXT,
+  ingredient_cost REAL    NOT NULL DEFAULT 0,
+  packaging_cost  REAL    NOT NULL DEFAULT 0,
+  output_lot_id   INTEGER REFERENCES stock_lots(id),
+  created_at      TEXT    NOT NULL,
+  updated_at      TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_batches_product ON production_batches(product_id);
+
+CREATE TABLE IF NOT EXISTS batch_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id   INTEGER NOT NULL REFERENCES production_batches(id) ON DELETE CASCADE,
+  status     TEXT    NOT NULL,
+  note       TEXT,
+  created_at TEXT    NOT NULL
+);
+`;
+
 function migrate(db: DatabaseSync) {
   db.exec(SCHEMA);
   const existing = new Set(
@@ -255,6 +308,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_V3);
   db.exec(SCHEMA_ERP1);
   db.exec(SCHEMA_ERP_BILLS);
+  db.exec(SCHEMA_ERP2);
 }
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

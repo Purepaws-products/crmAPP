@@ -93,9 +93,20 @@ Every email includes the postal address and a signed unsubscribe link (`/unsubsc
 - **Alerts** show out-of-stock and low-stock items (when a reorder level is set) and lots that have expired or expire soon.
 - Combo packs (CMBO_BEEF, CMBO_ALL, CMBO_CHKN) hold no stock of their own; they show how many can be made from their contents.
 
+- **Bills**: on Record purchase (and on any saved purchase) you can take a photo of the bill or pick one from the gallery, or upload a PDF. Photos are shrunk on the phone before upload. Files are stored in an `uploads` folder next to the database and only shown to signed-in users.
+
+## Production (ERP phase 2)
+
+- **Recipes**: one per product. Choose the meat, the expected yield (dried weight as a % of raw), ingredients per kg of raw meat and packaging per pouch. The page shows the cost per pouch at today's average costs and the margin against the list price.
+- **Batches** get codes like OGB001 and move Prep → Marination → Drying → Packing → Ready for sale.
+  - *Start* takes the meat and ingredients out of stock (oldest expiry first). Quantities are filled from the recipe and can be changed.
+  - *Finish packing* takes the packaging, adds the pouches to finished stock as a lot coded with the batch code, and sets best-before to the packing date plus the product's shelf life (180 days by default; editable per batch).
+  - The true cost per pouch is what the batch actually used, at the cost of the lots it used.
+- **Traceability**: a batch lists every lot that went into it; every lot on an item page lists the batches it went into, and finished lots link back to their batch.
+
 ### Backups
 
-The server copies the database at every start (before any schema change) and once a day, into a `backups` folder next to the database file, keeping the newest 14. The Inventory page lists them with a download link and a "Back up now" button. Customer data is never committed to Git. The git tag `v1.0-pre-erp` marks the code before the ERP work.
+The server copies the database at every start (before any schema change) and once a day, into a `backups` folder next to the database file, keeping the newest 14. The Inventory page lists them with a download link and a "Back up now" button. Bill files are not inside these snapshots; they stay in the uploads folder. Customer data is never committed to Git. The git tag `v1.0-pre-erp` marks the code before the ERP work.
 
 ## Deploying
 
