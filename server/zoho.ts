@@ -17,6 +17,11 @@ import { cancelOrder, findLeadId, getOrderRow, insertOrder, logEvent, queueNotif
 import { normalizeIndianPhone, type PaymentStatus, type ZohoStatus, type ZohoSyncResult } from '../shared/orders.ts';
 
 export const ZOHO_SOURCE = 'zoho_invoice';
+/**
+ * Zoho ids are 19-digit numbers: too big for a JavaScript number, and the orders.external_id column would
+ * store them as integers. A prefix keeps them as text.
+ */
+export const zohoKey = (invoiceId: string) => `zb_${invoiceId}`;
 const HISTORY_DAYS = 14;
 const DETAIL_BUDGET = 40;
 const MAX_LIST_PAGES = 60;
@@ -327,7 +332,7 @@ async function syncOnce(db: Db, source: ZohoSource, cfg: Pick<ZohoConfig, 'statu
 
     const websiteOrder = db.prepare("SELECT 1 FROM orders WHERE external_source = 'woocommerce' AND number = ?");
     for (const { inv: summary, modified } of changed) {
-      const existing = find.get(ZOHO_SOURCE, summary.invoice_id) as ExistingRow | undefined;
+      const existing = find.get(ZOHO_SOURCE, zohoKey(summary.invoice_id)) as ExistingRow | undefined;
       // Website orders copied into Zoho (reference = the store's order number) are already on the board.
       const ref = clean(summary.reference_number);
       if (!existing && ref && /^\d+$/.test(ref) && websiteOrder.get(ref)) {
@@ -361,7 +366,7 @@ async function syncOnce(db: Db, source: ZohoSource, cfg: Pick<ZohoConfig, 'statu
             const id = insertOrder(db, {
               channel: 'offline_retail',
               external_source: ZOHO_SOURCE,
-              external_id: inv.invoice_id,
+              external_id: zohoKey(inv.invoice_id),
               external_ref: clean(inv.reference_number),
               external_modified: inv.last_modified_time,
               number: inv.invoice_number,
@@ -389,7 +394,7 @@ async function syncOnce(db: Db, source: ZohoSource, cfg: Pick<ZohoConfig, 'statu
             const id = insertOrder(db, {
               channel: 'offline_retail',
               external_source: ZOHO_SOURCE,
-              external_id: summary.invoice_id,
+              external_id: zohoKey(summary.invoice_id),
               external_ref: clean(summary.reference_number),
               external_modified: summary.last_modified_time,
               number: summary.invoice_number,

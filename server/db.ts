@@ -415,6 +415,8 @@ function migrate(db: DatabaseSync) {
   for (const [name, type] of ORDER_COLUMNS) {
     if (!orderCols.has(name)) db.exec(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
   }
+  // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
+  db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
 }
 
 /** Order columns added after the orders table first shipped. */

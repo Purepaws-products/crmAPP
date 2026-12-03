@@ -5,7 +5,7 @@ import { openDb, type Db } from './db.ts';
 import { createApp } from './app.ts';
 import { adjustStock, ensureCatalogue, getItemBySku, onHand } from './inventory.ts';
 import { autoDeliver, createOfflineOrder, deliverOrder, getOrder, moveOrder, shipOrder } from './orders.ts';
-import { httpZohoSource, runZohoSync, ZOHO_SOURCE, type ZohoConfig, type ZohoInvoice, type ZohoSource } from './zoho.ts';
+import { httpZohoSource, runZohoSync, ZOHO_SOURCE, zohoKey, type ZohoConfig, type ZohoInvoice, type ZohoSource } from './zoho.ts';
 
 // All names, phones and numbers below are made up.
 const NOW = new Date('2026-12-03T06:00:00Z');
@@ -105,7 +105,7 @@ let nextInv = 1;
 const inv = (over: Partial<ZohoInvoice> = {}): ZohoInvoice => {
   const n = nextInv++;
   return {
-    invoice_id: `46000000000${n}`,
+    invoice_id: `${4635617000000100000n + BigInt(n)}`,
     invoice_number: `INV-${String(n).padStart(5, '0')}`,
     reference_number: `PO-${n}`,
     status: 'sent',
@@ -146,7 +146,7 @@ function fakeZoho(invoices: ZohoInvoice[]) {
 }
 
 const zohoOrder = (db: Db, invoiceId: string) => {
-  const r = db.prepare('SELECT id FROM orders WHERE external_source = ? AND external_id = ?').get(ZOHO_SOURCE, invoiceId) as { id: number } | undefined;
+  const r = db.prepare('SELECT id FROM orders WHERE external_source = ? AND external_id = ?').get(ZOHO_SOURCE, zohoKey(invoiceId)) as { id: number } | undefined;
   return r ? getOrder(db, r.id) : null;
 };
 
