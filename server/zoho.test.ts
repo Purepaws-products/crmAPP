@@ -214,6 +214,21 @@ describe('Zoho Books invoices', () => {
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM orders').get() as { n: number }).n, 1);
   });
 
+  test('invoices that copy a website order (reference = store order number) are skipped', async () => {
+    const db = setup();
+    db.prepare(
+      `INSERT INTO orders (channel, external_source, external_id, number, customer_name, stage, payment_status, total, placed_at, created_at, updated_at)
+       VALUES ('website', 'woocommerce', 5001, '5001', 'Web Buyer', 'delivered', 'paid', 600, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`,
+    ).run();
+    const copy = inv({ reference_number: '5001' });
+    const own = inv({ reference_number: '7002' });
+    const { src } = fakeZoho([copy, own]);
+    const r = await runZohoSync(db, src, { statuses: null }, NOW);
+    assert.equal(r.created, 1);
+    assert.equal(zohoOrder(db, copy.invoice_id), null);
+    assert.ok(zohoOrder(db, own.invoice_id));
+  });
+
   test('status filter keeps other invoices out of the pipeline', async () => {
     const db = setup();
     const sent = inv({ date: '2026-12-04', created_time: '2026-12-04T10:00:00+0530', last_modified_time: '2026-12-04T10:00:00+0530' });

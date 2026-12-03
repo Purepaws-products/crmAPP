@@ -88,7 +88,7 @@ export interface OrderRouteOptions {
 export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   const r = express.Router();
   goLive(db);
-  const zoho = opts.zoho ?? { cfg: null, missing: ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_ORG_ID'], blocked: null };
+  const zoho = opts.zoho ?? { cfg: null, missing: ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN'], blocked: null };
 
   r.get('/', (req, res) => {
     const q = parse(z.object({ channel: z.enum(ORDER_CHANNELS).optional(), search: z.string().max(100).optional() }), req.query);

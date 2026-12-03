@@ -703,7 +703,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
               </p>
             ) : (
               <p className="subtle">
-                Not connected. In the Zoho API Console (api-console.zoho.in) create a Self Client, generate a code with scope
+                Not connected. In the Zoho API Console (api-console.zoho.com, or .in for Indian accounts) create a Self Client, generate a code with scope
                 <code> ZohoBooks.invoices.READ,ZohoBooks.contacts.READ</code>, exchange it for a refresh token, then set {s.zoho.missing.join(', ')} on the server
                 (ZOHO_DC=in for zoho.in accounts).
               </p>

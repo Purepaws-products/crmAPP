@@ -27,14 +27,15 @@ export interface ZohoConfig {
   clientId: string;
   clientSecret: string;
   refreshToken: string;
-  orgId: string;
+  /** Zoho Books organisation; null = the account's default organisation. */
+  orgId: string | null;
   /** Data centre domain suffix: in, com, eu, com.au, jp, ca, sa. */
   dc: string;
   /** Invoice statuses that enter the pipeline; null = all except draft / pending approval / rejected / void. */
   statuses: string[] | null;
 }
 
-const ENV = ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_ORG_ID'] as const;
+const ENV = ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN'] as const;
 
 export function zohoConfigFromEnv(env = process.env): { cfg: ZohoConfig | null; missing: string[] } {
   const missing = ENV.filter((k) => !env[k]?.trim());
@@ -45,7 +46,7 @@ export function zohoConfigFromEnv(env = process.env): { cfg: ZohoConfig | null; 
       clientId: env.ZOHO_CLIENT_ID!.trim(),
       clientSecret: env.ZOHO_CLIENT_SECRET!.trim(),
       refreshToken: env.ZOHO_REFRESH_TOKEN!.trim(),
-      orgId: env.ZOHO_ORG_ID!.trim(),
+      orgId: env.ZOHO_ORG_ID?.trim() || null,
       dc: (env.ZOHO_DC || 'in').trim().replace(/^\.+/, ''),
       statuses: statuses?.length ? statuses : null,
     },
@@ -95,7 +96,10 @@ async function accessToken(cfg: ZohoConfig, f: ZohoFetch, force = false) {
 }
 
 async function zohoGet<T>(cfg: ZohoConfig, f: ZohoFetch, path: string, params: Record<string, string | number> = {}): Promise<T> {
-  const q = new URLSearchParams({ organization_id: cfg.orgId, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) });
+  const q = new URLSearchParams({
+    ...(cfg.orgId ? { organization_id: cfg.orgId } : {}),
+    ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
+  });
   const url = `https://www.zohoapis.${cfg.dc}/books/v3/${path}?${q}`;
   for (let attempt = 0; ; attempt++) {
     const token = await accessToken(cfg, f, attempt > 0);
@@ -321,8 +325,15 @@ async function syncOnce(db: Db, source: ZohoSource, cfg: Pick<ZohoConfig, 'statu
       return { inv, details: contactDetails(inv, contact) };
     };
 
+    const websiteOrder = db.prepare("SELECT 1 FROM orders WHERE external_source = 'woocommerce' AND number = ?");
     for (const { inv: summary, modified } of changed) {
       const existing = find.get(ZOHO_SOURCE, summary.invoice_id) as ExistingRow | undefined;
+      // Website orders copied into Zoho (reference = the store's order number) are already on the board.
+      const ref = clean(summary.reference_number);
+      if (!existing && ref && /^\d+$/.test(ref) && websiteOrder.get(ref)) {
+        cursor = modified;
+        continue;
+      }
       if (existing?.external_modified === summary.last_modified_time) {
         cursor = modified;
         continue;
