@@ -37,7 +37,7 @@ import {
 } from '../shared/orders.ts';
 import type { StockLot } from '../shared/erp.ts';
 
-export type EventSource = 'app' | 'woocommerce' | 'courier' | 'auto';
+export type EventSource = 'app' | 'woocommerce' | 'courier' | 'auto' | 'zoho';
 const iso = (d = new Date()) => d.toISOString();
 const EPS = 1e-9;
 
@@ -60,6 +60,9 @@ interface OrderRow {
   channel: OrderChannel;
   external_source: string | null;
   external_id: number | null;
+  external_ref: string | null;
+  external_modified: string | null;
+  auto_deliver_off: number;
   number: string;
   lead_id: number | null;
   customer_name: string;
@@ -175,8 +178,9 @@ function toCard(db: Db, r: OrderRow): OrderCard {
       : (
           db
             .prepare(
-              `SELECT DISTINCT l.lot_code FROM stock_movements m JOIN stock_lots l ON l.id = m.lot_id JOIN items i ON i.id = m.item_id
-               WHERE m.ref_type = 'order' AND m.ref_id = ? AND m.reason = 'order' AND i.stage = 'finished'`,
+              `SELECT l.lot_code FROM stock_movements m JOIN stock_lots l ON l.id = m.lot_id JOIN items i ON i.id = m.item_id
+               WHERE m.ref_type = 'order' AND m.ref_id = ? AND i.stage = 'finished'
+               GROUP BY l.id HAVING SUM(m.change) < -1e-9 ORDER BY MIN(m.id)`,
             )
             .all(r.id) as { lot_code: string }[]
         ).map((x) => x.lot_code);
@@ -208,6 +212,9 @@ function toCard(db: Db, r: OrderRow): OrderCard {
     items,
     batches: shippedCodes,
     stock_ready: null,
+    external_source: r.external_source,
+    external_ref: r.external_ref,
+    auto_deliver_off: !!r.auto_deliver_off,
   };
 }
 
@@ -249,9 +256,10 @@ export function getOrder(db: Db, id: number): OrderDetail | null {
   }
   const allocations = db
     .prepare(
-      `SELECT i.sku, i.name, l.lot_code, -m.change AS quantity, i.unit, m.reason
+      `SELECT i.sku, i.name, l.lot_code, -SUM(m.change) AS quantity, i.unit, MIN(m.reason) AS reason
        FROM stock_movements m JOIN items i ON i.id = m.item_id LEFT JOIN stock_lots l ON l.id = m.lot_id
-       WHERE m.ref_type = 'order' AND m.ref_id = ? ORDER BY m.id`,
+       WHERE m.ref_type = 'order' AND m.ref_id = ?
+       GROUP BY m.item_id, m.lot_id HAVING SUM(m.change) < -1e-9 ORDER BY MIN(m.id)`,
     )
     .all(id) as unknown as OrderAllocation[];
   const notifications = (
@@ -401,7 +409,7 @@ export function shipOrder(db: Db, id: number, opts: ShipOptions) {
     }
     db.prepare(
       `UPDATE orders SET stage = 'shipped', shipped_at = ?, courier = COALESCE(?, courier), courier_name = COALESCE(?, courier_name),
-         awb = COALESCE(?, awb), tracking_url = COALESCE(?, tracking_url), stock_status = ?, updated_at = ? WHERE id = ?`,
+         awb = COALESCE(?, awb), tracking_url = COALESCE(?, tracking_url), stock_status = ?, auto_deliver_off = 0, updated_at = ? WHERE id = ?`,
     ).run(
       at,
       opts.courier ?? null,
@@ -504,10 +512,70 @@ export function updateTracking(db: Db, id: number, t: TrackingPatch, source: Eve
 export function autoDeliver(db: Db, now = new Date()) {
   const cutoff = iso(new Date(now.getTime() - AUTO_DELIVER_HOURS * 3_600_000));
   const due = db
-    .prepare("SELECT id, shipped_at FROM orders WHERE stage = 'shipped' AND exception IS NULL AND shipped_at <= ?")
+    .prepare("SELECT id, shipped_at FROM orders WHERE stage = 'shipped' AND exception IS NULL AND auto_deliver_off = 0 AND shipped_at <= ?")
     .all(cutoff) as { id: number; shipped_at: string }[];
   for (const o of due) deliverOrder(db, o.id, 'auto', iso(new Date(new Date(o.shipped_at).getTime() + AUTO_DELIVER_HOURS * 3_600_000)));
   return due.length;
+}
+
+// ---------- moving between stages ----------
+
+/** Puts everything this order still has out of stock back into the lots it came from. Returns lines returned. */
+function returnOrderStock(db: Db, o: OrderRow) {
+  const out = db
+    .prepare(
+      `SELECT item_id, lot_id, -SUM(change) AS qty, MAX(unit_cost) AS unit_cost FROM stock_movements
+       WHERE ref_type = 'order' AND ref_id = ? AND lot_id IS NOT NULL GROUP BY item_id, lot_id HAVING SUM(change) < -1e-9`,
+    )
+    .all(o.id) as { item_id: number; lot_id: number; qty: number; unit_cost: number | null }[];
+  const put = db.prepare('UPDATE stock_lots SET quantity_remaining = quantity_remaining + ? WHERE id = ?');
+  const log = db.prepare(
+    `INSERT INTO stock_movements (item_id, lot_id, change, reason, ref_type, ref_id, unit_cost, note, created_at)
+     VALUES (?, ?, ?, 'return', 'order', ?, ?, ?, ?)`,
+  );
+  for (const m of out) {
+    put.run(m.qty, m.lot_id);
+    log.run(m.item_id, m.lot_id, m.qty, o.id, m.unit_cost, `Order ${o.number} moved back to New`, iso());
+  }
+  return out.length;
+}
+
+/**
+ * Moves an order to another board stage by hand.
+ *  - Shipped → Delivered marks it delivered. New → Shipped / Delivered needs the ship form (courier, stock), so it is refused here.
+ *  - Back to New returns the stock taken at shipping to its lots and clears the courier details.
+ *  - Delivered → Shipped turns off automatic delivery for the order, or it would be re-delivered at once.
+ */
+export function moveOrder(db: Db, id: number, target: 'new' | 'shipped' | 'delivered', source: EventSource) {
+  const o = getOrderRow(db, id);
+  if (!o) throw new HttpError(404, 'Order not found');
+  if (o.stage === 'cancelled') throw new HttpError(409, 'This order was cancelled');
+  if (o.stage === target) return getOrder(db, id)!;
+  if (o.stage === 'new') throw new HttpError(409, 'Ship the order first: choose the courier in the ship form.');
+  if (target === 'delivered') return deliverOrder(db, id, source);
+  transaction(db, () => {
+    if (o.stage === 'delivered') {
+      db.prepare('UPDATE orders SET stage = ?, delivered_at = NULL, delivered_by = NULL, auto_deliver_off = 1, updated_at = ? WHERE id = ?').run(
+        'shipped',
+        iso(),
+        id,
+      );
+      if (target === 'shipped') {
+        logEvent(db, id, 'moved_back', 'Back to Shipped. Automatic delivery is off for this order.', source);
+        queueWoo(db, o, 'shipped');
+      }
+    }
+    if (target === 'new') {
+      const lines = o.history_only ? 0 : returnOrderStock(db, o);
+      db.prepare(
+        `UPDATE orders SET stage = 'new', shipped_at = NULL, delivered_at = NULL, delivered_by = NULL, courier = NULL, courier_name = NULL,
+           awb = NULL, tracking_url = NULL, stock_status = NULL, exception = NULL, auto_deliver_off = 0, updated_at = ? WHERE id = ?`,
+      ).run(iso(), id);
+      logEvent(db, id, 'moved_back', lines ? 'Back to New. Stock taken at shipping was returned to its lots.' : 'Back to New.', source);
+      queueWoo(db, o, 'processing');
+    }
+  });
+  return getOrder(db, id)!;
 }
 
 // ---------- offline orders ----------
@@ -524,7 +592,9 @@ function nextNumber(db: Db, channel: Exclude<OrderChannel, 'website'>) {
 export interface NewOrderRow {
   channel: OrderChannel;
   external_source?: string | null;
-  external_id?: number | null;
+  external_id?: number | string | null;
+  external_ref?: string | null;
+  external_modified?: string | null;
   number: string;
   lead_id: number | null;
   customer_name: string;
@@ -560,14 +630,14 @@ export function insertOrder(db: Db, o: NewOrderRow) {
   const now = iso();
   const r = db
     .prepare(
-      `INSERT INTO orders (channel, external_source, external_id, number, lead_id, customer_name, phone, phone_raw, email,
+      `INSERT INTO orders (channel, external_source, external_id, external_ref, external_modified, number, lead_id, customer_name, phone, phone_raw, email,
          address_1, address_2, city, state, postcode, stage, payment_status, payment_method, woo_status, total, currency,
          courier, courier_name, awb, tracking_url, history_only, notes, placed_at, shipped_at, delivered_at, delivered_by,
          cancelled_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
-      o.channel, o.external_source ?? null, o.external_id ?? null, o.number, o.lead_id, o.customer_name,
+      o.channel, o.external_source ?? null, o.external_id ?? null, o.external_ref ?? null, o.external_modified ?? null, o.number, o.lead_id, o.customer_name,
       normalizeIndianPhone(o.phone_raw), o.phone_raw, o.email, o.address_1, o.address_2, o.city, o.state, o.postcode,
       o.stage, o.payment_status, o.payment_method, o.woo_status ?? null, o.total, o.currency,
       o.courier ?? null, o.courier_name ?? null, o.awb ?? null, o.tracking_url ?? null, o.history_only ? 1 : 0, o.notes,
@@ -579,6 +649,21 @@ export function insertOrder(db: Db, o: NewOrderRow) {
   return id;
 }
 
+/** An existing customer with this email or mobile number, if any. */
+export function findLeadId(db: Db, email: string | null, phoneRaw: string | null): number | null {
+  const phone = normalizeIndianPhone(phoneRaw);
+  return (
+    (email && (db.prepare('SELECT id FROM leads WHERE lower(email) = lower(?)').get(email) as { id: number } | undefined)?.id) ||
+    (phone &&
+      (
+        db
+          .prepare("SELECT id FROM leads WHERE replace(replace(replace(phone, ' ', ''), '-', ''), '+91', '') = ?")
+          .get(phone.slice(3)) as { id: number } | undefined
+      )?.id) ||
+    null
+  );
+}
+
 export function createOfflineOrder(db: Db, input: OfflineOrderInput) {
   if (!input.items.length) throw new HttpError(400, 'Add at least one product');
   const lines = input.items.map((l) => {
@@ -586,19 +671,7 @@ export function createOfflineOrder(db: Db, input: OfflineOrderInput) {
     if (!it || it.stage !== 'finished') throw new HttpError(400, 'Orders can only contain finished products');
     return { item_id: it.id, sku: it.sku, name: it.name, quantity: l.quantity, unit_price: l.unit_price, line_total: l.quantity * l.unit_price };
   });
-  const phone = normalizeIndianPhone(input.phone);
-  // Link to an existing customer by email or phone, when one matches.
-  const leadId =
-    input.lead_id ??
-    ((input.email &&
-      (db.prepare('SELECT id FROM leads WHERE lower(email) = lower(?)').get(input.email) as { id: number } | undefined)?.id) ||
-      (phone &&
-        (
-          db
-            .prepare("SELECT id FROM leads WHERE replace(replace(replace(phone, ' ', ''), '-', ''), '+91', '') = ?")
-            .get(phone.slice(3)) as { id: number } | undefined
-        )?.id) ||
-      null);
+  const leadId = input.lead_id ?? findLeadId(db, input.email, input.phone);
   const id = transaction(db, () => {
     const orderId = insertOrder(db, {
       channel: input.channel,

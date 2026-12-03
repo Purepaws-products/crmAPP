@@ -8,6 +8,7 @@ import {
   EXCEPTION_LABELS,
   OFFLINE_CHANNELS,
   PAYMENT_LABELS,
+  isZoho,
   normalizeIndianPhone,
   type OfflineChannel,
   type OrderCard,
@@ -21,6 +22,10 @@ import { useToast } from './Toast.tsx';
 
 export function ChannelBadge({ channel }: { channel: OrderChannel }) {
   return <span className={`chip chip-${channel}`}>{CHANNEL_LABELS[channel]}</span>;
+}
+
+export function ZohoBadge() {
+  return <span className="chip chip-zoho" title="From a Zoho Books invoice">Zoho</span>;
 }
 
 export function PaymentBadge({ status }: { status: PaymentStatus }) {
@@ -37,6 +42,7 @@ const itemSummary = (o: OrderCard) => o.items.map((i) => `${fmtNumber(i.quantity
 export function OrderClock({ o }: { o: OrderCard }) {
   if (o.stage === 'shipped' && o.shipped_at) {
     if (o.exception) return <span className="order-clock bad"><AlertTriangle aria-hidden /> {EXCEPTION_LABELS[o.exception]}</span>;
+    if (o.auto_deliver_off) return <span className="order-clock" title="Moved back from Delivered"><Clock aria-hidden /> Auto-delivery off</span>;
     const due = new Date(o.shipped_at).getTime() + AUTO_DELIVER_HOURS * 3_600_000;
     const hours = Math.ceil((due - Date.now()) / 3_600_000);
     return (
@@ -51,16 +57,41 @@ export function OrderClock({ o }: { o: OrderCard }) {
   return <span className={`order-clock${old && o.stage === 'new' ? ' warn' : ''}`}><Clock aria-hidden /> Placed {fmtRelative(o.placed_at)}</span>;
 }
 
-export function OrderCardView({ o, onOpen }: { o: OrderCard; onOpen: () => void }) {
+export function OrderCardView({
+  o,
+  onOpen,
+  onDragStart,
+  onDragEnd,
+  dragging,
+}: {
+  o: OrderCard;
+  onOpen: () => void;
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
+  dragging?: boolean;
+}) {
   const courier = courierText(o);
+  const movable = !!onDragStart && o.stage !== 'cancelled';
   return (
-    <button className={`order-card${o.exception ? ' has-exception' : ''}`} onClick={onOpen}>
+    <button
+      className={`order-card${o.exception ? ' has-exception' : ''}${dragging ? ' dragging' : ''}${movable ? ' movable' : ''}`}
+      onClick={onOpen}
+      draggable={movable}
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', String(o.id));
+        e.dataTransfer.effectAllowed = 'move';
+        onDragStart?.();
+      }}
+      onDragEnd={onDragEnd}
+    >
       <div className="oc-top">
         <span className="oc-number num">#{o.number}</span>
         <ChannelBadge channel={o.channel} />
+        {isZoho(o) && <ZohoBadge />}
         <span className="oc-total num">{fmtCurrency(o.total)}</span>
       </div>
       <div className="oc-name">{o.customer_name}</div>
+      {o.external_ref && <div className="oc-meta">Ref {o.external_ref}</div>}
       <div className="oc-meta">{[o.phone, o.city].filter(Boolean).join(' · ') || <span className="subtle">No phone</span>}</div>
       <div className="oc-items">{itemSummary(o) || <span className="subtle">No items</span>}</div>
       {o.batches.length > 0 && (
@@ -84,7 +115,7 @@ export function OrderCardView({ o, onOpen }: { o: OrderCard; onOpen: () => void 
 
 // ---------- ship ----------
 
-export function ShipModal({ order, onClose }: { order: OrderCard; onClose: () => void }) {
+export function ShipModal({ order, onClose, thenDeliver = false }: { order: OrderCard; onClose: () => void; thenDeliver?: boolean }) {
   const toast = useToast();
   const act = useOrderAction();
   const { data: plan } = useShipPlan(order.id);
@@ -111,7 +142,8 @@ export function ShipModal({ order, onClose }: { order: OrderCard; onClose: () =>
           packing: plan?.packing.map((p) => ({ item_id: p.item_id, quantity: Number(packing[p.item_id] ?? p.quantity) || 0 })),
         },
       });
-      toast(`#${order.number} shipped`);
+      if (thenDeliver) await act.mutateAsync({ id: order.id, action: 'deliver' });
+      toast(`#${order.number} ${thenDeliver ? 'shipped and delivered' : 'shipped'}`);
       onClose();
     } catch (err) {
       setError(err instanceof ApiError ? (err.fieldErrors.tracking_url?.[0] ?? err.message) : 'Something went wrong. Please try again.');
@@ -121,13 +153,13 @@ export function ShipModal({ order, onClose }: { order: OrderCard; onClose: () =>
   const short = plan?.goods.filter((g) => g.on_hand < g.quantity) ?? [];
   return (
     <Modal
-      title={`Ship #${order.number}`}
+      title={thenDeliver ? `Ship and deliver #${order.number}` : `Ship #${order.number}`}
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" type="submit" form="ship-form" disabled={act.isPending}>
-            <Truck aria-hidden /> {act.isPending ? 'Saving…' : 'Mark shipped'}
+            <Truck aria-hidden /> {act.isPending ? 'Saving…' : thenDeliver ? 'Ship and mark delivered' : 'Mark shipped'}
           </button>
         </>
       }

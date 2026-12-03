@@ -411,7 +411,18 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_ERP_BILLS);
   db.exec(SCHEMA_ERP2);
   db.exec(SCHEMA_ORDERS);
+  const orderCols = new Set((db.prepare('PRAGMA table_info(orders)').all() as { name: string }[]).map((c) => c.name));
+  for (const [name, type] of ORDER_COLUMNS) {
+    if (!orderCols.has(name)) db.exec(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
+  }
 }
+
+/** Order columns added after the orders table first shipped. */
+const ORDER_COLUMNS: [string, string][] = [
+  ['external_ref', 'TEXT'], // e.g. the Zoho Books invoice's reference number
+  ['external_modified', 'TEXT'], // source system's last-modified time, to skip unchanged records
+  ['auto_deliver_off', 'INTEGER NOT NULL DEFAULT 0'], // set when an order is moved back from Delivered
+];
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */
 export function openDb(file: string = DEFAULT_DB_PATH): Db {

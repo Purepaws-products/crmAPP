@@ -13,6 +13,7 @@ import {
   goLive,
   handleLogisticsWebhook,
   listOrders,
+  moveOrder,
   setException,
   shipOrder,
   shipPlan,
@@ -23,6 +24,7 @@ import {
 import { runOrderJob, wooWriteState } from './order-sync.ts';
 import { inventoryAlerts } from './inventory.ts';
 import type { WooConfig } from './woocommerce.ts';
+import { httpZohoSource, requireZoho, runZohoSync, zohoStatus, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { AUTO_DELIVER_HOURS, COURIERS, OFFLINE_CHANNELS, ORDER_CHANNELS, PAYMENT_STATUSES, type HomeStats, type OrderSettings } from '../shared/orders.ts';
 
 const text = (max = 500) =>
@@ -73,11 +75,20 @@ export interface OrderRouteOptions {
   woo: WooConfig | null;
   secret: string;
   publicUrl: string | null;
+  zoho?: {
+    cfg: ZohoConfig | null;
+    missing: string[];
+    /** Why imports are refused (no team password), or null. */
+    blocked: string | null;
+    /** Test hook: replaces the Zoho Books HTTP client. */
+    source?: ZohoSource;
+  };
 }
 
 export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   const r = express.Router();
   goLive(db);
+  const zoho = opts.zoho ?? { cfg: null, missing: ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN', 'ZOHO_ORG_ID'], blocked: null };
 
   r.get('/', (req, res) => {
     const q = parse(z.object({ channel: z.enum(ORDER_CHANNELS).optional(), search: z.string().max(100).optional() }), req.query);
@@ -99,6 +110,7 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
       whatsapp_enabled: whatsappEnabled(),
       auto_deliver_hours: AUTO_DELIVER_HOURS,
       go_live: getSetting(db, 'orders_go_live') ?? null,
+      zoho: zohoStatus(db, zoho.cfg, zoho.missing, zoho.blocked),
     };
     res.json(settings);
   });
@@ -106,6 +118,13 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   r.post('/sync', async (_req, res) => {
     await runOrderJob(db, opts.woo);
     res.json({ ok: true });
+  });
+
+  r.post('/zoho-sync', async (_req, res) => {
+    const cfg = requireZoho(zoho.cfg, zoho.missing, zoho.blocked);
+    const result = await runZohoSync(db, zoho.source ?? httpZohoSource(cfg), cfg);
+    if (result.error) throw new HttpError(502, result.error);
+    res.json(result);
   });
 
   r.get('/:id', (req, res) => {
@@ -142,6 +161,13 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
 
   r.post('/:id/confirm-payment', (req, res) => {
     const o = confirmPayment(db, parseId(req), 'app');
+    void runOrderJob(db, opts.woo);
+    res.json(o);
+  });
+
+  r.post('/:id/move', (req, res) => {
+    const { stage } = parse(z.object({ stage: z.enum(['new', 'shipped', 'delivered']) }), req.body);
+    const o = moveOrder(db, parseId(req), stage, 'app');
     void runOrderJob(db, opts.woo);
     res.json(o);
   });

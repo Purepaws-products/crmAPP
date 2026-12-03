@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
 import {
@@ -10,15 +10,16 @@ import {
   EXCEPTION_LABELS,
   ORDER_CHANNELS,
   ORDER_STAGE_LABELS,
+  isZoho,
   type Courier,
   type OrderCard,
   type OrderChannel,
   type OrderDetail,
   type OrderStage,
 } from '../../shared/orders.ts';
-import { ApiError, useOrder, useOrderAction, useOrderSettings, useOrders, useSyncOrders } from '../api.ts';
+import { ApiError, useOrder, useOrderAction, useOrderSettings, useOrders, useSyncOrders, useZohoSync } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtQty, fmtRelative } from '../format.ts';
-import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, courierText } from '../components/OrderParts.tsx';
+import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, ZohoBadge, courierText } from '../components/OrderParts.tsx';
 import { useOpenLead } from '../components/LeadDrawer.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -51,9 +52,14 @@ export function OrdersPage() {
   const [adding, setAdding] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const { data, isLoading, isError } = useOrders({ channel, search: query });
+  const { data: settings } = useOrderSettings();
   const sync = useSyncOrders();
+  const zohoSync = useZohoSync();
   const openOrder = useOpenOrder();
   const toast = useToast();
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [overStage, setOverStage] = useState<OrderStage | null>(null);
+  const move = useMoveOrder();
   const [params] = useSearchParams();
   const raw = params.get('order');
   const openId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
@@ -77,6 +83,26 @@ export function OrdersPage() {
     [data],
   );
   const [newCol, shippedCol] = columns;
+  const zoho = settings?.zoho;
+
+  const onDrop = (e: DragEvent, stage: OrderStage) => {
+    e.preventDefault();
+    const o = data?.orders.find((x) => x.id === Number(e.dataTransfer.getData('text/plain')));
+    setDragId(null);
+    setOverStage(null);
+    if (o && (stage === 'new' || stage === 'shipped' || stage === 'delivered')) move.to(o, stage);
+  };
+
+  const runZoho = () =>
+    zohoSync.mutate(undefined, {
+      onSuccess: (r) =>
+        toast(
+          r.created || r.updated
+            ? `Zoho Books: ${r.created} new, ${r.updated} updated${r.more ? '. More to come on the next sync' : ''}`
+            : 'Zoho Books: nothing new',
+        ),
+      onError: (err) => toast(err instanceof ApiError ? err.message : "Couldn't reach Zoho Books. Try again shortly."),
+    });
   const pending = newCol.items.filter((o) => o.payment_status === 'pending').length;
   const flagged = shippedCol.items.filter((o) => o.exception).length;
 
@@ -101,7 +127,15 @@ export function OrdersPage() {
             disabled={sync.isPending}
             onClick={() => sync.mutate(undefined, { onSuccess: () => toast('Orders checked with the store'), onError: () => toast("Couldn't reach the store. Try again shortly.") })}
           >
-            <RefreshCw aria-hidden className={sync.isPending ? 'spin' : undefined} /> {sync.isPending ? 'Checking…' : 'Sync now'}
+            <RefreshCw aria-hidden className={sync.isPending ? 'spin' : undefined} /> {sync.isPending ? 'Checking…' : 'Sync website'}
+          </button>
+          <button
+            className="btn"
+            disabled={zohoSync.isPending}
+            onClick={() => (zoho && !zoho.connected ? setShowSettings(true) : runZoho())}
+            title={zoho && !zoho.connected ? 'Zoho Books is not connected yet' : undefined}
+          >
+            <RefreshCw aria-hidden className={zohoSync.isPending ? 'spin' : undefined} /> {zohoSync.isPending ? 'Syncing…' : 'Sync Zoho Books'}
           </button>
           <button className="btn btn-primary" onClick={() => setAdding(true)}>
             <Plus aria-hidden /> New order
@@ -119,8 +153,14 @@ export function OrdersPage() {
           {ORDER_CHANNELS.map((c) => <option key={c} value={c}>{CHANNEL_LABELS[c]}</option>)}
         </select>
         <span className="spacer" />
+        {zoho?.last && (
+          <span className={zoho.last.error ? 'field-error' : 'subtle'} title={zoho.last.error ?? undefined}>
+            Zoho {fmtRelative(zoho.last.at)}: {zoho.last.error ? 'failed' : `${zoho.last.created} new, ${zoho.last.updated} updated`}
+          </span>
+        )}
         {data && data.cancelled > 0 && <span className="subtle">{data.cancelled} cancelled in the last 30 days</span>}
-        <span className="subtle show-sm">Swipe between stages.</span>
+        <span className="subtle hide-sm">Drag a card to move it</span>
+        <span className="subtle show-sm">Swipe between stages. Open an order to move it.</span>
       </div>
 
       {isLoading && <div className="loading">Loading orders…</div>}
@@ -129,7 +169,21 @@ export function OrdersPage() {
       {data && (
         <div className="board board-orders">
           {columns.map(({ stage, items, total }) => (
-            <section key={stage} className="column" style={{ ['--stage-color' as string]: STAGE_COLORS[stage] }} aria-label={`${ORDER_STAGE_LABELS[stage]} column`}>
+            <section
+              key={stage}
+              className={`column${overStage === stage && dragId != null ? ' drop-target' : ''}`}
+              style={{ ['--stage-color' as string]: STAGE_COLORS[stage] }}
+              aria-label={`${ORDER_STAGE_LABELS[stage]} column`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (overStage !== stage) setOverStage(stage);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setOverStage(null);
+              }}
+              onDrop={(e) => onDrop(e, stage)}
+            >
               <header className="column-header">
                 <div className="column-title">
                   <span className="stage-swatch" aria-hidden />
@@ -142,7 +196,19 @@ export function OrdersPage() {
                 {items.length === 0 && (
                   <div className="column-empty">{stage === 'new' ? 'Nothing waiting to ship' : stage === 'shipped' ? 'Nothing on the way' : 'Nothing delivered yet'}</div>
                 )}
-                {items.map((o) => <OrderCardView key={o.id} o={o} onOpen={() => openOrder(o.id)} />)}
+                {items.map((o) => (
+                  <OrderCardView
+                    key={o.id}
+                    o={o}
+                    onOpen={() => openOrder(o.id)}
+                    dragging={dragId === o.id}
+                    onDragStart={() => setDragId(o.id)}
+                    onDragEnd={() => {
+                      setDragId(null);
+                      setOverStage(null);
+                    }}
+                  />
+                ))}
               </div>
             </section>
           ))}
@@ -151,10 +217,55 @@ export function OrdersPage() {
 
       {adding && <NewOrderModal onClose={() => setAdding(false)} onCreated={(id) => openOrder(id)} />}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
-      {openId != null && <OrderDrawer key={openId} id={openId} onClose={() => openOrder(null)} />}
+      {openId != null && <OrderDrawer key={openId} id={openId} onClose={() => openOrder(null)} move={move} />}
+      {move.modal}
     </>
   );
 }
+
+// ---------- moving between stages ----------
+
+type BoardStage = 'new' | 'shipped' | 'delivered';
+
+/**
+ * Moving an order by hand. Forward from New needs the ship form (courier, stock), so it opens that;
+ * Shipped → Delivered marks it delivered; moving back asks first, since it returns stock or stops auto-delivery.
+ */
+function useMoveOrder() {
+  const act = useOrderAction();
+  const toast = useToast();
+  const [ship, setShip] = useState<{ order: OrderCard; deliver: boolean } | null>(null);
+  const to = (o: OrderCard, target: BoardStage) => {
+    if (o.stage === target || o.stage === 'cancelled') return;
+    if (o.stage === 'new') {
+      if (o.payment_status === 'pending') return toast(`#${o.number}: confirm the payment before shipping`);
+      return setShip({ order: o, deliver: target === 'delivered' });
+    }
+    const back = target === 'new' || (o.stage === 'delivered' && target === 'shipped');
+    if (back) {
+      const question =
+        target === 'new'
+          ? `Move #${o.number} back to New?\n\nStock taken at shipping goes back to its lots, and the courier and AWB are cleared.`
+          : `Move #${o.number} back to Shipped?\n\nAutomatic delivery is switched off for this order; mark it delivered by hand later.`;
+      if (!window.confirm(question)) return;
+    }
+    act.mutate(
+      { id: o.id, action: 'move', body: { stage: target } },
+      {
+        onSuccess: () => toast(`#${o.number} moved to ${ORDER_STAGE_LABELS[target]}`),
+        onError: (err) => toast(err instanceof ApiError ? err.message : "Couldn't move the order. Try again."),
+      },
+    );
+  };
+  return {
+    to,
+    busy: act.isPending,
+    open: !!ship,
+    ship: (o: OrderCard) => setShip({ order: o, deliver: false }),
+    modal: ship && <ShipModal order={ship.order} thenDeliver={ship.deliver} onClose={() => setShip(null)} />,
+  };
+}
+type MoveApi = ReturnType<typeof useMoveOrder>;
 
 // ---------- drawer ----------
 
@@ -171,6 +282,18 @@ const EVENT_LABELS: Record<string, string> = {
   exception_cleared: 'Delivery problem cleared',
   cancelled: 'Cancelled',
   store_status: 'Store status changed',
+  moved_back: 'Moved back',
+  payment_received: 'Invoice paid',
+  payment_reopened: 'Invoice unpaid again',
+  source_updated: 'Updated from Zoho Books',
+};
+
+const SOURCE_TEXT: Record<string, string> = {
+  app: 'in the app',
+  woocommerce: 'from the store',
+  courier: 'from the courier',
+  auto: 'automatic',
+  zoho: 'from Zoho Books',
 };
 
 const NOTIFICATION_LABELS: Record<string, string> = {
@@ -181,12 +304,12 @@ const NOTIFICATION_LABELS: Record<string, string> = {
   ndr_alert: 'Delivery failed alert',
 };
 
-function OrderDrawer({ id, onClose }: { id: number; onClose: () => void }) {
+function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; move: MoveApi }) {
   const { data: o, isLoading, isError } = useOrder(id);
   const act = useOrderAction();
   const toast = useToast();
   const openLead = useOpenLead();
-  const [shipping, setShipping] = useState(false);
+  const shipping = move.open;
   const [editingTracking, setEditingTracking] = useState(false);
   const [preview, setPreview] = useState<number | null>(null);
 
@@ -226,6 +349,7 @@ function OrderDrawer({ id, onClose }: { id: number; onClose: () => void }) {
                 <p className="muted">{o.customer_name}</p>
                 <div className="order-badges">
                   <ChannelBadge channel={o.channel} />
+                  {isZoho(o) && <ZohoBadge />}
                   <PaymentBadge status={o.payment_status} />
                   {o.exception && <span className="badge stock-out"><AlertTriangle aria-hidden /> {EXCEPTION_LABELS[o.exception]}</span>}
                   {o.stock_status === 'short' && <span className="badge stock-out">Shipped short</span>}
@@ -239,13 +363,29 @@ function OrderDrawer({ id, onClose }: { id: number; onClose: () => void }) {
             <div className="drawer-body">
               {o.history_only && (
                 <p className="note-line" style={{ margin: 0 }}>
-                  Imported from store history. Stock and customer messages were not applied to it, and the store isn't updated from here.
+                  Imported as history{isZoho(o) ? ' from Zoho Books' : ' from the store'}. Stock and customer messages were not applied to it{isZoho(o) ? '' : ", and the store isn't updated from here"}.
                 </p>
               )}
 
               <section>
                 <div className="section-title">Actions</div>
-                <OrderActions o={o} busy={act.isPending} onShip={() => setShipping(true)} onTracking={() => setEditingTracking(true)} run={run} />
+                {o.stage !== 'cancelled' && (
+                  <div className="stage-picker" role="group" aria-label="Move to stage" style={{ marginBottom: 12 }}>
+                    <span className="subtle" style={{ alignSelf: 'center', marginRight: 4 }}>Move to</span>
+                    {BOARD_STAGES.map((st) => (
+                      <button
+                        key={st}
+                        aria-pressed={o.stage === st}
+                        disabled={move.busy}
+                        onClick={() => move.to(o, st as BoardStage)}
+                      >
+                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: STAGE_COLORS[st] }} aria-hidden />
+                        {ORDER_STAGE_LABELS[st]}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <OrderActions o={o} busy={act.isPending} onShip={() => move.ship(o)} onTracking={() => setEditingTracking(true)} run={run} />
               </section>
 
               <section>
@@ -319,7 +459,8 @@ function OrderDrawer({ id, onClose }: { id: number; onClose: () => void }) {
                   <div><dt>Placed</dt><dd>{fmtDate(o.placed_at)}</dd></div>
                   {o.shipped_at && <div><dt>Shipped</dt><dd>{fmtDate(o.shipped_at)}</dd></div>}
                   {o.delivered_at && <div><dt>Delivered</dt><dd>{fmtDate(o.delivered_at)}{o.delivered_by === 'auto' ? ' (automatic)' : ''}</dd></div>}
-                  {o.payment_method && <div><dt>Paid with</dt><dd>{o.payment_method}</dd></div>}
+                  {isZoho(o) && <div><dt>Zoho Books invoice</dt><dd className="num">{o.number}{o.external_ref ? ` · Ref ${o.external_ref}` : ''}</dd></div>}
+                  {o.payment_method && !isZoho(o) && <div><dt>Paid with</dt><dd>{o.payment_method}</dd></div>}
                   {o.woo_status && <div><dt>Store status</dt><dd>{o.woo_status}{o.woo_pending > 0 ? ' · update pending' : ''}</dd></div>}
                 </dl>
                 {o.notes && <p style={{ whiteSpace: 'pre-wrap', marginTop: 14 }}>{o.notes}</p>}
@@ -342,7 +483,7 @@ function OrderDrawer({ id, onClose }: { id: number; onClose: () => void }) {
                           {e.note && <span className="subtle"> · {e.note}</span>}
                         </div>
                         <div className="t-time" title={new Date(e.created_at).toLocaleString()}>
-                          {fmtRelative(e.created_at)} · {e.source === 'app' ? 'in the app' : e.source === 'woocommerce' ? 'from the store' : e.source === 'courier' ? 'from the courier' : e.source === 'auto' ? 'automatic' : e.source}
+                          {fmtRelative(e.created_at)} · {SOURCE_TEXT[e.source] ?? e.source}
                         </div>
                       </div>
                     </li>
@@ -378,7 +519,6 @@ function OrderDrawer({ id, onClose }: { id: number; onClose: () => void }) {
           </>
         )}
       </aside>
-      {o && shipping && <ShipModal order={o} onClose={() => setShipping(false)} />}
       {o && editingTracking && <TrackingModal order={o} onClose={() => setEditingTracking(false)} />}
     </>
   );
@@ -551,6 +691,23 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
                     : 'Not checked yet. The first ship, deliver or cancel will test it.'}
               {s.woo_pending > 0 ? ` ${s.woo_pending} update${s.woo_pending === 1 ? '' : 's'} waiting to send.` : ''}
             </p>
+          </div>
+          <div>
+            <div className="field-label">Zoho Books invoices</div>
+            {s.zoho.connected ? (
+              <p className="subtle">
+                Connected. New and changed invoices come in every 30 minutes and from the Sync Zoho Books button, as B2B retail orders with a Zoho badge.
+                {s.zoho.last &&
+                  ` Last sync ${fmtRelative(s.zoho.last.at)}: ${s.zoho.last.error ? s.zoho.last.error : `${s.zoho.last.created} new, ${s.zoho.last.updated} updated${s.zoho.last.more ? ', more waiting' : ''}`}.`}
+                {s.zoho.blocked ? ` ${s.zoho.blocked}` : ''}
+              </p>
+            ) : (
+              <p className="subtle">
+                Not connected. In the Zoho API Console (api-console.zoho.in) create a Self Client, generate a code with scope
+                <code> ZohoBooks.invoices.READ,ZohoBooks.contacts.READ</code>, exchange it for a refresh token, then set {s.zoho.missing.join(', ')} on the server
+                (ZOHO_DC=in for zoho.in accounts).
+              </p>
+            )}
           </div>
           <div>
             <div className="field-label">WhatsApp messages</div>

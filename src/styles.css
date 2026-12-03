@@ -811,3 +811,9 @@ table.batch-lines .select { min-width: 180px; }
   .order-actions .btn { flex: 1 1 calc(50% - 4px); }
   .payload { margin-left: 0; }
 }
+
+/* Zoho Books orders, moving cards */
+.chip-zoho { background: var(--sheet); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.order-card.movable { cursor: grab; }
+.order-card.movable:active { cursor: grabbing; }
+.order-card.dragging { opacity: 0.4; }

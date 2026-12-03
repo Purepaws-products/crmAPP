@@ -35,7 +35,7 @@ import type {
   PurchaseInput,
   Supplier,
 } from '../shared/erp.ts';
-import type { HomeStats, OfflineOrderInput, OrderBoard, OrderChannel, OrderDetail, OrderSettings, ShipPlan } from '../shared/orders.ts';
+import type { HomeStats, OfflineOrderInput, OrderBoard, OrderChannel, OrderDetail, OrderSettings, ShipPlan, ZohoSyncResult } from '../shared/orders.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -571,10 +571,12 @@ export const useShipPlan = (id: number | null) =>
 export const useOrderSettings = () =>
   useQuery({ queryKey: ['orders', 'settings'], queryFn: () => request<OrderSettings>('/orders/settings') });
 
+export type OrderActionName = 'ship' | 'deliver' | 'exception' | 'confirm-payment' | 'cancel' | 'tracking' | 'move';
+
 export function useOrderAction() {
   const invalidate = useInvalidateOrders();
   return useMutation({
-    mutationFn: ({ id, action, body }: { id: number; action: 'ship' | 'deliver' | 'exception' | 'confirm-payment' | 'cancel' | 'tracking'; body?: unknown }) =>
+    mutationFn: ({ id, action, body }: { id: number; action: OrderActionName; body?: unknown }) =>
       request<OrderDetail>(`/orders/${id}/${action}`, { method: action === 'tracking' ? 'PATCH' : 'POST', body: JSON.stringify(body ?? {}) }),
     onSuccess: () => invalidate(),
   });
@@ -591,6 +593,11 @@ export function useCreateOrder() {
 export function useSyncOrders() {
   const invalidate = useInvalidateOrders();
   return useMutation({ mutationFn: () => request<{ ok: true }>('/orders/sync', { method: 'POST' }), onSuccess: () => invalidate() });
+}
+
+export function useZohoSync() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({ mutationFn: () => request<ZohoSyncResult>('/orders/zoho-sync', { method: 'POST' }), onSettled: () => invalidate() });
 }
 
 export const useHomeStats = () =>

@@ -28,6 +28,7 @@ import {
 import { unsubscribePage } from './unsubscribe-page.ts';
 import { erpRouter } from './erp-routes.ts';
 import { homeStats, logisticsWebhook, ordersRouter } from './order-routes.ts';
+import { zohoConfigFromEnv, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -137,6 +138,10 @@ export interface AppOptions {
   dbFile?: string | null;
   /** Where uploaded bills are stored. Defaults to an uploads folder next to the database file. */
   uploadsDir?: string | null;
+  /** Zoho Books settings; defaults to the environment. */
+  zoho?: { cfg: ZohoConfig | null; missing: string[] } | null;
+  /** Test hook: replaces the Zoho Books HTTP client. */
+  zohoSource?: ZohoSource;
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -338,7 +343,10 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     res.json(computeAnalytics(db));
   });
 
-  api.use('/orders', ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null }));
+  api.use(
+    '/orders',
+    ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, zoho: { ...(opts.zoho ?? zohoConfigFromEnv()), blocked: syncBlocked, source: opts.zohoSource } }),
+  );
   api.get('/home', (_req, res) => {
     res.json(homeStats(db));
   });

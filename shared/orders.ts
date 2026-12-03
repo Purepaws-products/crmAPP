@@ -100,6 +100,12 @@ export interface OrderCard {
   batches: string[];
   /** New orders: whether stock on record covers this order after older New orders. */
   stock_ready: boolean | null;
+  /** Where the order came from outside the app: woocommerce | zoho_invoice. */
+  external_source: string | null;
+  /** The source's own reference (Zoho: the invoice's reference number). */
+  external_ref: string | null;
+  /** Moved back from Delivered: no automatic delivery for this order. */
+  auto_deliver_off: boolean;
 }
 
 export interface OrderEvent {
@@ -199,6 +205,26 @@ export interface OrderSettings {
   whatsapp_enabled: boolean;
   auto_deliver_hours: number;
   go_live: string | null;
+  zoho: ZohoStatus;
+}
+
+export const isZoho = (o: { external_source: string | null }) => !!o.external_source?.startsWith('zoho');
+
+export interface ZohoSyncResult {
+  at: string;
+  created: number;
+  updated: number;
+  /** More records are waiting; the next sync continues. */
+  more: boolean;
+  error: string | null;
+}
+
+export interface ZohoStatus {
+  connected: boolean;
+  /** Settings missing on the server, when not connected. */
+  missing: string[];
+  blocked: string | null;
+  last: ZohoSyncResult | null;
 }
 
 export interface HomeStats {

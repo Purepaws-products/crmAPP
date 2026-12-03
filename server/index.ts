@@ -10,6 +10,7 @@ import { ensureDefaultWorkflows, scheduleWorkflows } from './workflows.ts';
 import { scheduleDailyBackups, snapshotBeforeStart } from './backup.ts';
 import { ensureCatalogue } from './inventory.ts';
 import { scheduleOrderJob } from './order-sync.ts';
+import { scheduleZohoSync, zohoConfigFromEnv } from './zoho.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -46,6 +47,10 @@ if (woo && (auth.password || process.env.ALLOW_SYNC_WITHOUT_PASSWORD === 'true')
 }
 // Orders: pick up store changes, send updates back to the store and auto-deliver, every 10 minutes.
 scheduleOrderJob(db, woo && (auth.password || process.env.ALLOW_SYNC_WITHOUT_PASSWORD === 'true') ? woo : null);
+const zoho = zohoConfigFromEnv();
+if (zoho.cfg && (auth.password || process.env.ALLOW_SYNC_WITHOUT_PASSWORD === 'true')) {
+  scheduleZohoSync(db, zoho.cfg, Math.max(10, Number(process.env.ZOHO_SYNC_MINUTES) || 30));
+}
 // Workflow emails: enrol and send every 15 minutes once Resend is set up and the app is protected.
 const email = emailConfigFromEnv();
 if (email && auth.password) {
