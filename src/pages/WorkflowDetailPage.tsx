@@ -178,9 +178,9 @@ function Detail({ wf }: { wf: WorkflowDetail }) {
                 <tr>
                   <th>Name</th>
                   <th>Status</th>
-                  <th className="right">Emails sent</th>
+                  <th className="right hide-sm">Emails sent</th>
                   <th>Next email</th>
-                  <th>Joined</th>
+                  <th className="hide-sm">Joined</th>
                   <th><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -189,12 +189,12 @@ function Detail({ wf }: { wf: WorkflowDetail }) {
                   <tr key={e.id}>
                     <td>
                       <button className="link-btn cell-primary" onClick={() => openLead(e.lead_id)}>{e.lead_name || e.email}</button>
-                      <div className="cell-secondary">{e.email}</div>
+                      <div className="cell-secondary hide-sm">{e.email}</div>
                     </td>
                     <td><EnrollmentBadge status={e.status} /></td>
-                    <td className="right num">{e.next_step} of {wf.steps.length}</td>
+                    <td className="right num hide-sm">{e.next_step} of {wf.steps.length}</td>
                     <td>{e.status === 'active' ? (wf.status === 'active' ? fmtUpcoming(e.next_send_at) : 'Paused') : '–'}</td>
-                    <td>{fmtDate(e.enrolled_at)}</td>
+                    <td className="hide-sm">{fmtDate(e.enrolled_at)}</td>
                     <td className="right">
                       {e.status === 'active' && (
                         <button

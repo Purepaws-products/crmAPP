@@ -62,8 +62,8 @@ export function LeadsPage() {
     }
   };
 
-  const sortHeader = (k: SortKey, label: string, right = false) => (
-    <th className={right ? 'right' : undefined} aria-sort={sort === k ? (order === 'asc' ? 'ascending' : 'descending') : 'none'}>
+  const sortHeader = (k: SortKey, label: string, right = false, extra = '') => (
+    <th className={[right ? 'right' : '', extra].filter(Boolean).join(' ') || undefined} aria-sort={sort === k ? (order === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button className="th-sort" onClick={() => toggleSort(k)}>
         {label}
         {sort === k ? (order === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ChevronsUpDown size={12} opacity={0.4} />}
@@ -77,7 +77,7 @@ export function LeadsPage() {
         <h1>Leads</h1>
         <div className="header-actions">
           <button className="btn" onClick={() => leads && exportCsv(leads)} disabled={!leads?.length}>
-            <Download size={15} aria-hidden /> Export CSV
+            <Download size={15} aria-hidden /> <span className="hide-sm">Export CSV</span><span className="show-sm">CSV</span>
           </button>
           <NewLeadButton />
         </div>
@@ -122,12 +122,12 @@ export function LeadsPage() {
             <thead>
               <tr>
                 {sortHeader("last_name", "Name")}
-                {sortHeader("company", "Company")}
+                {sortHeader("company", "Company", false, 'hide-sm')}
                 {sortHeader("stage", "Stage")}
                 {sortHeader("value", "Value", true)}
-                {sortHeader("owner", "Owner")}
-                <th>Source</th>
-                {sortHeader("created_at", "Created")}
+                {sortHeader("owner", "Owner", false, 'hide-sm')}
+                <th className="hide-sm">Source</th>
+                {sortHeader("created_at", "Created", false, 'hide-sm')}
               </tr>
             </thead>
             <tbody>
@@ -141,17 +141,18 @@ export function LeadsPage() {
                 >
                   <td>
                     <div className="cell-primary">{l.first_name} {l.last_name}</div>
-                    <div className="cell-secondary">{l.email}</div>
+                    <div className="cell-secondary hide-sm">{l.email}</div>
+                    <div className="cell-secondary show-sm">{l.company}</div>
                   </td>
-                  <td>
+                  <td className="hide-sm">
                     <div>{l.company}</div>
                     {l.title && <div className="cell-secondary">{l.title}</div>}
                   </td>
                   <td><StageBadge stage={l.stage} /></td>
                   <td className="right num">{fmtCurrency(l.value)}</td>
-                  <td><Owner name={l.owner} /></td>
-                  <td className="muted">{SOURCE_LABELS[l.source]}</td>
-                  <td className="muted" title={fmtDate(l.created_at)}>{fmtRelative(l.created_at)}</td>
+                  <td className="hide-sm"><Owner name={l.owner} /></td>
+                  <td className="muted hide-sm">{SOURCE_LABELS[l.source]}</td>
+                  <td className="muted hide-sm" title={fmtDate(l.created_at)}>{fmtRelative(l.created_at)}</td>
                 </tr>
               ))}
             </tbody>

@@ -372,18 +372,6 @@ table.table { width: 100%; border-collapse: collapse; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-@media (max-width: 800px) {
-  .shell { grid-template-columns: 1fr; }
-  .sidebar { position: static; height: auto; flex-direction: row; align-items: center; padding: 8px 12px; overflow-x: auto; }
-  .brand { padding: 0 12px 0 0; }
-  .brand-sub { display: none; }
-  .sign-out { margin-top: 0; width: auto; }
-  .main { padding: 20px 16px 40px; }
-  .search .input { width: 100%; }
-  .form-grid, .detail-grid { grid-template-columns: 1fr; }
-  .kpis { grid-template-columns: 1fr; }
-  .hero-value { font-size: 56px; line-height: 56px; }
-}
 
 /* one icon stroke everywhere */
 svg.lucide { stroke-width: 1.5; }
@@ -446,3 +434,115 @@ svg.lucide { stroke-width: 1.5; }
 .delay-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap; }
 .delay-input { width: 72px; }
 @media (max-width: 1100px) { .editor-grid { grid-template-columns: 1fr; } .editor-preview { position: static; } }
+
+/* ---------- navigation group (desktop) ---------- */
+.nav { display: flex; flex-direction: column; gap: 4px; }
+.show-sm { display: none; }
+
+/* ---------- phones and small tablets ---------- */
+@media (max-width: 800px) {
+  :root { --tabbar-h: 60px; }
+  .hide-sm { display: none !important; }
+  .show-sm { display: initial; }
+  div.show-sm { display: block; }
+
+  /* Top bar with the brand; sections move to a bottom tab bar within thumb reach. */
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .sidebar {
+    position: sticky; top: 0; z-index: 30; height: auto; flex-direction: row; align-items: center; gap: 8px;
+    padding: 8px 12px 8px 16px; padding-top: max(8px, env(safe-area-inset-top));
+  }
+  .brand { padding: 0; gap: 10px; }
+  .brand-mark { width: 28px; height: 28px; font-size: 13px; }
+  .brand-name { font-size: 18px; line-height: 20px; }
+  .brand-sub { display: none; }
+  .sign-out { margin: 0 0 0 auto; width: auto; height: 36px; padding: 0 10px; font-size: 13px; }
+  .sign-out svg { width: 16px; height: 16px; }
+
+  .nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; flex-direction: row; gap: 0;
+    background: var(--side); border-top: 1px solid var(--side-line);
+    padding: 4px 4px max(4px, env(safe-area-inset-bottom));
+  }
+  .nav .nav-link {
+    flex: 1; flex-direction: column; justify-content: center; gap: 2px; height: var(--tabbar-h); padding: 0 4px;
+    font-size: 11px; line-height: 14px; border-radius: var(--r-control);
+  }
+  .nav .nav-link svg { width: 20px; height: 20px; }
+  .nav .nav-link.active { background: transparent; box-shadow: none; color: var(--side-ink); }
+  .nav .nav-link.active span { color: var(--side-ink); }
+
+  .main { padding: 20px 16px calc(var(--tabbar-h) + 40px + env(safe-area-inset-bottom)); }
+
+  /* Headers: title on its own line, actions below, comfortable tap targets. */
+  .page-header { margin-bottom: 16px; gap: 12px; align-items: flex-start; }
+  .page-header h1 { font-size: 30px; line-height: 34px; }
+  .header-actions { flex-wrap: wrap; }
+  .btn { height: 40px; }
+  .btn-sm { height: 36px; }
+  .icon-btn { width: 40px; height: 40px; }
+
+  /* 16px text stops iPhone Safari zooming in when a field is tapped. */
+  .input, .select, .textarea { font-size: 16px; height: 44px; }
+  .textarea { height: auto; }
+  .toolbar { gap: 8px; }
+  .toolbar .search { flex: 1 1 100%; }
+  .search .input { width: 100%; }
+  .toolbar .select { flex: 1 1 calc(50% - 4px); min-width: 0; }
+  .toolbar .spacer { display: none; }
+
+  .store-sync { flex-wrap: wrap; padding: 12px; gap: 8px 12px; }
+  .store-sync > span { flex: 1 1 calc(100% - 40px); }
+  .store-sync .btn { margin-left: 30px; }
+
+  /* Tables keep only the columns that matter; rows stay easy to tap. */
+  .table th, .table td { padding-left: 12px; padding-right: 12px; }
+  .table td { height: 56px; }
+
+  /* Pipeline: one stage per screen, swipe sideways between them. */
+  .stat-group { gap: 20px; }
+  .stat-group .stat-value { font-size: 20px; line-height: 24px; }
+  .board {
+    grid-auto-columns: 84vw; gap: 8px; margin: 0 -16px; padding: 0 16px 12px;
+    scroll-snap-type: x mandatory; scroll-padding: 0 16px; -webkit-overflow-scrolling: touch;
+  }
+  .column { scroll-snap-align: start; max-height: none; }
+  .column-cards { overflow: visible; }
+
+  /* Lead panel and dialogs fill the screen. */
+  .drawer { inset: 0; width: 100%; border-radius: 0; padding-top: env(safe-area-inset-top); }
+  .drawer-header { padding: 16px; }
+  .drawer-body { padding: 16px; gap: 24px; }
+  .drawer-footer { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
+  .stage-picker button { height: 36px; padding: 0 12px; font-size: 13px; }
+  .activity-form { flex-wrap: wrap; }
+  .activity-form .select { flex: 1 1 100%; }
+  .modal-wrap { padding: 0; align-items: end; }
+  .modal { width: 100%; max-height: 92vh; border-radius: var(--r-panel) var(--r-panel) 0 0; }
+  .modal-header, .modal-body { padding-left: 16px; padding-right: 16px; }
+  .modal-footer { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
+  .form-grid, .detail-grid { grid-template-columns: 1fr; }
+
+  /* Analytics */
+  .hero { padding-bottom: 24px; }
+  .hero-value { font-size: 56px; line-height: 56px; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi { padding: 12px 14px; }
+  .kpi-value { font-size: 24px; line-height: 28px; }
+  .chart-box { height: 240px; }
+  .card-header { padding: 16px 16px 0; }
+  .card-body { padding: 12px 16px 16px; }
+  .funnel-row { grid-template-columns: 80px 1fr 56px; }
+  .funnel-count { display: none; }
+
+  /* Workflows */
+  .workflow-card { padding: 16px; gap: 16px; }
+  .workflow-card-title { flex-wrap: wrap; }
+  .workflow-card-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .workflow-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; }
+  .sequence li { grid-template-columns: 1fr auto; gap: 4px 12px; }
+  .sequence-day { grid-column: 1 / -1; font-size: 13px; }
+  .delay-row .input { height: 40px; }
+  .test-row { flex-direction: column; }
+  .toast { bottom: calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom)); width: max-content; max-width: calc(100vw - 32px); }
+}

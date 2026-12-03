@@ -94,7 +94,8 @@ export function PipelinePage() {
           Show won &amp; lost
         </label>
         <span className="spacer" />
-        <span className="subtle">Drag a card to another column to change its stage</span>
+        <span className="subtle hide-sm">Drag a card to another column to change its stage</span>
+        <span className="subtle show-sm">Swipe between stages. Tap a card to change its stage.</span>
       </div>
 
       {isLoading && <div className="loading">Loading pipeline…</div>}

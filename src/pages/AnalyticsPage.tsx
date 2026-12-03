@@ -136,8 +136,8 @@ function Dashboard({ data }: { data: Analytics }) {
                 <tr>
                   <th>Owner</th>
                   <th className="right">Leads</th>
-                  <th className="right">Open</th>
-                  <th className="right">Open value</th>
+                  <th className="right hide-sm">Open</th>
+                  <th className="right hide-sm">Open value</th>
                   <th className="right">Won</th>
                   <th className="right">Revenue won</th>
                   <th className="right">Win rate</th>
@@ -148,8 +148,8 @@ function Dashboard({ data }: { data: Analytics }) {
                   <tr key={o.owner}>
                     <td><Owner name={o.owner} /></td>
                     <td className="right num">{o.leads}</td>
-                    <td className="right num">{o.open}</td>
-                    <td className="right num">{fmtCurrency(o.openValue)}</td>
+                    <td className="right num hide-sm">{o.open}</td>
+                    <td className="right num hide-sm">{fmtCurrency(o.openValue)}</td>
                     <td className="right num">{o.won}</td>
                     <td className="right num" style={{ fontWeight: 600 }}>{fmtCurrency(o.wonValue)}</td>
                     <td className="right num">{fmtPercent(o.winRate)}</td>
@@ -315,8 +315,8 @@ function SourcesTable({ data }: { data: Analytics }) {
         <tr>
           <th>Source</th>
           <th className="right">Leads</th>
-          <th style={{ width: '28%' }}><span className="sr-only">Share</span></th>
-          <th className="right">Won</th>
+          <th className="hide-sm" style={{ width: '28%' }}><span className="sr-only">Share</span></th>
+          <th className="right hide-sm">Won</th>
           <th className="right">Win rate</th>
           <th className="right">Revenue</th>
         </tr>
@@ -326,12 +326,12 @@ function SourcesTable({ data }: { data: Analytics }) {
           <tr key={r.source}>
             <td>{SOURCE_LABELS[r.source]}</td>
             <td className="right num">{r.leads}</td>
-            <td>
+            <td className="hide-sm">
               <div className="bar-track">
                 <div className="bar-inline" style={{ width: `${(r.leads / max) * 100}%` }} />
               </div>
             </td>
-            <td className="right num">{r.won}</td>
+            <td className="right num hide-sm">{r.won}</td>
             <td className="right num">{fmtPercent(r.winRate)}</td>
             <td className="right num">{fmtCompactCurrency(r.wonValue)}</td>
           </tr>

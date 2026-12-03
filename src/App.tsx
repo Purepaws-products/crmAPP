@@ -59,16 +59,18 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
               <span className="brand-sub">Customers and sales</span>
             </span>
           </div>
-          {NAV.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-              <Icon aria-hidden />
-              {label}
-            </NavLink>
-          ))}
+          <nav className="nav">
+            {NAV.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+                <Icon aria-hidden />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </nav>
           {showSignOut && (
             <button className="nav-link sign-out" onClick={() => logout.mutate()} disabled={logout.isPending}>
               <LogOut aria-hidden />
-              Sign out
+              <span>Sign out</span>
             </button>
           )}
         </aside>
