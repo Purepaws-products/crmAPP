@@ -6,6 +6,12 @@ import {
   audienceOf,
   createBroadcast,
   getContact,
+  getThread,
+  listChats,
+  markChatRead,
+  queueReply,
+  submitTemplates,
+  waWebhookToken,
   httpTransport,
   listBroadcasts,
   listContacts,
@@ -82,11 +88,58 @@ export function whatsappRouter(db: Db, opts: WaRouteOptions) {
     const url = status().webhook_url;
     if (!url) throw new HttpError(400, 'Set PUBLIC_URL on the server first, so the app knows its own address.');
     try {
-      await transport().setWebhook(url);
+      await transport().setWebhook(url, waWebhookToken(opts.secret));
     } catch (err) {
       throw asHttp(err);
     }
     res.json({ ok: true });
+  });
+
+  r.post('/templates/submit', async (_req, res) => {
+    let results;
+    try {
+      results = await submitTemplates(db, transport());
+    } catch (err) {
+      throw asHttp(err);
+    }
+    res.json({ results, status: status() });
+  });
+
+  // ---------- inbox ----------
+
+  r.get('/chats', (req, res) => {
+    const { search } = parse(z.object({ search: z.string().max(100).optional() }), req.query);
+    res.json(listChats(db, search));
+  });
+
+  r.get('/chats/:phone', (req, res) => {
+    const t = getThread(db, String(req.params.phone));
+    if (!t) throw new HttpError(404, 'Conversation not found');
+    res.json(t);
+  });
+
+  r.post('/chats/:phone/read', (req, res) => {
+    markChatRead(db, String(req.params.phone));
+    res.json({ ok: true });
+  });
+
+  r.post('/chats/:phone/reply', async (req, res) => {
+    const { text } = parse(z.object({ text: z.string().min(1).max(4096) }), req.body);
+    queueReply(db, String(req.params.phone), text);
+    // Send now rather than on the next 30-second run.
+    await sendDue(db, transport()).catch(() => undefined);
+    res.json(getThread(db, String(req.params.phone)));
+  });
+
+  r.get('/media/:id', async (req, res) => {
+    const id = String(req.params.id);
+    if (!db.prepare('SELECT 1 FROM wa_inbound WHERE media_id = ?').get(id)) throw new HttpError(404, 'File not found');
+    try {
+      const m = await transport().media(id);
+      res.set('content-type', m.mime).set('cache-control', 'private, max-age=86400').send(Buffer.from(m.data));
+    } catch (err) {
+      throw asHttp(err);
+    }
   });
 
   /** Send one template right now to a number, with sample values: to check the setup. */

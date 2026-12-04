@@ -120,6 +120,7 @@ export const WA_EVENT_LABELS: Record<string, string> = {
   lead_followup: 'Lead follow-up',
   reorder_reminder: 'Reorder reminder',
   broadcast: 'Offer',
+  reply: 'Reply',
   opt_out_reply: 'Opt-out confirmation',
 };
 
@@ -155,6 +156,8 @@ export interface WaSettings {
 
 export interface WaStatus {
   provider: '360dialog' | 'meta';
+  /** Meta directly: the app can submit templates and register its webhook itself. */
+  can_submit_templates: boolean;
   configured: boolean;
   missing: string[];
   blocked: string | null;
@@ -166,7 +169,7 @@ export interface WaStatus {
   templates: WaTemplateInfo[];
   templates_checked_at: string | null;
   templates_error: string | null;
-  counts: { sent_24h: number; failed_24h: number; queued: number; opted_in: number; opted_out: number };
+  counts: { sent_24h: number; failed_24h: number; queued: number; opted_in: number; opted_out: number; unread: number };
 }
 
 export interface WaMessage {
@@ -219,4 +222,43 @@ export interface WaBroadcast {
   delivered: number;
   read: number;
   failed: number;
+}
+
+// ---------- inbox ----------
+
+/** WhatsApp lets a business reply freely for 24 hours after the customer's last message. */
+export const REPLY_WINDOW_HOURS = 24;
+
+export interface WaChat {
+  phone: string;
+  name: string;
+  last_at: string;
+  preview: string;
+  /** Who sent the last message. */
+  last_in: boolean;
+  unread: number;
+}
+
+export interface WaChatMessage {
+  key: string;
+  direction: 'in' | 'out';
+  text: string;
+  /** Automated message type, e.g. "Order shipped"; null for replies typed by the team and customer messages. */
+  label: string | null;
+  status: WaMessageStatus | null;
+  error: string | null;
+  at: string;
+  media: { id: string; type: string; mime: string | null; filename: string | null } | null;
+}
+
+export interface WaThread {
+  phone: string;
+  name: string;
+  profile_name: string | null;
+  /** Until when a free-form reply is allowed; null if the customer never wrote. */
+  window_until: string | null;
+  opted_out: boolean;
+  orders: { id: number; number: string; stage: string; total: number; placed_at: string }[];
+  lead_id: number | null;
+  messages: WaChatMessage[];
 }

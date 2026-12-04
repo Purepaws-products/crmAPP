@@ -20,6 +20,7 @@ export function HomePage() {
     '/inventory': s?.inventory_alerts,
     '/production': s?.batches_open,
     '/leads': s?.leads_new_week,
+    '/whatsapp': s?.wa_unread,
   };
 
   return (

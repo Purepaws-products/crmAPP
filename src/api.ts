@@ -54,7 +54,9 @@ import type {
   WaAutomation,
   WaBroadcast,
   WaBroadcastInput,
+  WaChat,
   WaContact,
+  WaThread,
   WaMessage,
   WaSettings,
   WaStatus,
@@ -704,3 +706,46 @@ export const useWaBroadcasts = () => useQuery({ queryKey: ['wa', 'broadcasts'], 
 
 export const useWaCreateBroadcast = () =>
   useWaMutation((b: WaBroadcastInput) => request<WaBroadcast>('/whatsapp/broadcasts', { method: 'POST', body: JSON.stringify(b) }));
+
+export const useWaSubmitTemplates = () =>
+  useWaMutation(() => request<{ results: { name: string; ok: boolean; error?: string }[]; status: WaStatus }>('/whatsapp/templates/submit', { method: 'POST' }));
+
+export const useWaChats = (search: string) =>
+  useQuery({
+    queryKey: ['wa', 'chats', search],
+    queryFn: () => request<WaChat[]>(`/whatsapp/chats${search.trim() ? `?search=${encodeURIComponent(search.trim())}` : ''}`),
+    placeholderData: keepPreviousData,
+    refetchInterval: 15_000,
+  });
+
+export const useWaThread = (phone: string | null) =>
+  useQuery({
+    queryKey: ['wa', 'thread', phone],
+    queryFn: () => request<WaThread>(`/whatsapp/chats/${encodeURIComponent(phone!)}`),
+    enabled: !!phone,
+    refetchInterval: 10_000,
+  });
+
+export function useWaMarkRead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (phone: string) => request<{ ok: true }>(`/whatsapp/chats/${encodeURIComponent(phone)}/read`, { method: 'POST' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wa', 'chats'] });
+      qc.invalidateQueries({ queryKey: ['home'] });
+    },
+  });
+}
+
+export function useWaReply() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ phone, text }: { phone: string; text: string }) =>
+      request<WaThread>(`/whatsapp/chats/${encodeURIComponent(phone)}/reply`, { method: 'POST', body: JSON.stringify({ text }) }),
+    onSuccess: (t) => {
+      qc.setQueryData(['wa', 'thread', t.phone], t);
+      qc.invalidateQueries({ queryKey: ['wa', 'chats'] });
+      qc.invalidateQueries({ queryKey: ['home'] });
+    },
+  });
+}

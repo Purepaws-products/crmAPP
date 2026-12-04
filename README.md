@@ -73,19 +73,22 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `ZOHO_DC` | `in` | Zoho data centre: `in` for zoho.in accounts, `com`, `eu`, `com.au`, … |
 | `ZOHO_INVOICE_STATUSES` | all but draft/void | Comma list of invoice statuses that enter the pipeline, e.g. `sent,overdue,paid`. |
 | `ZOHO_SYNC_MINUTES` | `30` | How often Zoho Books is checked. |
-| `WHATSAPP_API_KEY` | (none) | 360dialog API key (D360-API-KEY) for the business number. Turns on WhatsApp sending. |
-| `WHATSAPP_PROVIDER` | `360dialog` | `meta` to use Meta's Cloud API directly, with `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID` and optionally `WHATSAPP_APP_SECRET` (checks webhook signatures). |
+| `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_BUSINESS_ACCOUNT_ID` | (none) | Meta WhatsApp Cloud API: a system user's permanent token, and the sending number's and account's IDs. Turns on WhatsApp. |
+| `WHATSAPP_APP_ID` / `WHATSAPP_APP_SECRET` | (none) | The Meta app: lets the app register its own webhook and checks webhook signatures. |
+| `WHATSAPP_PROVIDER` | `meta` | `360dialog` to send through 360dialog instead, with `WHATSAPP_API_KEY`. |
 
 ### WhatsApp
 
-The **WhatsApp** page sends messages from the business number through the WhatsApp Cloud API, via 360dialog by default (the number can stay on the WhatsApp Business phone app: "coexistence").
+The **WhatsApp** screen sends messages through Meta's WhatsApp Cloud API directly (no monthly fee; Meta charges per message). It sends from a second number kept only for the app, so the main business number stays on the WhatsApp Business phone app. 360dialog is still supported with `WHATSAPP_PROVIDER=360dialog`.
+
+- **Inbox**: everything customers send to the app's number, with the messages the app sent them, their recent orders, photos, voice notes and documents. The team can reply for 24 hours after the customer's last message (WhatsApp's rule); after that only approved templates can be sent. Unread conversations show on the Inbox tab and the Home screen.
 
 - **Automatic messages**, each with its own switch, off until turned on: order updates; payment reminders (once per order still waiting for payment, after a set number of hours, within 3 days); new lead follow-up (leads added in the app with a mobile number, after a set delay; dropped if the lead is won or lost first); reorder reminders (customers who agreed to offers, a set number of days after their last order).
-- **Templates**: WhatsApp only allows business-started messages from Meta-approved templates. The page lists the ones the app needs (`kj_*`), with the text to submit, and shows their approval status. A switch can only be turned on once its templates are approved.
+- **Templates**: WhatsApp only allows business-started messages from Meta-approved templates. *Submit to Meta* sends the ones the app needs (`kj_*`) for approval; the page shows their status. A switch can only be turned on once its templates are approved.
 - **Offers**: pick an approved marketing template, fill its variables, and send it to everyone who agreed to offers or to those who haven't ordered in a number of days.
 - **Consent**: offers and reorder reminders only go to customers recorded as agreeing (on the WhatsApp page, or on a lead or order). Replying STOP stops all automatic messages; STOP PROMOTIONS stops offers only; START undoes it.
 - **Sending**: every 30 seconds once `WHATSAPP_API_KEY` and `APP_PASSWORD` are set. Temporary errors are retried up to 5 times; messages older than 48 hours are dropped rather than sent late.
-- **Webhook**: `/hooks/wa/<token>` (shown on the page; the token comes from `SESSION_SECRET`) receives delivery reports and replies. With 360dialog, use *Register with 360dialog* on the page.
+- **Webhook**: `/hooks/wa/<token>` (shown on the page; the token comes from `SESSION_SECRET`) receives delivery reports and replies. *Register webhook* on the Settings tab sets it up with Meta (needs the app ID and secret).
 
 ### Online store (WooCommerce) sync
 

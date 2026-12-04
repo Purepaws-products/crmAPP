@@ -26,6 +26,12 @@ import {
   type WaStatus,
   type WaTemplateInfo,
   type WaTemplateState,
+  type WaTemplateSpec,
+  type WaChat,
+  type WaChatMessage,
+  type WaThread,
+  REPLY_WINDOW_HOURS,
+  WA_EVENT_LABELS,
 } from '../shared/whatsapp.ts';
 
 const iso = (d = new Date()) => d.toISOString();
@@ -42,10 +48,13 @@ export interface WaConfig {
   headers: Record<string, string>;
   phoneId: string | null;
   wabaId: string | null;
+  /** Meta app id and secret: register the webhook and check its signatures. */
+  appId?: string | null;
+  appSecret?: string | null;
 }
 
 export function waConfigFromEnv(env: NodeJS.ProcessEnv = process.env): { provider: WaConfig['provider']; cfg: WaConfig | null; missing: string[] } {
-  const provider = env.WHATSAPP_PROVIDER?.trim().toLowerCase() === 'meta' ? 'meta' : '360dialog';
+  const provider = env.WHATSAPP_PROVIDER?.trim().toLowerCase() === '360dialog' ? '360dialog' : 'meta';
   if (provider === '360dialog') {
     const key = env.WHATSAPP_API_KEY?.trim();
     if (!key) return { provider, cfg: null, missing: ['WHATSAPP_API_KEY'] };
@@ -63,7 +72,15 @@ export function waConfigFromEnv(env: NodeJS.ProcessEnv = process.env): { provide
   return {
     provider,
     missing: [],
-    cfg: { provider, base: `https://graph.facebook.com/${env.WHATSAPP_GRAPH_VERSION?.trim() || 'v23.0'}`, headers: { authorization: `Bearer ${token}` }, phoneId: phoneId!, wabaId: wabaId! },
+    cfg: {
+      provider,
+      base: `https://graph.facebook.com/${env.WHATSAPP_GRAPH_VERSION?.trim() || 'v23.0'}`,
+      headers: { authorization: `Bearer ${token}` },
+      phoneId: phoneId!,
+      wabaId: wabaId!,
+      appId: env.WHATSAPP_APP_ID?.trim() || null,
+      appSecret: env.WHATSAPP_APP_SECRET?.trim() || null,
+    },
   };
 }
 
@@ -86,7 +103,11 @@ export class WaError extends Error {
 export interface WaTransport {
   send(payload: unknown): Promise<{ id: string }>;
   templates(): Promise<WaTemplateInfo[]>;
-  setWebhook(url: string): Promise<void>;
+  setWebhook(url: string, verifyToken: string): Promise<void>;
+  /** Submit a template for Meta's approval (Meta directly only). */
+  createTemplate(spec: WaTemplateSpec): Promise<void>;
+  /** A photo, voice note or document a customer sent. */
+  media(id: string): Promise<{ mime: string; data: ArrayBuffer }>;
 }
 
 const RETRYABLE_CODES = new Set([1, 2, 4, 80007, 130429, 131000, 131048, 131056, 133004]);
@@ -149,12 +170,12 @@ export function toTemplateInfo(t: Record<string, unknown>): WaTemplateInfo {
 }
 
 export function httpTransport(cfg: WaConfig, fetchImpl: typeof fetch = fetch): WaTransport {
-  const call = async (method: string, url: string, body?: unknown) => {
+  const call = async (method: string, url: string, body?: unknown, auth: Record<string, string> = cfg.headers) => {
     let res: Response;
     try {
       res = await fetchImpl(url, {
         method,
-        headers: { ...cfg.headers, ...(body ? { 'content-type': 'application/json' } : {}) },
+        headers: { ...auth, ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(20_000),
       });
@@ -188,9 +209,41 @@ export function httpTransport(cfg: WaConfig, fetchImpl: typeof fetch = fetch): W
       const list = (json.waba_templates ?? json.data ?? []) as Record<string, unknown>[];
       return list.map(toTemplateInfo).filter((t) => t.name);
     },
-    async setWebhook(url) {
-      if (cfg.provider === 'meta') throw new HttpError(400, "With Meta directly, paste the webhook address into your Meta app's WhatsApp settings.");
-      await call('POST', `${cfg.base}/v1/configs/webhook`, { url });
+    async setWebhook(url, verifyToken) {
+      if (cfg.provider === '360dialog') {
+        await call('POST', `${cfg.base}/v1/configs/webhook`, { url });
+        return;
+      }
+      if (!cfg.appId || !cfg.appSecret) throw new HttpError(400, 'Set WHATSAPP_APP_ID and WHATSAPP_APP_SECRET on the server first.');
+      // Point the Meta app's WhatsApp webhook here (Meta checks it with a GET), then subscribe the app to the account.
+      await call(
+        'POST',
+        `${cfg.base}/${cfg.appId}/subscriptions?access_token=${encodeURIComponent(`${cfg.appId}|${cfg.appSecret}`)}`,
+        { object: 'whatsapp_business_account', callback_url: url, verify_token: verifyToken, fields: 'messages' },
+        {},
+      );
+      await call('POST', `${cfg.base}/${cfg.wabaId}/subscribed_apps`);
+    },
+    async createTemplate(spec) {
+      if (cfg.provider !== 'meta') throw new HttpError(400, 'Submit templates in the 360dialog dashboard.');
+      await call('POST', `${cfg.base}/${cfg.wabaId}/message_templates`, {
+        name: spec.name,
+        language: 'en',
+        category: spec.category.toUpperCase(),
+        components: [
+          { type: 'BODY', text: spec.body, example: { body_text: [spec.sample] } },
+          ...(spec.stop_button ? [{ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Stop promotions' }] }] : []),
+        ],
+      });
+    },
+    async media(id) {
+      const info = await call('GET', `${cfg.base}/${encodeURIComponent(id)}`);
+      let url = String(info.url ?? '');
+      // 360dialog serves Meta's media through its own host.
+      if (cfg.provider === '360dialog') url = url.replace('https://lookaside.fbsbx.com', cfg.base);
+      const res = await fetchImpl(url, { headers: cfg.headers, signal: AbortSignal.timeout(30_000) });
+      if (!res.ok) throw new WaError(`Couldn't download the file (HTTP ${res.status})`, res.status, null, false);
+      return { mime: String(info.mime_type ?? res.headers.get('content-type') ?? 'application/octet-stream'), data: await res.arrayBuffer() };
     },
   };
 }
@@ -456,7 +509,7 @@ interface QueuedRow {
 function staleReason(db: Db, m: QueuedRow, now: Date): string | null {
   if (now.getTime() - new Date(m.created_at).getTime() > MAX_AGE_HOURS * HOUR) return 'Too old to send';
   if (!m.phone) return 'No valid Indian mobile number';
-  if (m.event !== 'opt_out_reply') {
+  if (m.event !== 'opt_out_reply' && m.event !== 'reply') {
     const block = blockReason(db, m.phone, m.category);
     if (block) return block;
   }
@@ -494,8 +547,8 @@ export async function sendDue(db: Db, transport: WaTransport, now = new Date(), 
         const { id } = await transport.send(fixLanguage(db, JSON.parse(m.payload)));
         db.prepare("UPDATE notifications SET status = 'sent', provider_id = ?, sent_at = ?, status_at = ?, attempts = attempts + 1, error = NULL WHERE id = ?").run(
           id,
-          iso(),
-          iso(),
+          iso(now),
+          iso(now),
           m.id,
         );
         out.sent++;
@@ -509,7 +562,7 @@ export async function sendDue(db: Db, transport: WaTransport, now = new Date(), 
           // A rate limit or an outage affects every message: stop this round.
           if (e.status === 429 || e.status >= 500 || e.status === 0 || e.code === 130429) break;
         } else {
-          db.prepare("UPDATE notifications SET status = 'failed', attempts = attempts + 1, error = ?, status_at = ? WHERE id = ?").run(e.message, iso(), m.id);
+          db.prepare("UPDATE notifications SET status = 'failed', attempts = attempts + 1, error = ?, status_at = ? WHERE id = ?").run(e.message, iso(now), m.id);
           out.failed++;
           // A bad key fails everything; stop until someone fixes it.
           if (e.status === 401 || e.code === 190) break;
@@ -639,6 +692,7 @@ export function handleWebhook(db: Db, body: any) {
         const at = msg.timestamp ? iso(new Date(Number(msg.timestamp) * 1000)) : iso();
         const existing = getContact(db, phone)!;
         upsertContact(db, phone, { last_inbound_at: at, name: existing.name ?? names.get(String(msg.from)) ?? null });
+        storeInbound(db, phone, msg, at);
         const text = String(msg.text?.body ?? msg.button?.text ?? msg.interactive?.button_reply?.title ?? '');
         const key = `${phone}:${msg.id ?? at}`;
         if (STOP_OFFERS.test(text)) {
@@ -730,6 +784,7 @@ export function waStatus(db: Db, opts: { publicUrl?: string | null; secret: stri
   const count = (sql: string, ...p: string[]) => (db.prepare(sql).get(...p) as { n: number }).n;
   return {
     provider: env.provider,
+    can_submit_templates: env.provider === 'meta' && !!env.cfg,
     configured: !!env.cfg,
     missing: env.missing,
     blocked: opts.blocked,
@@ -746,6 +801,7 @@ export function waStatus(db: Db, opts: { publicUrl?: string | null; secret: stri
       queued: count("SELECT COUNT(*) AS n FROM notifications WHERE status = 'queued'"),
       opted_in: count('SELECT COUNT(*) AS n FROM wa_contacts WHERE opt_in_at IS NOT NULL AND opted_out_at IS NULL AND marketing_opted_out_at IS NULL'),
       opted_out: count('SELECT COUNT(*) AS n FROM wa_contacts WHERE opted_out_at IS NOT NULL OR marketing_opted_out_at IS NOT NULL'),
+      unread: count('SELECT COUNT(DISTINCT phone) AS n FROM wa_inbound WHERE read_at IS NULL'),
     },
   };
 }
@@ -771,6 +827,201 @@ export function listContacts(db: Db, filter: 'opted_in' | 'opted_out'): WaContac
   return db
     .prepare(`SELECT phone, name, opt_in_at, opt_in_source, opted_out_at, marketing_opted_out_at, last_inbound_at FROM wa_contacts WHERE ${where} ORDER BY updated_at DESC LIMIT 500`)
     .all() as unknown as WaContact[];
+}
+
+// ---------- inbox ----------
+
+const MEDIA_TYPES = new Set(['image', 'document', 'audio', 'video', 'sticker']);
+const MEDIA_LABEL: Record<string, string> = { image: 'Photo', document: 'Document', audio: 'Voice note', video: 'Video', sticker: 'Sticker' };
+
+/** Keep what a customer sent, for the inbox. Each WhatsApp message id is stored once. */
+function storeInbound(db: Db, phone: string, msg: any, at: string) {
+  const type = String(msg.type ?? 'other');
+  let text: string | null = null;
+  let media: { id?: string; mime_type?: string; filename?: string; caption?: string } | null = null;
+  if (type === 'text') text = msg.text?.body ?? '';
+  else if (type === 'button') text = msg.button?.text ?? '';
+  else if (type === 'interactive') text = msg.interactive?.button_reply?.title ?? msg.interactive?.list_reply?.title ?? '';
+  else if (type === 'reaction') text = msg.reaction?.emoji ? `Reacted ${msg.reaction.emoji}` : 'Removed a reaction';
+  else if (type === 'location') {
+    const l = msg.location ?? {};
+    text = [l.name, l.address].filter(Boolean).join(', ') || 'Shared a location';
+    if (l.latitude != null) text += ` (https://maps.google.com/?q=${l.latitude},${l.longitude})`;
+  } else if (MEDIA_TYPES.has(type)) {
+    media = msg[type] ?? {};
+    text = media?.caption ?? null;
+  } else if (type === 'contacts') text = 'Shared a contact';
+  else text = 'Sent a message WhatsApp can’t show here';
+  db.prepare(
+    `INSERT OR IGNORE INTO wa_inbound (phone, wa_message_id, type, text, media_id, media_mime, filename, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(phone, msg.id ? String(msg.id) : null, type, text, media?.id ?? null, media?.mime_type ?? null, media?.filename ?? null, at);
+}
+
+/** The text a customer sees for a message we sent. */
+export function renderPayload(db: Db, raw: string): string {
+  let p: any;
+  try {
+    p = JSON.parse(raw);
+  } catch {
+    return '';
+  }
+  if (p?.type === 'text') return String(p.text?.body ?? '');
+  if (p?.type !== 'template') return '';
+  const name = String(p.template?.name ?? '');
+  const params: string[] = (p.template?.components ?? []).find((c: any) => c.type === 'body')?.parameters?.map((x: any) => String(x.text ?? '')) ?? [];
+  const body =
+    (cachedTemplates(db) ?? []).find((t) => t.name === name && t.body)?.body ?? WA_TEMPLATES.find((t) => t.name === name)?.body ?? params.join(' · ');
+  return body.replace(/\{\{\s*(\d+)\s*\}\}/g, (_m, n) => params[Number(n) - 1] ?? '');
+}
+
+const SHOWN_OUT = "('queued', 'sent', 'delivered', 'read', 'failed')";
+
+/** Best name for a number: latest order, then a lead with that mobile, then their WhatsApp profile name. */
+function nameFor(db: Db, phone: string): { name: string; profile: string | null; lead_id: number | null } {
+  const order = db.prepare('SELECT customer_name FROM orders WHERE phone = ? ORDER BY placed_at DESC LIMIT 1').get(phone) as { customer_name: string } | undefined;
+  const lead = db
+    .prepare("SELECT id, first_name, last_name FROM leads WHERE replace(replace(replace(phone, ' ', ''), '-', ''), '+91', '') = ? LIMIT 1")
+    .get(phone.slice(3)) as { id: number; first_name: string; last_name: string } | undefined;
+  const profile = (db.prepare('SELECT name FROM wa_contacts WHERE phone = ?').get(phone) as { name: string | null } | undefined)?.name ?? null;
+  return {
+    name: order?.customer_name || (lead ? `${lead.first_name} ${lead.last_name}`.trim() : '') || profile || phone,
+    profile,
+    lead_id: lead?.id ?? null,
+  };
+}
+
+/** Everyone who has written to the business number, latest first. */
+export function listChats(db: Db, search = ''): WaChat[] {
+  const phones = db
+    .prepare(
+      `SELECT phone, MAX(at) AS last_at FROM (
+         SELECT phone, created_at AS at FROM wa_inbound
+         UNION ALL
+         SELECT phone, COALESCE(sent_at, created_at) AS at FROM notifications
+         WHERE phone IN (SELECT phone FROM wa_inbound) AND status IN ${SHOWN_OUT}
+       ) GROUP BY phone ORDER BY last_at DESC LIMIT 300`,
+    )
+    .all() as { phone: string; last_at: string }[];
+  const q = search.trim().toLowerCase();
+  const out: WaChat[] = [];
+  for (const { phone, last_at } of phones) {
+    const { name } = nameFor(db, phone);
+    if (q && !name.toLowerCase().includes(q) && !phone.includes(q.replace(/\D/g, '') || '~')) continue;
+    const lastIn = db.prepare('SELECT type, text, created_at FROM wa_inbound WHERE phone = ? ORDER BY created_at DESC, id DESC LIMIT 1').get(phone) as
+      | { type: string; text: string | null; created_at: string }
+      | undefined;
+    const lastOut = db
+      .prepare(`SELECT payload, COALESCE(sent_at, created_at) AS at FROM notifications WHERE phone = ? AND status IN ${SHOWN_OUT} ORDER BY at DESC, id DESC LIMIT 1`)
+      .get(phone) as { payload: string; at: string } | undefined;
+    const inIsLast = !!lastIn && (!lastOut || lastIn.created_at >= lastOut.at);
+    const preview = inIsLast
+      ? lastIn!.text || MEDIA_LABEL[lastIn!.type] || 'Message'
+      : `You: ${renderPayload(db, lastOut!.payload)}`;
+    out.push({
+      phone,
+      name,
+      last_at,
+      preview: preview.replace(/\s+/g, ' ').slice(0, 140),
+      last_in: inIsLast,
+      unread: (db.prepare('SELECT COUNT(*) AS n FROM wa_inbound WHERE phone = ? AND read_at IS NULL').get(phone) as { n: number }).n,
+    });
+  }
+  return out;
+}
+
+export function getThread(db: Db, phoneRaw: string): WaThread | null {
+  const phone = normalizeIndianPhone(phoneRaw);
+  if (!phone) return null;
+  const who = nameFor(db, phone);
+  const contact = getContact(db, phone)!;
+  const inbound = db
+    .prepare('SELECT id, type, text, media_id, media_mime, filename, created_at FROM wa_inbound WHERE phone = ? ORDER BY created_at DESC, id DESC LIMIT 200')
+    .all(phone) as { id: number; type: string; text: string | null; media_id: string | null; media_mime: string | null; filename: string | null; created_at: string }[];
+  const outbound = db
+    .prepare(
+      `SELECT id, event, payload, status, error, COALESCE(sent_at, created_at) AS at FROM notifications
+       WHERE phone = ? AND status IN ${SHOWN_OUT} ORDER BY at DESC, id DESC LIMIT 200`,
+    )
+    .all(phone) as { id: number; event: string; payload: string; status: WaMessageStatus; error: string | null; at: string }[];
+  const messages: WaChatMessage[] = [
+    ...inbound.map((m) => ({
+      key: `in:${m.id}`,
+      direction: 'in' as const,
+      text: m.text ?? '',
+      label: null,
+      status: null,
+      error: null,
+      at: m.created_at,
+      media: m.media_id ? { id: m.media_id, type: m.type, mime: m.media_mime, filename: m.filename } : MEDIA_TYPES.has(m.type) ? { id: '', type: m.type, mime: null, filename: null } : null,
+    })),
+    ...outbound.map((m) => ({
+      key: `out:${m.id}`,
+      direction: 'out' as const,
+      text: renderPayload(db, m.payload),
+      label: m.event === 'reply' ? null : (WA_EVENT_LABELS[m.event] ?? m.event),
+      status: m.status,
+      error: m.error,
+      at: m.at,
+      media: null,
+    })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.key.localeCompare(b.key)));
+  const last = contact.last_inbound_at;
+  return {
+    phone,
+    name: who.name,
+    profile_name: who.profile,
+    window_until: last ? iso(new Date(new Date(last).getTime() + REPLY_WINDOW_HOURS * HOUR)) : null,
+    opted_out: !!contact.opted_out_at,
+    orders: db
+      .prepare('SELECT id, number, stage, total, placed_at FROM orders WHERE phone = ? ORDER BY placed_at DESC LIMIT 3')
+      .all(phone) as WaThread['orders'],
+    lead_id: who.lead_id,
+    messages,
+  };
+}
+
+export function markChatRead(db: Db, phoneRaw: string) {
+  const phone = normalizeIndianPhone(phoneRaw);
+  if (phone) db.prepare('UPDATE wa_inbound SET read_at = ? WHERE phone = ? AND read_at IS NULL').run(iso(), phone);
+}
+
+/** A message typed by the team. Only allowed within 24 hours of the customer's last message. */
+export function queueReply(db: Db, phoneRaw: string, text: string, now = new Date()): number {
+  const phone = normalizeIndianPhone(phoneRaw);
+  if (!phone) throw new HttpError(400, 'That is not a valid Indian mobile number.');
+  if (!configured()) throw new HttpError(400, 'Connect WhatsApp first.');
+  const body = text.trim();
+  if (!body) throw new HttpError(400, 'Write a message first.');
+  const last = getContact(db, phone)!.last_inbound_at;
+  if (!last || now.getTime() - new Date(last).getTime() > REPLY_WINDOW_HOURS * HOUR)
+    throw new HttpError(400, "It's been more than 24 hours since they last wrote, so WhatsApp only allows approved templates. Ask them to message you, or call them.");
+  markChatRead(db, phone);
+  return enqueue(db, {
+    event: 'reply',
+    phone,
+    idem: `reply:${crypto.randomUUID()}`,
+    automation: null,
+    force: true,
+    payload: { messaging_product: 'whatsapp', recipient_type: 'individual', to: phone.replace('+', ''), type: 'text', text: { body: body.slice(0, 4096), preview_url: true } },
+  })!;
+}
+
+/** Templates the app needs that Meta doesn't have yet, submitted for approval. */
+export async function submitTemplates(db: Db, transport: WaTransport) {
+  const have = new Set((await refreshTemplates(db, transport)).map((t) => t.name));
+  const results: { name: string; ok: boolean; error?: string }[] = [];
+  for (const spec of WA_TEMPLATES) {
+    if (have.has(spec.name)) continue;
+    try {
+      await transport.createTemplate(spec);
+      results.push({ name: spec.name, ok: true });
+    } catch (err) {
+      results.push({ name: spec.name, ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  await refreshTemplates(db, transport).catch(() => undefined);
+  return results;
 }
 
 // ---------- schedule ----------

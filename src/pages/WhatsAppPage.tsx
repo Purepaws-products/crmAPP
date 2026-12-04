@@ -13,11 +13,13 @@ import {
   useWaSetOptIn,
   useWaSettings,
   useWaStatus,
+  useWaSubmitTemplates,
   useWaTest,
 } from '../api.ts';
 import { fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { useToast } from '../components/Toast.tsx';
 import { Modal } from '../components/Modal.tsx';
+import { WaTabs } from './WhatsAppInbox.tsx';
 import {
   WA_AUTOMATIONS,
   WA_AUTOMATION_INFO,
@@ -49,8 +51,9 @@ export function WhatsAppPage() {
       <div className="page-header">
         <div>
           <h1>WhatsApp</h1>
-          <p className="muted page-sub">Order updates, reminders and offers sent from your business number</p>
+          <p className="muted page-sub">Order updates, reminders and offers sent automatically</p>
         </div>
+        <WaTabs />
       </div>
 
       {isLoading && <div className="loading">Loading WhatsApp…</div>}
@@ -118,6 +121,51 @@ function CopyText({ text, label }: { text: string; label: string }) {
 function Setup({ s }: { s: WaStatus }) {
   const register = useWaRegisterWebhook();
   const toast = useToast();
+  const templatesDone = s.templates.filter((t) => REQUIRED.has(t.name)).every((t) => t.status === 'approved');
+  const webhook = (
+    <>
+      {s.webhook_url ? (
+        s.configured && (
+          <button
+            className="btn btn-sm wa-step-btn"
+            disabled={register.isPending}
+            onClick={() =>
+              register.mutate(undefined, {
+                onSuccess: () => toast(s.provider === 'meta' ? 'Webhook registered with Meta' : 'Webhook registered with 360dialog'),
+                onError: (e) => toast(e.message),
+              })
+            }
+          >
+            Register webhook
+          </button>
+        )
+      ) : (
+        ' Set PUBLIC_URL on the server first.'
+      )}
+    </>
+  );
+  if (s.provider === '360dialog')
+    return (
+      <section className="card wa-card">
+        <div className="card-header">
+          <h2>Finish setting up</h2>
+        </div>
+        <ol className="wa-steps card-body">
+          <li className={s.configured ? 'done' : ''}>
+            <strong>Connect the number</strong> in 360dialog and add the API key to the server as <code>WHATSAPP_API_KEY</code>.
+          </li>
+          <li className={s.last_webhook_at ? 'done' : ''}>
+            <strong>Turn on delivery reports and replies.</strong> {webhook}
+          </li>
+          <li className={templatesDone ? 'done' : ''}>
+            <strong>Submit the message templates below</strong> in 360dialog for Meta's approval.
+          </li>
+          <li className={Object.values(s.automations).some(Boolean) ? 'done' : ''}>
+            <strong>Switch on</strong> the automatic messages you want.
+          </li>
+        </ol>
+      </section>
+    );
   return (
     <section className="card wa-card">
       <div className="card-header">
@@ -125,34 +173,25 @@ function Setup({ s }: { s: WaStatus }) {
       </div>
       <ol className="wa-steps card-body">
         <li className={s.configured ? 'done' : ''}>
-          <strong>Connect the number.</strong> In 360dialog, sign up and choose to connect an existing WhatsApp Business app number, so the phone app keeps
-          working. Create an API key and add it to the server as <code>WHATSAPP_API_KEY</code>.
+          <strong>Get a new number.</strong> A SIM that has never been on WhatsApp and can receive an SMS. Your main number stays on the WhatsApp Business app.
+        </li>
+        <li className={s.configured ? 'done' : ''}>
+          <strong>Add it to Meta.</strong> At developers.facebook.com, create a Business app for Kochin Jerky Company and add WhatsApp. Add the new number, verify it
+          by SMS, set the display name, and add a payment card in WhatsApp Manager.
+        </li>
+        <li className={s.configured ? 'done' : ''}>
+          <strong>Connect the app.</strong> In Business settings, add a system user, give it the app and the WhatsApp account, and generate a token with
+          whatsapp_business_messaging and whatsapp_business_management. Put the token, phone number ID, WhatsApp Business Account ID, app ID and app secret in the
+          server settings{s.missing.length ? ` (missing: ${s.missing.join(', ')})` : ''}.
         </li>
         <li className={s.last_webhook_at ? 'done' : ''}>
-          <strong>Turn on delivery reports and replies.</strong>{' '}
-          {s.webhook_url ? (
-            <>
-              {s.provider === 'meta' ? 'In your Meta app, add this webhook address; use the part after /hooks/wa/ as the verify token.' : 'Send this address to 360dialog.'}
-              <CopyText text={s.webhook_url} label="Webhook address" />
-              {s.provider === '360dialog' && s.configured && (
-                <button
-                  className="btn btn-sm"
-                  disabled={register.isPending}
-                  onClick={() => register.mutate(undefined, { onSuccess: () => toast('Webhook registered with 360dialog'), onError: (e) => toast(e.message) })}
-                >
-                  Register with 360dialog
-                </button>
-              )}
-            </>
-          ) : (
-            'Set PUBLIC_URL on the server first.'
-          )}
+          <strong>Turn on delivery reports and replies.</strong> {webhook}
         </li>
-        <li className={s.templates.filter((t) => REQUIRED.has(t.name)).every((t) => t.status === 'approved') ? 'done' : ''}>
-          <strong>Submit the message templates below</strong> in 360dialog for Meta's approval. Approval usually takes minutes to a day.
+        <li className={templatesDone ? 'done' : ''}>
+          <strong>Submit the message templates</strong> with the button under Message templates. Meta usually approves them within a day.
         </li>
         <li className={Object.values(s.automations).some(Boolean) ? 'done' : ''}>
-          <strong>Switch on</strong> the automations you want once their templates are approved.
+          <strong>Switch on</strong> the automatic messages you want.
         </li>
       </ol>
     </section>
@@ -262,6 +301,7 @@ function StateText({ status }: { status: WaTemplateInfo['status'] }) {
 
 function Templates({ s }: { s: WaStatus }) {
   const refresh = useWaRefreshTemplates();
+  const submit = useWaSubmitTemplates();
   const test = useWaTest();
   const toast = useToast();
   const [open, setOpen] = useState<string | null>(null);
@@ -269,6 +309,7 @@ function Templates({ s }: { s: WaStatus }) {
   const needed = WA_TEMPLATES.map((spec) => ({ spec, info: s.templates.find((t) => t.name === spec.name)! }));
   const others = s.templates.filter((t) => !REQUIRED.has(t.name));
   const approved = s.templates.filter((t) => t.status === 'approved');
+  const missing = needed.filter((x) => x.info.status === 'missing').length;
   const [testTemplate, setTestTemplate] = useState('');
 
   return (
@@ -276,6 +317,24 @@ function Templates({ s }: { s: WaStatus }) {
       <div className="card-header">
         <h2>Message templates</h2>
         {s.configured && (
+          <div className="header-actions">
+          {s.can_submit_templates && missing > 0 && (
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={submit.isPending}
+              onClick={() =>
+                submit.mutate(undefined, {
+                  onSuccess: (r) => {
+                    const bad = r.results.filter((x) => !x.ok);
+                    toast(bad.length ? `${bad[0].name}: ${bad[0].error}` : `Sent ${r.results.length} template${r.results.length === 1 ? '' : 's'} to Meta for approval`);
+                  },
+                  onError: (e) => toast(e.message),
+                })
+              }
+            >
+              Submit {missing} to Meta
+            </button>
+          )}
           <button
             className="btn btn-sm"
             disabled={refresh.isPending}
@@ -283,12 +342,15 @@ function Templates({ s }: { s: WaStatus }) {
           >
             <RefreshCw size={16} aria-hidden /> Refresh
           </button>
+          </div>
         )}
       </div>
       <div className="card-body">
         <p className="subtle">
-          WhatsApp only lets businesses start a conversation with a template Meta has approved. Submit each one below with the same name, language English and
-          the category shown. {s.templates_checked_at ? `Checked ${fmtRelative(s.templates_checked_at)}.` : ''}
+          WhatsApp only lets businesses start a conversation with a template Meta has approved.{' '}
+          {s.can_submit_templates
+            ? 'Submit the ones the app needs with the button; Meta reviews them, usually within a day.'
+            : 'Submit each one below with the same name, language English and the category shown.'} {s.templates_checked_at ? `Checked ${fmtRelative(s.templates_checked_at)}.` : ''}
           {s.templates_error ? ` Last check failed: ${s.templates_error}` : ''}
         </p>
         <div className="table-wrap">
@@ -405,7 +467,7 @@ function Offers({ s }: { s: WaStatus }) {
       <div className="card-body">
         {options.length === 0 ? (
           <p className="subtle">
-            To send an offer, create a Marketing template in 360dialog (for example a festive discount) and refresh templates once Meta approves it. Offers only go
+            To send an offer, create a Marketing template in WhatsApp Manager (for example a festive discount) and refresh templates once Meta approves it. Offers only go
             to customers who agreed to them: {fmtNumber(s.counts.opted_in)} so far.
           </p>
         ) : (

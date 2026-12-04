@@ -212,6 +212,7 @@ export function homeStats(db: Db): HomeStats {
     inventory_alerts: inventoryAlerts(db).length,
     batches_open: n("SELECT COUNT(*) AS n FROM production_batches WHERE status NOT IN ('ready', 'cancelled')"),
     leads_new_week: n('SELECT COUNT(*) AS n FROM leads WHERE created_at >= ?', week),
+    wa_unread: n('SELECT COUNT(DISTINCT phone) AS n FROM wa_inbound WHERE read_at IS NULL'),
   };
 }
 

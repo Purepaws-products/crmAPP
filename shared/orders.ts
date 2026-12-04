@@ -228,6 +228,7 @@ export interface ZohoStatus {
 }
 
 export interface HomeStats {
+  wa_unread: number;
   orders_new: number;
   orders_payment_pending: number;
   orders_shipped: number;

@@ -343,6 +343,21 @@ CREATE TABLE IF NOT EXISTS wa_contacts (
   updated_at             TEXT NOT NULL
 );
 
+-- Messages customers send to the business number: the WhatsApp inbox.
+CREATE TABLE IF NOT EXISTS wa_inbound (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone         TEXT    NOT NULL,
+  wa_message_id TEXT    UNIQUE,
+  type          TEXT    NOT NULL,   -- text | image | document | audio | video | sticker | location | reaction | button | other
+  text          TEXT,
+  media_id      TEXT,
+  media_mime    TEXT,
+  filename      TEXT,
+  created_at    TEXT    NOT NULL,
+  read_at       TEXT                -- seen by the team
+);
+CREATE INDEX IF NOT EXISTS idx_wa_inbound_phone ON wa_inbound(phone, created_at);
+
 CREATE TABLE IF NOT EXISTS wa_broadcasts (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   template   TEXT    NOT NULL,

@@ -11,7 +11,13 @@ import {
   audienceOf,
   createBroadcast,
   getContact,
+  getThread,
   handleWebhook,
+  listChats,
+  markChatRead,
+  queueReply,
+  submitTemplates,
+  waConfigFromEnv,
   httpTransport,
   queueLeadFollowup,
   refreshTemplates,
@@ -27,6 +33,7 @@ import { createLead } from './repository.ts';
 import type { WaTemplateInfo } from '../shared/whatsapp.ts';
 
 // All names and numbers are made up.
+process.env.WHATSAPP_PROVIDER = '360dialog';
 process.env.WHATSAPP_API_KEY = 'test-key';
 const NOW = new Date('2026-12-04T06:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
@@ -40,6 +47,7 @@ const APPROVED: WaTemplateInfo[] = [
 function fakeTransport() {
   const sent: any[] = [];
   const failures: WaError[] = [];
+  const created: string[] = [];
   const t: WaTransport = {
     async send(p) {
       const f = failures.shift();
@@ -51,8 +59,14 @@ function fakeTransport() {
       return APPROVED;
     },
     async setWebhook() {},
+    async createTemplate(spec) {
+      created.push(spec.name);
+    },
+    async media() {
+      return { mime: 'image/jpeg', data: new ArrayBuffer(3) };
+    },
   };
-  return { t, sent, failures };
+  return { t, sent, failures, created };
 }
 
 let n = 1;
@@ -329,5 +343,83 @@ describe('whatsapp', () => {
     } finally {
       server.close();
     }
+  });
+
+  test('inbox: customer messages, the thread with our messages, replies within 24 hours', async () => {
+    const db = openDb(':memory:');
+    on(db, 'order_updates');
+    const id = order(db, { customer_name: 'Asha Test' });
+    queueNotification(db, id, 'order_confirmed');
+    const f = fakeTransport();
+    await sendDue(db, f.t, NOW);
+
+    const at = String(Math.floor(NOW.getTime() / 1000) + 60);
+    const photo = {
+      entry: [{ changes: [{ field: 'messages', value: { messages: [
+        { from: '919847012345', id: 'wamid.in1', timestamp: at, type: 'text', text: { body: 'Is the spicy one available?' } },
+        { from: '919847012345', id: 'wamid.in2', timestamp: at, type: 'image', image: { id: 'MEDIA1', mime_type: 'image/jpeg', caption: 'Pack arrived torn' } },
+      ] } }] }],
+    };
+    handleWebhook(db, photo);
+    handleWebhook(db, photo); // providers resend: stored once
+    const chats = listChats(db);
+    assert.equal(chats.length, 1);
+    assert.deepEqual([chats[0].name, chats[0].unread, chats[0].last_in], ['Asha Test', 2, true]);
+    assert.equal(listChats(db, 'asha').length, 1);
+    assert.equal(listChats(db, 'nobody').length, 0);
+
+    const t = getThread(db, '9847012345')!;
+    assert.equal(t.messages.length, 3);
+    assert.equal(t.messages[0].direction, 'out');
+    assert.match(t.messages[0].text, /^Hi Asha, thanks for your order \d+ with Kochin Jerky Company\. Your order: 2× Original Smoked Beef Jerky\. Total ₹1,250\./);
+    assert.equal(t.messages[0].label, 'Order confirmed');
+    assert.deepEqual(t.messages[2].media, { id: 'MEDIA1', type: 'image', mime: 'image/jpeg', filename: null });
+    assert.equal(t.orders[0].id, id);
+
+    const replyAt = new Date(NOW.getTime() + 2 * 3_600_000);
+    queueReply(db, '+919847012345', 'Yes, in stock. Shall I send a link?', replyAt);
+    assert.equal(listChats(db)[0].unread, 0, 'replying marks the chat read');
+    await sendDue(db, f.t, replyAt);
+    assert.deepEqual(f.sent.at(-1).text, { body: 'Yes, in stock. Shall I send a link?', preview_url: true });
+    assert.equal(getThread(db, '9847012345')!.messages.at(-1)!.text, 'Yes, in stock. Shall I send a link?');
+
+    assert.throws(() => queueReply(db, '9847012345', 'Hello again', new Date(NOW.getTime() + 30 * 3_600_000)), /more than 24 hours/);
+    assert.throws(() => queueReply(db, '9000000077', 'Hi', replyAt), /more than 24 hours/, 'never wrote to us');
+    markChatRead(db, '9847012345');
+  });
+
+  test('templates the app needs are submitted to Meta once', async () => {
+    const db = openDb(':memory:');
+    const f = fakeTransport();
+    const r = await submitTemplates(db, f.t);
+    assert.ok(!f.created.includes('kj_order_confirmed'), 'already in the account');
+    assert.ok(f.created.includes('kj_order_shipped'));
+    assert.equal(r.length, 7);
+    assert.ok(r.every((x) => x.ok));
+  });
+
+  test('Meta directly is the default and registers its own webhook', async () => {
+    assert.equal(waConfigFromEnv({}).provider, 'meta');
+    assert.deepEqual(waConfigFromEnv({}).missing, ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_BUSINESS_ACCOUNT_ID']);
+    const cfg = waConfigFromEnv({ WHATSAPP_TOKEN: 'tok', WHATSAPP_PHONE_NUMBER_ID: '111', WHATSAPP_BUSINESS_ACCOUNT_ID: '222', WHATSAPP_APP_ID: '333', WHATSAPP_APP_SECRET: 'sec' }).cfg!;
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ success: true, messages: [{ id: 'wamid.M' }] }), { status: 200 });
+    }) as typeof fetch;
+    const t = httpTransport(cfg, fetchImpl);
+    await t.send({});
+    assert.equal(calls[0].url, 'https://graph.facebook.com/v23.0/111/messages');
+    assert.equal((calls[0].init.headers as Record<string, string>).authorization, 'Bearer tok');
+    await t.setWebhook('https://crm.example/hooks/wa/abc', 'abc');
+    assert.ok(calls[1].url.endsWith('/333/subscriptions?access_token=333%7Csec'));
+    assert.equal((calls[1].init.headers as Record<string, string>).authorization, undefined);
+    assert.deepEqual(JSON.parse(String(calls[1].init.body)), { object: 'whatsapp_business_account', callback_url: 'https://crm.example/hooks/wa/abc', verify_token: 'abc', fields: 'messages' });
+    assert.equal(calls[2].url, 'https://graph.facebook.com/v23.0/222/subscribed_apps');
+    await t.createTemplate({ name: 'kj_reorder_reminder', category: 'marketing', purpose: '', body: 'Hi {{1}}', sample: ['Asha'], stop_button: true });
+    const tpl = JSON.parse(String(calls[3].init.body));
+    assert.equal(tpl.category, 'MARKETING');
+    assert.deepEqual(tpl.components[0].example, { body_text: [['Asha']] });
+    assert.equal(tpl.components[1].buttons[0].text, 'Stop promotions');
   });
 });
