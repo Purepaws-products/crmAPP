@@ -382,6 +382,12 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   if (opts.staticDir && fs.existsSync(opts.staticDir)) {
     const indexHtml = path.join(opts.staticDir, 'index.html');
     app.use(express.static(opts.staticDir, { index: false, maxAge: '1h' }));
+    // The staff stock app: same client, with its own name, icon and manifest so phones can add it to the home screen.
+    let stockHtml: string | null = null;
+    app.get(['/stock', '/stock/{*splat}'], (_req, res) => {
+      stockHtml ??= stockPage(fs.readFileSync(indexHtml, 'utf8'));
+      res.type('html').set('cache-control', 'no-cache').send(stockHtml);
+    });
     app.get('/{*splat}', (_req, res) => res.sendFile(indexHtml));
   }
 
@@ -399,4 +405,17 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   });
 
   return app;
+}
+
+/** index.html dressed as the "KJ Stock" home-screen app. */
+export function stockPage(html: string) {
+  const head = [
+    '<link rel="manifest" href="/stock.webmanifest" />',
+    '<link rel="apple-touch-icon" href="/stock-180.png" />',
+    '<meta name="mobile-web-app-capable" content="yes" />',
+    '<meta name="apple-mobile-web-app-capable" content="yes" />',
+    '<meta name="apple-mobile-web-app-title" content="KJ Stock" />',
+    '<meta name="apple-mobile-web-app-status-bar-style" content="black" />',
+  ].join('\n    ');
+  return html.replace(/<title>[^<]*<\/title>/, '<title>KJ Stock</title>').replace('</head>', `    ${head}\n  </head>`);
 }

@@ -408,7 +408,7 @@ export function inventoryAlerts(db: Db, now = new Date()): InventoryAlert[] {
     else if (days <= EXPIRY_WARN_DAYS[l.stage])
       alerts.push({ kind: 'expiring', item_id: l.item_id, sku: l.sku, name: l.name, stage: l.stage, lot_id: l.id, lot_code: l.lot_code, expires_at: l.expires_at, on_hand: l.quantity_remaining, unit: l.unit, message: days === 0 ? `Lot ${l.lot_code} expires today` : `Lot ${l.lot_code} expires in ${days} ${days === 1 ? 'day' : 'days'}` });
   }
-  const order = { out_of_stock: 0, expired: 1, low_stock: 2, expiring: 3 };
+  const order: Record<InventoryAlert['kind'], number> = { out_of_stock: 0, short_for_orders: 1, expired: 2, low_stock: 3, runs_out_soon: 4, count_gap: 5, expiring: 6 };
   return alerts.sort((a, b) => order[a.kind] - order[b.kind]);
 }
 

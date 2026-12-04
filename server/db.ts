@@ -515,9 +515,32 @@ function migrate(db: DatabaseSync) {
   }
   db.exec(SCHEMA_WA_INDEXES);
   db.exec(SCHEMA_ORDER_EMAILS);
+  db.exec(SCHEMA_STOCK_ENTRIES);
   // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
   db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
 }
+
+// Stock entered by staff from the stock app: one row per add, remove or count, with who did it.
+// The stock itself changes through lots and movements like everything else (ref_type 'stock_entry').
+const SCHEMA_STOCK_ENTRIES = `
+CREATE TABLE IF NOT EXISTS stock_entries (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id     INTEGER NOT NULL REFERENCES items(id),
+  mode        TEXT    NOT NULL,             -- add | remove | count
+  quantity    REAL    NOT NULL,             -- base units entered (count: what is on the shelf)
+  change      REAL    NOT NULL,             -- signed change applied to stock
+  expected    REAL,                         -- count: the app's figure before
+  reason      TEXT,
+  note        TEXT,
+  entered_by  TEXT,
+  flagged     INTEGER NOT NULL DEFAULT 0,   -- count far from the app's figure
+  reviewed_at TEXT,
+  undone_at   TEXT,
+  undone_by   TEXT,
+  created_at  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stock_entries_item ON stock_entries(item_id, created_at);
+`;
 
 /** Order columns added after the orders table first shipped. */
 const ORDER_COLUMNS: [string, string][] = [

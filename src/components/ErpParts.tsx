@@ -77,6 +77,9 @@ const ALERT_LABEL: Record<InventoryAlert['kind'], string> = {
   expired: 'Expired',
   low_stock: 'Low stock',
   expiring: 'Expiring soon',
+  short_for_orders: 'Short for orders',
+  runs_out_soon: 'Runs out soon',
+  count_gap: 'Count gap',
 };
 
 export function AlertList({ alerts, limit = 8 }: { alerts: InventoryAlert[]; limit?: number }) {
@@ -95,7 +98,8 @@ export function AlertList({ alerts, limit = 8 }: { alerts: InventoryAlert[]; lim
             <Link to={`/inventory/${a.item_id}`} className="alert-item">{a.name}</Link>
             <span className="subtle alert-detail">
               {a.kind === 'low_stock' && a.unit && `${fmtQty(a.on_hand ?? 0, a.unit)} left, reorder at ${fmtQty(a.reorder_level ?? 0, a.unit)}`}
-              {a.kind === 'out_of_stock' && 'Record a purchase to restock'}
+              {a.kind === 'out_of_stock' && (a.message === 'Out of stock' ? 'Record a purchase to restock' : a.message)}
+              {(a.kind === 'short_for_orders' || a.kind === 'runs_out_soon' || a.kind === 'count_gap') && a.message}
               {(a.kind === 'expiring' || a.kind === 'expired') && a.unit && `${a.message} · ${fmtQty(a.on_hand ?? 0, a.unit)}`}
             </span>
           </li>

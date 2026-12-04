@@ -9,7 +9,8 @@ import { HttpError, parse, parseId } from './http.ts';
 import { backupDir, listBackups, snapshot } from './backup.ts';
 import { attachBills, billPath, billsForPurchase, deleteBill, getBill, MAX_BILL_BYTES, saveBill } from './bills.ts';
 import { transaction } from './db.ts';
-import { adjustStock, createItem, getItem, getItemDetail, inventoryAlerts, listItems, updateItem } from './inventory.ts';
+import { adjustStock, createItem, getItem, getItemDetail, listItems, updateItem } from './inventory.ts';
+import { recentEntries, recordStock, reviewEntry, stockAlerts, stockOverview, undoEntry } from './stock.ts';
 import {
   createSupplier,
   deleteSupplier,
@@ -21,7 +22,7 @@ import {
   updateSupplier,
 } from './purchasing.ts';
 import { advanceBatch, cancelBatch, completeBatch, getBatch, getRecipe, listBatches, listRecipes, saveRecipe, startBatch } from './production.ts';
-import { BATCH_STATUSES, ITEM_CATEGORIES, ITEM_STAGES, RECIPE_BASES } from '../shared/erp.ts';
+import { ADD_REASONS, BATCH_STATUSES, ITEM_CATEGORIES, ITEM_STAGES, RECIPE_BASES, REMOVE_REASONS, STOCK_MODES } from '../shared/erp.ts';
 
 const text = (max = 2000) =>
   z
@@ -147,6 +148,22 @@ const batchCompleteSchema = z.object({
   packaging: usedLines,
 });
 
+const stockEntrySchema = z
+  .object({
+    item_id: z.number().int().positive(),
+    mode: z.enum(STOCK_MODES),
+    quantity: z.number().min(0).max(1e9),
+    reason: z.enum([...ADD_REASONS, ...REMOVE_REASONS]).optional(),
+    note: z.string().trim().max(300).optional(),
+    expires_at: date,
+    by: z.string().trim().min(1, 'Enter your name').max(40),
+  })
+  .refine((v) => v.mode === 'count' || v.quantity > 0, { message: 'Enter a quantity', path: ['quantity'] })
+  .refine((v) => !v.reason || (v.mode === 'add' ? (ADD_REASONS as readonly string[]) : v.mode === 'remove' ? (REMOVE_REASONS as readonly string[]) : []).includes(v.reason), {
+    message: 'That reason does not fit this entry',
+    path: ['reason'],
+  });
+
 export function erpRouter(db: Db, dbFile: string | null, uploadsDir: string | null = null) {
   const r = express.Router();
   // Bills are kept next to the database, outside the website folder.
@@ -190,7 +207,47 @@ export function erpRouter(db: Db, dbFile: string | null, uploadsDir: string | nu
   });
 
   r.get('/alerts', (_req, res) => {
-    res.json(inventoryAlerts(db));
+    res.json(stockAlerts(db));
+  });
+
+  // ---------- stock app (staff add / remove / count) ----------
+
+  r.get('/stock', (_req, res) => {
+    res.json(stockOverview(db));
+  });
+
+  r.get('/stock/entries', (req, res) => {
+    const q = parse(
+      z.object({
+        item_id: z.coerce.number().int().positive().optional(),
+        flagged: z.enum(['1', 'true']).optional(),
+        limit: z.coerce.number().int().min(1).max(500).optional(),
+      }),
+      req.query,
+    );
+    res.json(recentEntries(db, { itemId: q.item_id, flagged: !!q.flagged, limit: q.limit ?? 100 }));
+  });
+
+  r.post('/stock/entries', (req, res) => {
+    const input = parse(stockEntrySchema, req.body);
+    res.status(201).json(recordStock(db, input));
+  });
+
+  r.post('/stock/entries/:id/undo', (req, res) => {
+    const { by } = parse(z.object({ by: z.string().trim().max(40).default('') }), req.body ?? {});
+    res.json(undoEntry(db, parseId(req), by));
+  });
+
+  r.post('/stock/entries/:id/review', (req, res) => {
+    res.json(reviewEntry(db, parseId(req)));
+  });
+
+  // The low-stock alert level, set from the stock app.
+  r.put('/stock/items/:id/level', (req, res) => {
+    const id = parseId(req);
+    const { reorder_level } = parse(z.object({ reorder_level: z.number().min(0).max(1e9).nullable() }), req.body);
+    if (!updateItem(db, id, { reorder_level })) throw new HttpError(404, 'Item not found');
+    res.json(stockOverview(db).items.find((i) => i.id === id) ?? null);
   });
 
   // ---------- suppliers ----------

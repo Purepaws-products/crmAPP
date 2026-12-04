@@ -98,6 +98,7 @@ export interface StockLot {
 export const MOVEMENT_REASONS = [
   'purchase', 'opening', 'adjustment', 'wastage', 'production_use', 'production_output',
   'order', 'dispatch', 'return', 'consignment',
+  'received', 'used', 'sample', 'count', 'undo',
 ] as const;
 export type MovementReason = (typeof MOVEMENT_REASONS)[number];
 
@@ -112,6 +113,11 @@ export const MOVEMENT_LABELS: Record<MovementReason, string> = {
   dispatch: 'Dispatch',
   return: 'Return',
   consignment: 'Store consignment',
+  received: 'Stock added',
+  used: 'Used',
+  sample: 'Samples and gifts',
+  count: 'Stock count',
+  undo: 'Entry undone',
 };
 
 export interface StockMovement {
@@ -228,7 +234,7 @@ export interface AdjustmentInput {
 }
 
 export interface InventoryAlert {
-  kind: 'low_stock' | 'out_of_stock' | 'expiring' | 'expired';
+  kind: 'low_stock' | 'out_of_stock' | 'expiring' | 'expired' | 'short_for_orders' | 'runs_out_soon' | 'count_gap';
   item_id: number;
   sku: string;
   name: string;
@@ -240,6 +246,8 @@ export interface InventoryAlert {
   on_hand?: number;
   reorder_level?: number | null;
   unit?: string;
+  /** count_gap: the staff entry to review. */
+  entry_id?: number;
 }
 
 export interface BackupInfo {
@@ -393,4 +401,93 @@ export interface LotUse {
   batch_id: number;
   code: string;
   quantity: number;
+}
+
+// ---------- staff stock app ----------
+
+export const STOCK_MODES = ['add', 'remove', 'count'] as const;
+export type StockMode = (typeof STOCK_MODES)[number];
+
+export const ADD_REASONS = ['received', 'return', 'other'] as const;
+export const REMOVE_REASONS = ['used', 'wastage', 'sample', 'other'] as const;
+export type AddReason = (typeof ADD_REASONS)[number];
+export type RemoveReason = (typeof REMOVE_REASONS)[number];
+
+export const STOCK_REASON_LABELS: Record<AddReason | RemoveReason, string> = {
+  received: 'Received',
+  return: 'Returned',
+  used: 'Used',
+  wastage: 'Damaged or spoilt',
+  sample: 'Sample or gift',
+  other: 'Other',
+};
+
+/** A count that differs from the app's figure by more than this share is flagged for review. */
+export const COUNT_FLAG_SHARE = 0.1;
+
+export interface StockEntryInput {
+  item_id: number;
+  mode: StockMode;
+  /** Base units. For a count: how many are on the shelf. */
+  quantity: number;
+  reason?: AddReason | RemoveReason | null;
+  note?: string | null;
+  expires_at?: string | null;
+  /** The staff name saved on the phone. */
+  by: string;
+}
+
+export interface StockEntry {
+  id: number;
+  item_id: number;
+  item_name: string;
+  unit: string;
+  mode: StockMode;
+  quantity: number;
+  /** What actually changed in stock (signed). */
+  change: number;
+  /** Counts: the app's figure before the count. */
+  expected: number | null;
+  reason: string | null;
+  note: string | null;
+  entered_by: string | null;
+  flagged: boolean;
+  reviewed_at: string | null;
+  undone_at: string | null;
+  undone_by: string | null;
+  created_at: string;
+  /** Can still be undone (recent, not undone, stock still there). */
+  can_undo: boolean;
+}
+
+export interface StockRow {
+  id: number;
+  sku: string;
+  name: string;
+  stage: ItemStage;
+  category: ItemCategory;
+  unit: string;
+  purchase_unit: string;
+  purchase_factor: number;
+  on_hand: number;
+  /** Needed by orders that haven't shipped yet. */
+  reserved: number;
+  /** On hand minus reserved. */
+  available: number;
+  reorder_level: number | null;
+  low: boolean;
+  /** Average use per day over the last 30 days (orders, dispatch, production, staff "used"). */
+  daily_use: number;
+  /** Days of available stock at that rate; null without use. */
+  days_left: number | null;
+  next_expiry: string | null;
+  last_count_at: string | null;
+}
+
+export interface StockOverview {
+  items: StockRow[];
+  alerts: InventoryAlert[];
+  recent: StockEntry[];
+  /** Flagged counts waiting for the owner to look at. */
+  to_review: number;
 }

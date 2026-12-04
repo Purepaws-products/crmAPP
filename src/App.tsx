@@ -27,6 +27,8 @@ import { setCurrency } from './format.ts';
 
 // Charts are heavy, so the analytics page is loaded on demand.
 const OrdersPage = lazy(() => import('./pages/OrdersPage.tsx').then((m) => ({ default: m.OrdersPage })));
+// The staff stock app is a separate phone screen at /stock.
+const StockApp = lazy(() => import('./pages/StockApp.tsx').then((m) => ({ default: m.StockApp })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
 
 /** Phones start on the home screen; larger screens go straight to the sidebar sections. */
@@ -34,6 +36,17 @@ const isPhone = () => window.matchMedia('(max-width: 800px)').matches;
 const START = () => (isPhone() ? '/home' : '/orders');
 
 export function App() {
+  const { pathname } = useLocation();
+  if (pathname === '/stock' || pathname.startsWith('/stock/'))
+    return (
+      <Suspense fallback={<div className="loading">Loading…</div>}>
+        <StockApp />
+      </Suspense>
+    );
+  return <CrmApp />;
+}
+
+function CrmApp() {
   const qc = useQueryClient();
   const { data: auth, isLoading, isError } = useAuth();
 

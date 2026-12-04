@@ -114,7 +114,7 @@ const itemsOf = (db: Db, orderId: number) =>
   db.prepare('SELECT id, item_id, sku, name, quantity, unit_price, line_total FROM order_items WHERE order_id = ? ORDER BY id').all(orderId) as unknown as OrderItem[];
 
 /** Order lines as single stocked products: combos become their pouches. Unknown SKUs are listed separately. */
-function stockNeeds(db: Db, items: OrderItem[]) {
+export function stockNeeds(db: Db, items: Pick<OrderItem, 'item_id' | 'sku' | 'name' | 'quantity'>[]) {
   const needs = new Map<number, number>();
   const untracked: string[] = [];
   for (const it of items) {

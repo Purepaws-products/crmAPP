@@ -580,8 +580,8 @@ tr.row-done td { color: var(--muted); }
 .alert-list li { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .alert-list li:last-child { border-bottom: none; }
 .alert-kind { font-size: 12px; font-weight: 600; }
-.alert-out_of_stock, .alert-expired { color: var(--red); }
-.alert-low_stock, .alert-expiring { color: var(--warn); }
+.alert-out_of_stock, .alert-expired, .alert-short_for_orders { color: var(--red); }
+.alert-low_stock, .alert-expiring, .alert-runs_out_soon, .alert-count_gap { color: var(--warn); }
 .alert-item { font-weight: 500; color: var(--ink); }
 .alert-detail { text-align: right; }
 .card-foot { padding: 12px 20px; border-top: 1px solid var(--line); font-size: 13px; }
@@ -997,3 +997,5 @@ table.batch-lines .select { min-width: 180px; }
 .dot-off { background: var(--line-strong); }
 .setting-switch { display: flex; align-items: flex-start; gap: 16px; }
 .setting-switch > div { flex: 1; min-width: 0; }
+.row-muted td { color: var(--muted); }
+.row-muted .cell-primary { color: var(--muted); text-decoration: line-through; }

@@ -33,6 +33,10 @@ import type {
   Purchase,
   PurchaseBill,
   PurchaseInput,
+  StockEntry,
+  StockEntryInput,
+  StockOverview,
+  StockRow,
   Supplier,
 } from '../shared/erp.ts';
 import type {
@@ -402,6 +406,59 @@ export function useSaveItem() {
         ? request<Item>('/erp/items', { method: 'POST', body: JSON.stringify(input) })
         : request<ItemDetail>(`/erp/items/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
     onSuccess: () => invalidate(),
+  });
+}
+
+// ---------- stock app ----------
+
+export const useStockOverview = (opts: { enabled?: boolean } = {}) =>
+  useQuery({
+    queryKey: ['erp', 'stock'],
+    queryFn: () => request<StockOverview>('/erp/stock'),
+    enabled: opts.enabled ?? true,
+    refetchInterval: 60_000,
+  });
+
+export const useStockEntries = (filter: { itemId?: number; flagged?: boolean } = {}) =>
+  useQuery({
+    queryKey: ['erp', 'stock-entries', filter.itemId ?? 'all', !!filter.flagged],
+    queryFn: () =>
+      request<StockEntry[]>(
+        `/erp/stock/entries?${new URLSearchParams({ ...(filter.itemId ? { item_id: String(filter.itemId) } : {}), ...(filter.flagged ? { flagged: '1' } : {}) })}`,
+      ),
+  });
+
+export function useStockEntry() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: (input: StockEntryInput) => request<StockEntry>('/erp/stock/entries', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUndoStockEntry() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ id, by }: { id: number; by: string }) =>
+      request<StockEntry>(`/erp/stock/entries/${id}/undo`, { method: 'POST', body: JSON.stringify({ by }) }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useReviewStockEntry() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: (id: number) => request<StockEntry>(`/erp/stock/entries/${id}/review`, { method: 'POST' }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSetAlertLevel() {
+  const invalidate = useInvalidateErp();
+  return useMutation({
+    mutationFn: ({ id, reorder_level }: { id: number; reorder_level: number | null }) =>
+      request<StockRow | null>(`/erp/stock/items/${id}/level`, { method: 'PUT', body: JSON.stringify({ reorder_level }) }),
+    onSuccess: invalidate,
   });
 }
 

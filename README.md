@@ -142,10 +142,44 @@ On phones the app opens on a **Home** screen with today's numbers and every sect
 - **Inventory** lists every item in four stages: pre-production (meat, spices, sauces), post-production (pouches, absorbers, labels, nitrogen), packing (courier covers, boxes, shipping labels) and finished goods (jerky and combo packs). The catalogue is loaded once on first start with names and units only; stock, costs and reorder levels are entered by the team.
 - Stock is held in **lots**, each with its own quantity, cost and expiry. Stock is always used first-expiry-first-out. Every change (purchase, opening stock, count correction, wastage, return) is written to a stock ledger shown on the item page.
 - **Purchases** record supplier deliveries. Each line becomes a lot, and the item's weighted-average cost updates. Quantities are entered in the purchase unit (kg, l, pcs) and stored in the base unit (g, ml, pcs).
-- **Alerts** show out-of-stock and low-stock items (when a reorder level is set) and lots that have expired or expire soon.
+- **Alerts** show out-of-stock and low-stock items (when a reorder level is set) and lots that have expired or expire soon. See the stock app section below for the alerts that come from orders and staff counts.
 - Combo packs (CMBO_BEEF, CMBO_ALL, CMBO_CHKN) hold no stock of their own; they show how many can be made from their contents.
 
 - **Bills**: on Record purchase (and on any saved purchase) you can take a photo of the bill or pick one from the gallery, or upload a PDF. Photos are shrunk on the phone before upload. Files are stored in an `uploads` folder next to the database and only shown to signed-in users.
+
+## Stock app for staff (`/stock`)
+
+**Setup:** staff open `https://<app>/stock` on their phone and sign in with the shared app password. Then they use *Add to Home screen*, which installs it as **KJ Stock** with its own icon. It opens full screen.
+
+**Daily use:**
+- Each phone asks once for the staff member's name. It is saved on the phone and recorded with every entry.
+- To make an entry, staff tap an item and choose **Add**, **Remove** or **Count**:
+  - Quantities can be typed in the purchase unit (kg, l, pack) or the base unit.
+  - Add and Remove each take a reason: received, returned, used, damaged or spoilt, sample or gift, other.
+  - Added stock can carry a best-before date.
+- Every entry changes stock at once through the same lots and stock ledger as purchases, production and shipped orders.
+- Orders shipped in the app already take their jerky and packing off stock. Staff don't remove those by hand.
+
+**Counts:**
+- A **Count** sets stock to what is on the shelf.
+- A count more than 10% away from the app's figure is flagged. The owner sees it under Inventory → *Stock app entries* and clicks **Checked** once it's confirmed.
+- The first count of an item is recorded as opening stock, and is not flagged.
+
+**Undo:** an entry can be undone for 48 hours, as long as the stock it added hasn't been used since.
+
+**Free stock:** stock is held for New orders, with combo packs split into their pouches. *Free* is what's on hand minus what those orders need.
+
+**Days left:** worked out from the last 30 days of use. That covers shipped orders, production and stock marked as used or as samples. Wastage doesn't count.
+
+**Alerts:**
+- **Out of stock**: only shown for items that are needed, meaning they are on reorder watch, being used, or needed by an order.
+- **Short for orders**
+- **Low stock**: free stock at or below the alert level. The alert level can be set from the phone or on the item page.
+- **Runs out soon**: under 7 days left.
+- **Count gap**
+- **Expiry**: lots that have expired or expire soon.
+
+Alerts show on the phone, on Inventory and on the Home screen.
 
 ## Production (ERP phase 2)
 

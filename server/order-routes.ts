@@ -28,7 +28,7 @@ import { orderEmailsOn, setOrderEmails } from './order-email.ts';
 import { removeTrackingPhoto, saveTrackingPhoto, trackingPhotoFile } from './tracking.ts';
 import { MAX_BILL_BYTES } from './bills.ts';
 import type { ShippingStatus } from '../shared/shipping.ts';
-import { inventoryAlerts } from './inventory.ts';
+import { stockAlerts } from './stock.ts';
 import { computeSales, listAllOrders } from './sales.ts';
 import type { WooConfig } from './woocommerce.ts';
 import { httpZohoSource, requireZoho, runZohoSync, zohoStatus, type ZohoConfig, type ZohoSource } from './zoho.ts';
@@ -293,7 +293,7 @@ export function homeStats(db: Db): HomeStats {
     orders_payment_pending: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'new' AND payment_status = 'pending'"),
     orders_shipped: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'shipped'"),
     orders_exceptions: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'shipped' AND exception IS NOT NULL"),
-    inventory_alerts: inventoryAlerts(db).length,
+    inventory_alerts: stockAlerts(db).length,
     batches_open: n("SELECT COUNT(*) AS n FROM production_batches WHERE status NOT IN ('ready', 'cancelled')"),
     leads_new_week: n('SELECT COUNT(*) AS n FROM leads WHERE created_at >= ?', week),
     wa_unread: n('SELECT COUNT(DISTINCT phone) AS n FROM wa_inbound WHERE read_at IS NULL'),
