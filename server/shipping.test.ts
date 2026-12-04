@@ -72,6 +72,8 @@ describe('reading the AWB from a slip', () => {
 
   test('reads India-time dates from the aggregators', () => {
     assert.equal(readDate('2026-12-03 14:20:05'), '2026-12-03T08:50:05.000Z');
+    assert.equal(readDate('3 Dec 2026, 05:02 PM'), '2026-12-03T11:32:00.000Z');
+    assert.equal(readDate('14 Nov 2026, 12:46 AM'), '2026-11-13T19:16:00.000Z');
     assert.equal(readDate('not a date'), null);
   });
 });

@@ -59,7 +59,16 @@ const url = (v: string | null) => (v && /^https?:\/\//i.test(v) ? v : null);
 /** Dates like "2026-12-03 14:20:05" (India time) or ISO, as ISO; null if unreadable. */
 export function readDate(v: string | null): string | null {
   if (!v) return null;
-  const local = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(:\d{2})?)$/.exec(v.trim());
+  // Shiprocket's order list: "3 Dec 2026, 05:02 PM" (India time).
+  const sr = /^(\d{1,2}) ([A-Za-z]{3}) (\d{4}),? (\d{1,2}):(\d{2})(?::(\d{2}))? ?(AM|PM)$/i.exec(v.trim());
+  if (sr) {
+    const month = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(sr[2].toLowerCase());
+    if (month < 0) return null;
+    const hour = (Number(sr[4]) % 12) + (sr[7].toUpperCase() === 'PM' ? 12 : 0);
+    const pad = (n: number | string) => String(n).padStart(2, '0');
+    return new Date(`${sr[3]}-${pad(month + 1)}-${pad(sr[1])}T${pad(hour)}:${sr[5]}:${sr[6] ?? '00'}+05:30`).toISOString();
+  }
+  const local =/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(:\d{2})?)$/.exec(v.trim());
   const d = new Date(local ? `${local[1]}T${local[2]}${local[3] ? '' : ':00'}+05:30` : v);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
@@ -153,10 +162,10 @@ export function shiprocketProvider(email: string, password: string): ShippingPro
                 awb,
                 order_ref: str(o, 'channel_order_id'),
                 phone: str(o, 'customer_phone'),
-                courier_name: str(sh, 'courier', 'courier_name'),
+                courier_name: str(sh, 'courier', 'sr_courier_name', 'courier_name') ?? str(o, 'last_mile_courier_name'),
                 status: str(o, 'status') ?? str(sh, 'status'),
                 status_at: readDate(str(o, 'updated_at')),
-                tracking_url: null,
+                tracking_url: url(str(o, 'last_mile_awb_track_url')),
               });
             }
           }
