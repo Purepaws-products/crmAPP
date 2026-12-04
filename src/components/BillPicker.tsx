@@ -10,7 +10,7 @@ const MAX_SIDE = 2000;
  * still sharp enough to read a bill. PDFs, and images the browser can't decode (HEIC outside Safari),
  * are sent as they are.
  */
-async function shrink(file: File): Promise<Blob> {
+export async function shrink(file: File): Promise<Blob> {
   if (!file.type.startsWith('image/') || file.type === 'image/gif') return file;
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });

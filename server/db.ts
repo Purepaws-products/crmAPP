@@ -370,6 +370,26 @@ CREATE TABLE IF NOT EXISTS wa_broadcasts (
 );
 `;
 
+// Order emails to customers (shipping details and delivery updates). One per order and event.
+const SCHEMA_ORDER_EMAILS = `
+CREATE TABLE IF NOT EXISTS order_emails (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id    INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  event       TEXT    NOT NULL,
+  to_email    TEXT,
+  idem_key    TEXT    NOT NULL UNIQUE,
+  status      TEXT    NOT NULL,             -- logged | queued | skipped | sent | failed
+  error       TEXT,
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  send_after  TEXT,
+  provider_id TEXT,
+  created_at  TEXT    NOT NULL,
+  sent_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_order_emails_due   ON order_emails(status, send_after);
+CREATE INDEX IF NOT EXISTS idx_order_emails_order ON order_emails(order_id);
+`;
+
 const SCHEMA_ORDERS = `
 CREATE TABLE IF NOT EXISTS orders (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -494,6 +514,7 @@ function migrate(db: DatabaseSync) {
     }
   }
   db.exec(SCHEMA_WA_INDEXES);
+  db.exec(SCHEMA_ORDER_EMAILS);
   // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
   db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
 }
@@ -503,6 +524,11 @@ const ORDER_COLUMNS: [string, string][] = [
   ['external_ref', 'TEXT'], // e.g. the Zoho Books invoice's reference number
   ['external_modified', 'TEXT'], // source system's last-modified time, to skip unchanged records
   ['auto_deliver_off', 'INTEGER NOT NULL DEFAULT 0'], // set when an order is moved back from Delivered
+  ['tracking_photo', 'TEXT'], // stored file name of a photo of the AWB slip
+  ['carrier_status', 'TEXT'], // latest status text from the courier or aggregator
+  ['carrier_status_at', 'TEXT'],
+  ['carrier_checked_at', 'TEXT'], // last time the aggregator was asked about this AWB
+  ['track_code', 'TEXT'], // random code in the customer's tracking page link
 ];
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

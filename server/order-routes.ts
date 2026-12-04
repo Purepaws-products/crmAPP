@@ -22,6 +22,11 @@ import {
   whatsappEnabled,
 } from './orders.ts';
 import { runOrderJob, wooWriteState } from './order-sync.ts';
+import { runShippingSync, shippingStatus, type ShippingProvider } from './shipping-sync.ts';
+import { orderEmailsOn, setOrderEmails } from './order-email.ts';
+import { removeTrackingPhoto, saveTrackingPhoto, trackingPhotoFile } from './tracking.ts';
+import { MAX_BILL_BYTES } from './bills.ts';
+import type { ShippingStatus } from '../shared/shipping.ts';
 import { inventoryAlerts } from './inventory.ts';
 import { computeSales, listAllOrders } from './sales.ts';
 import type { WooConfig } from './woocommerce.ts';
@@ -76,6 +81,12 @@ export interface OrderRouteOptions {
   woo: WooConfig | null;
   secret: string;
   publicUrl: string | null;
+  /** Where slip photos are stored; null turns photo uploads off. */
+  uploadsDir?: string | null;
+  /** Shiprocket / Nimbuspost connections. */
+  shipping?: ShippingProvider[];
+  /** Whether Resend is set up and allowed to send (so order emails can go out). */
+  emailReady?: boolean;
   zoho?: {
     cfg: ZohoConfig | null;
     missing: string[];
@@ -90,6 +101,7 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   const r = express.Router();
   goLive(db);
   const zoho = opts.zoho ?? { cfg: null, missing: ['ZOHO_CLIENT_ID', 'ZOHO_CLIENT_SECRET', 'ZOHO_REFRESH_TOKEN'], blocked: null };
+  const WEBHOOK_URL = opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, '')}/hooks/logistics/${webhookToken(opts.secret)}` : null;
 
   r.get('/', (req, res) => {
     const q = parse(z.object({ channel: z.enum(ORDER_CHANNELS).optional(), search: z.string().max(100).optional() }), req.query);
@@ -120,7 +132,7 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   r.get('/settings', (_req, res) => {
     const write = wooWriteState(db);
     const settings: OrderSettings = {
-      webhook_url: opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, '')}/hooks/logistics/${webhookToken(opts.secret)}` : null,
+      webhook_url: WEBHOOK_URL,
       woo_connected: !!opts.woo,
       woo_write: write.state,
       woo_write_checked_at: write.at,
@@ -131,6 +143,40 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
       zoho: zohoStatus(db, zoho.cfg, zoho.missing, zoho.blocked),
     };
     res.json(settings);
+  });
+
+  const shipping = opts.shipping ?? [];
+
+  r.get('/shipping', (_req, res) => {
+    const n = (sql: string, ...p: string[]) => (db.prepare(sql).get(...p) as { n: number }).n;
+    const day = new Date(Date.now() - 86_400_000).toISOString();
+    const status: ShippingStatus = {
+      ...shippingStatus(db, shipping),
+      emails: {
+        on: orderEmailsOn(db),
+        configured: !!opts.emailReady,
+        sent_today:
+          n("SELECT COUNT(*) AS n FROM order_emails WHERE status = 'sent' AND sent_at >= ?", day) +
+          n("SELECT COUNT(*) AS n FROM email_sends WHERE status = 'sent' AND sent_at >= ?", day),
+        daily_cap: Math.max(1, Number(process.env.EMAIL_DAILY_CAP) || 100),
+        queued: n("SELECT COUNT(*) AS n FROM order_emails WHERE status = 'queued'"),
+      },
+      webhook_url: WEBHOOK_URL,
+      awaiting_awb: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'shipped' AND awb IS NULL AND history_only = 0"),
+    };
+    res.json(status);
+  });
+
+  r.post('/shipping/sync', async (_req, res) => {
+    if (!shipping.length) throw new HttpError(400, 'Connect Shiprocket or Nimbuspost first.');
+    res.json(await runShippingSync(db, shipping));
+  });
+
+  r.put('/shipping/emails', (req, res) => {
+    const { on } = parse(z.object({ on: z.boolean() }), req.body);
+    if (on && !opts.emailReady) throw new HttpError(400, 'Connect Resend first, so emails can be sent.');
+    setOrderEmails(db, on);
+    res.json({ on });
   });
 
   r.post('/sync', async (_req, res) => {
@@ -164,6 +210,31 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
 
   r.patch('/:id/tracking', (req, res) => {
     res.json(updateTracking(db, parseId(req), parse(trackingSchema.partial(), req.body), 'app'));
+  });
+
+  const uploads = () => {
+    if (!opts.uploadsDir) throw new HttpError(400, 'Photo uploads are not set up on this server');
+    return opts.uploadsDir;
+  };
+
+  r.post('/:id/tracking-photo', express.raw({ type: () => true, limit: MAX_BILL_BYTES + 1024 }), (req, res) => {
+    const id = parseId(req);
+    saveTrackingPhoto(db, uploads(), id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+    res.json(getOrder(db, id));
+  });
+
+  r.get('/:id/tracking-photo', (req, res) => {
+    const file = trackingPhotoFile(db, uploads(), parseId(req));
+    if (!file) throw new HttpError(404, 'No photo for this order');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(file);
+  });
+
+  r.delete('/:id/tracking-photo', (req, res) => {
+    const id = parseId(req);
+    removeTrackingPhoto(db, uploads(), id);
+    res.json(getOrder(db, id));
   });
 
   r.post('/:id/deliver', (req, res) => {

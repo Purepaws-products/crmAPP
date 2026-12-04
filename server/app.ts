@@ -28,6 +28,8 @@ import {
 import { unsubscribePage } from './unsubscribe-page.ts';
 import { erpRouter } from './erp-routes.ts';
 import { homeStats, logisticsWebhook, ordersRouter } from './order-routes.ts';
+import { trackingRouter } from './tracking.ts';
+import { shippingProvidersFromEnv, type ShippingProvider } from './shipping-sync.ts';
 import { zohoConfigFromEnv, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { queueLeadFollowup, waWebhook, type WaTransport } from './whatsapp.ts';
 import { whatsappRouter } from './whatsapp-routes.ts';
@@ -142,6 +144,8 @@ export interface AppOptions {
   uploadsDir?: string | null;
   /** Test hook: replaces the WhatsApp API client. */
   waTransport?: WaTransport;
+  /** Shiprocket / Nimbuspost connections; defaults to the environment. */
+  shipping?: ShippingProvider[];
   /** Zoho Books settings; defaults to the environment. */
   zoho?: { cfg: ZohoConfig | null; missing: string[] } | null;
   /** Test hook: replaces the Zoho Books HTTP client. */
@@ -192,6 +196,11 @@ export function createApp(db: Db, opts: AppOptions = {}) {
 
   // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
   app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
+
+  // Customers' tracking pages (/t/<code>): public, private by their random code.
+  const uploadsDir = opts.uploadsDir ?? (opts.dbFile && opts.dbFile !== ':memory:' ? path.join(path.dirname(opts.dbFile), 'uploads') : null);
+  if (uploadsDir) app.use('/t', trackingRouter(db, uploadsDir));
+  const shipping = opts.shipping ?? (syncBlocked ? [] : shippingProvidersFromEnv());
 
   const api = express.Router();
 
@@ -353,14 +362,14 @@ export function createApp(db: Db, opts: AppOptions = {}) {
 
   api.use(
     '/orders',
-    ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, zoho: { ...(opts.zoho ?? zohoConfigFromEnv()), blocked: syncBlocked, source: opts.zohoSource } }),
+    ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, uploadsDir, shipping, emailReady: !!email && !emailBlocked, zoho: { ...(opts.zoho ?? zohoConfigFromEnv()), blocked: syncBlocked, source: opts.zohoSource } }),
   );
   api.use('/whatsapp', whatsappRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked, transport: opts.waTransport }));
   api.get('/home', (_req, res) => {
     res.json(homeStats(db));
   });
 
-  api.use('/erp', erpRouter(db, opts.dbFile ?? null, opts.uploadsDir ?? null));
+  api.use('/erp', erpRouter(db, opts.dbFile ?? null, uploadsDir));
 
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');

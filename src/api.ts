@@ -49,6 +49,7 @@ import type {
   ShipPlan,
   ZohoSyncResult,
 } from '../shared/orders.ts';
+import type { ShippingStatus, ShippingSyncResult } from '../shared/shipping.ts';
 import type {
   WaAudience,
   WaAutomation,
@@ -638,6 +639,49 @@ export function useSyncOrders() {
 export function useZohoSync() {
   const invalidate = useInvalidateOrders();
   return useMutation({ mutationFn: () => request<ZohoSyncResult>('/orders/zoho-sync', { method: 'POST' }), onSettled: () => invalidate() });
+}
+
+// ---------- shipping ----------
+
+export const useShippingStatus = () =>
+  useQuery({ queryKey: ['orders', 'shipping'], queryFn: () => request<ShippingStatus>('/orders/shipping') });
+
+export function useShippingSync() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({ mutationFn: () => request<ShippingSyncResult>('/orders/shipping/sync', { method: 'POST' }), onSettled: () => invalidate() });
+}
+
+export function useOrderEmailsSwitch() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (on: boolean) => request<{ on: boolean }>('/orders/shipping/emails', { method: 'PUT', body: JSON.stringify({ on }) }),
+    onSuccess: () => invalidate(),
+  });
+}
+
+/** Sends a photo of the courier slip as the raw request body. */
+export async function uploadTrackingPhoto(orderId: number, file: Blob): Promise<OrderDetail> {
+  const res = await fetch(`/api/orders/${orderId}/tracking-photo`, {
+    method: 'POST',
+    headers: { 'content-type': file.type || 'application/octet-stream' },
+    body: file,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401) window.dispatchEvent(new Event('crm:unauthorized'));
+    throw new ApiError(res.status, body.error ?? (res.status === 413 ? 'That photo is too large' : res.statusText));
+  }
+  return res.json() as Promise<OrderDetail>;
+}
+
+export const trackingPhotoUrl = (orderId: number, v?: string | number) => `/api/orders/${orderId}/tracking-photo${v ? `?v=${encodeURIComponent(String(v))}` : ''}`;
+
+export function useRemoveTrackingPhoto() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (orderId: number) => request<OrderDetail>(`/orders/${orderId}/tracking-photo`, { method: 'DELETE' }),
+    onSuccess: () => invalidate(),
+  });
 }
 
 export const useHomeStats = () =>

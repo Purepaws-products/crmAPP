@@ -89,6 +89,11 @@ export interface OrderCard {
   courier_name: string | null;
   awb: string | null;
   tracking_url: string | null;
+  /** A photo of the courier slip was added. */
+  has_slip: boolean;
+  /** The courier's latest status text, from Shiprocket, Nimbuspost or a courier webhook. */
+  carrier_status: string | null;
+  carrier_status_at: string | null;
   history_only: boolean;
   stock_status: 'ok' | 'short' | null;
   placed_at: string;
@@ -149,6 +154,19 @@ export interface OrderDetail extends OrderCard {
   /** Stock actually taken (after shipping). */
   allocations: OrderAllocation[];
   woo_pending: number;
+  /** The customer's tracking page, once the order has shipped. */
+  tracking_page: string | null;
+  emails: OrderEmailRecord[];
+}
+
+export interface OrderEmailRecord {
+  id: number;
+  event: 'order_shipped' | 'out_for_delivery' | 'ndr_alert';
+  to_email: string | null;
+  status: 'logged' | 'queued' | 'skipped' | 'sent' | 'failed';
+  error: string | null;
+  created_at: string;
+  sent_at: string | null;
 }
 
 export interface OrderBoard {

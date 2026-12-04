@@ -16,6 +16,9 @@ import { bundleComponents, consume, getItem, getItemBySku } from './inventory.ts
 import { addActivity } from './repository.ts';
 import { automationOn, enqueue, firstName as waFirstName, rupees, templatePayload, waConfigFromEnv } from './whatsapp.ts';
 import { ORDER_EVENT_TEMPLATES } from '../shared/whatsapp.ts';
+import { queueOrderEmail, type OrderEmailEvent } from './order-email.ts';
+import { emailConfigFromEnv } from './email.ts';
+import { courierLabel, trackingPageUrl } from './tracking.ts';
 import {
   AUTO_DELIVER_HOURS,
   CHANNEL_LABELS,
@@ -29,6 +32,7 @@ import {
   type OrderCard,
   type OrderChannel,
   type OrderDetail,
+  type OrderEmailRecord,
   type OrderException,
   type OrderItem,
   type OrderStage,
@@ -88,6 +92,11 @@ interface OrderRow {
   courier_name: string | null;
   awb: string | null;
   tracking_url: string | null;
+  tracking_photo: string | null;
+  carrier_status: string | null;
+  carrier_status_at: string | null;
+  carrier_checked_at: string | null;
+  track_code: string | null;
   history_only: number;
   stock_status: 'ok' | 'short' | null;
   notes: string | null;
@@ -206,6 +215,9 @@ function toCard(db: Db, r: OrderRow): OrderCard {
     courier_name: r.courier_name,
     awb: r.awb,
     tracking_url: r.tracking_url,
+    has_slip: !!r.tracking_photo,
+    carrier_status: r.carrier_status,
+    carrier_status_at: r.carrier_status_at,
     history_only: !!r.history_only,
     stock_status: r.stock_status,
     placed_at: r.placed_at,
@@ -284,6 +296,10 @@ export function getOrder(db: Db, id: number): OrderDetail | null {
     notifications,
     allocations,
     woo_pending: (db.prepare('SELECT COUNT(*) AS n FROM woo_outbox WHERE order_id = ? AND done_at IS NULL').get(id) as { n: number }).n,
+    tracking_page: r.history_only || r.stage === 'new' || r.stage === 'cancelled' ? null : trackingPageUrl(db, id),
+    emails: db
+      .prepare('SELECT id, event, to_email, status, error, created_at, sent_at FROM order_emails WHERE order_id = ? ORDER BY id')
+      .all(id) as unknown as OrderEmailRecord[],
   };
 }
 
@@ -319,13 +335,13 @@ export function logEvent(db: Db, orderId: number, kind: string, note: string | n
 }
 
 /** WhatsApp Cloud API template payload for an order event; variables in the order the template expects. */
-export function notificationPayload(o: OrderRow, items: OrderItem[], event: NotificationEvent) {
+export function notificationPayload(o: OrderRow, items: OrderItem[], event: NotificationEvent, trackingLink: string | null = o.tracking_url) {
   const summary = items.map((i) => `${i.quantity}× ${i.name}`).join(', ') || 'your items';
   const courier = o.courier === 'other' ? o.courier_name : o.courier ? COURIER_LABELS[o.courier] : null;
   const name = waFirstName(o.customer_name);
   const params: Record<NotificationEvent, string[]> = {
     order_confirmed: [name, o.number, summary, rupees(o.total)],
-    order_shipped: [name, o.number, courier ?? 'our courier', o.awb ?? '-', o.tracking_url ?? '-'],
+    order_shipped: [name, o.number, courier ?? 'our courier', o.awb ?? '-', trackingLink ?? '-'],
     out_for_delivery: [name, o.number],
     order_delivered: [name, o.number],
     ndr_alert: [name, o.number, courier ?? 'the courier'],
@@ -343,12 +359,32 @@ export function queueNotification(db: Db, orderId: number, event: NotificationEv
     name: o.customer_name,
     idem: `${orderId}:${event}`,
     automation: 'order_updates',
-    payload: notificationPayload(o, itemsOf(db, orderId), event),
+    payload: notificationPayload(o, itemsOf(db, orderId), event, o.tracking_url || trackingPageUrl(db, orderId)),
     order_id: orderId,
   });
 }
 
-function queueWoo(db: Db, o: OrderRow, action: 'shipped' | 'completed' | 'processing' | 'cancelled', note: string | null = null) {
+/** WhatsApp and email to the customer for an order event. */
+function notifyCustomer(db: Db, orderId: number, event: NotificationEvent & OrderEmailEvent) {
+  queueNotification(db, orderId, event);
+  queueOrderEmail(db, orderId, event, !!emailConfigFromEnv());
+}
+
+/**
+ * Shipping details go to the customer once the order is shipped AND has an AWB: straight away when
+ * shipped with one, or as soon as the AWB is added later (from the app, the courier, Shiprocket or Nimbuspost).
+ */
+let quietShipping = false;
+
+export function announceShipping(db: Db, orderId: number, now = new Date()) {
+  const o = getOrderRow(db, orderId);
+  if (quietShipping || !o || o.history_only || o.stage !== 'shipped' || !o.awb) return;
+  // An AWB found days after shipping (say, by the first sync) is old news to the customer.
+  if (o.shipped_at && now.getTime() - new Date(o.shipped_at).getTime() > AUTO_DELIVER_HOURS * 3_600_000) return;
+  notifyCustomer(db, orderId, 'order_shipped');
+}
+
+function queueWoo(db: Db, o: OrderRow, action: 'shipped' | 'completed' | 'processing' | 'cancelled' | 'note', note: string | null = null) {
   if (o.external_source !== 'woocommerce' || o.history_only) return;
   db.prepare('INSERT INTO woo_outbox (order_id, action, note, created_at) VALUES (?, ?, ?, ?)').run(o.id, action, note, iso());
 }
@@ -418,7 +454,7 @@ export function shipOrder(db: Db, id: number, opts: ShipOptions) {
     const after = getOrderRow(db, id)!;
     const via = after.courier === 'other' ? after.courier_name : after.courier ? COURIER_LABELS[after.courier] : null;
     logEvent(db, id, 'shipped', [via, after.awb && `AWB ${after.awb}`, ...notes].filter(Boolean).join(' · ') || null, opts.source, at);
-    queueNotification(db, id, 'order_shipped');
+    announceShipping(db, id, new Date(at));
     if (opts.source !== 'woocommerce') queueWoo(db, after, 'shipped', [via, after.awb && `AWB ${after.awb}`, after.tracking_url].filter(Boolean).join(' · ') || null);
   });
   return getOrder(db, id)!;
@@ -451,7 +487,7 @@ export function setException(db: Db, id: number, exception: OrderException | nul
   transaction(db, () => {
     db.prepare('UPDATE orders SET exception = ?, updated_at = ? WHERE id = ?').run(exception, iso(), id);
     logEvent(db, id, exception ?? 'exception_cleared', note, source);
-    if (exception === 'ndr') queueNotification(db, id, 'ndr_alert');
+    if (exception === 'ndr') notifyCustomer(db, id, 'ndr_alert');
   });
   return getOrder(db, id)!;
 }
@@ -461,7 +497,7 @@ export function outForDelivery(db: Db, id: number, source: EventSource) {
   if (!o || o.stage !== 'shipped') return;
   if (db.prepare("SELECT 1 FROM order_events WHERE order_id = ? AND kind = 'out_for_delivery'").get(id)) return;
   logEvent(db, id, 'out_for_delivery', null, source);
-  queueNotification(db, id, 'out_for_delivery');
+  notifyCustomer(db, id, 'out_for_delivery');
   touch(db, id);
 }
 
@@ -500,15 +536,28 @@ export function updateTracking(db: Db, id: number, t: TrackingPatch, source: Eve
        tracking_url = COALESCE(?, tracking_url), updated_at = ? WHERE id = ?`,
   ).run(t.courier ?? null, t.courier_name?.trim() || null, t.awb?.trim() || null, t.tracking_url?.trim() || null, iso(), id);
   logEvent(db, id, 'tracking', [t.awb && `AWB ${t.awb}`, t.tracking_url].filter(Boolean).join(' · ') || null, source);
+  const after = getOrderRow(db, id)!;
+  if (after.awb && !o.awb) {
+    announceShipping(db, id);
+    if (source !== 'woocommerce')
+      queueWoo(db, after, 'note', ['Tracking added', courierLabel(after), `AWB ${after.awb}`, after.tracking_url].filter(Boolean).join(' · '));
+  }
   return getOrder(db, id)!;
 }
 
-/** Shipped orders with no exception count as delivered 96 hours after shipping. */
+/**
+ * Shipped orders with no exception count as delivered 96 hours after shipping, unless the courier
+ * has reported on them in the last 48 hours: those wait for the courier to say delivered.
+ */
 export function autoDeliver(db: Db, now = new Date()) {
   const cutoff = iso(new Date(now.getTime() - AUTO_DELIVER_HOURS * 3_600_000));
+  const live = iso(new Date(now.getTime() - 48 * 3_600_000));
   const due = db
-    .prepare("SELECT id, shipped_at FROM orders WHERE stage = 'shipped' AND exception IS NULL AND auto_deliver_off = 0 AND shipped_at <= ?")
-    .all(cutoff) as { id: number; shipped_at: string }[];
+    .prepare(
+      `SELECT id, shipped_at FROM orders WHERE stage = 'shipped' AND exception IS NULL AND auto_deliver_off = 0 AND shipped_at <= ?
+         AND (carrier_status_at IS NULL OR carrier_status_at < ?)`,
+    )
+    .all(cutoff, live) as { id: number; shipped_at: string }[];
   for (const o of due) deliverOrder(db, o.id, 'auto', iso(new Date(new Date(o.shipped_at).getTime() + AUTO_DELIVER_HOURS * 3_600_000)));
   return due.length;
 }
@@ -727,47 +776,129 @@ export function courierStatus(text: string | null): 'shipped' | 'out_for_deliver
   return null;
 }
 
+const CANCELLED_SHIPMENT = /CANCEL/i;
+
+export interface CourierUpdate {
+  awb?: string | null;
+  courier?: Courier | null;
+  /** The delivery company, e.g. "Delhivery Surface". */
+  courier_name?: string | null;
+  tracking_url?: string | null;
+  /** The courier's own status text. */
+  status?: string | null;
+  /** When the courier reported it. */
+  at?: string | null;
+}
+
+/**
+ * Applies what a courier, Shiprocket or Nimbuspost reports for an order: ships a New order once it has
+ * an AWB, fills in missing tracking details (never overwriting what the team typed), and moves it
+ * on for out-for-delivery, delivered, failed delivery and return. Returns what happened.
+ */
+export function applyCourierUpdate(db: Db, orderId: number, u: CourierUpdate, now = new Date()): string {
+  const o = getOrderRow(db, orderId);
+  if (!o) return 'no matching order';
+  const status = u.status?.trim().slice(0, 120) || null;
+  const meaning = courierStatus(status);
+  const awb = u.awb?.trim() || null;
+  if (status) {
+    db.prepare('UPDATE orders SET carrier_status = ?, carrier_status_at = ? WHERE id = ? AND (carrier_status IS NOT ? OR carrier_status_at IS NULL)').run(
+      status,
+      u.at ?? iso(now),
+      orderId,
+      status,
+    );
+  }
+  if (o.stage === 'cancelled' || o.stage === 'delivered') return `order already ${o.stage}`;
+  if (status && CANCELLED_SHIPMENT.test(status) && !meaning) return 'shipment cancelled at the courier';
+  if (o.history_only) return 'old order, not changed';
+  const patch: TrackingPatch = {
+    courier: o.courier ? undefined : (u.courier ?? undefined),
+    courier_name: o.courier_name ? undefined : u.courier_name?.trim() || undefined,
+    awb: o.awb ? undefined : (awb ?? undefined),
+    tracking_url: o.tracking_url ? undefined : u.tracking_url?.trim() || undefined,
+  };
+  const done: string[] = [];
+  if (o.stage === 'new' && (meaning === 'rto' || (!awb && !meaning))) return `not shipped yet: ${status ?? 'no status'}`;
+  // Already delivered by the time we hear of it: the delivered message is enough.
+  quietShipping = meaning === 'delivered';
+  try {
+    if (o.stage === 'new') {
+      shipOrder(db, orderId, { ...patch, source: 'courier' });
+      done.push('shipped');
+    } else if (Object.values(patch).some(Boolean)) {
+      updateTracking(db, orderId, patch, 'courier');
+      done.push('tracking');
+    }
+  } finally {
+    quietShipping = false;
+  }
+  if (meaning === 'out_for_delivery') outForDelivery(db, orderId, 'courier');
+  if (meaning === 'delivered') deliverOrder(db, orderId, 'courier');
+  if (meaning === 'ndr' || meaning === 'rto') {
+    if (getOrderRow(db, orderId)!.stage === 'shipped') setException(db, orderId, meaning, status, 'courier');
+  }
+  if (meaning && meaning !== 'shipped') done.push(meaning);
+  return done.join(', ') || (status ? `no change: ${status}` : 'no change');
+}
+
+/** The order an AWB, an order reference or (failing those) a mobile number points to. */
+export function findShipmentOrder(db: Db, m: { awb?: string | null; ref?: string | null; phone?: string | null }, now = new Date()): number | null {
+  const one = (sql: string, ...p: (string | number)[]) => (db.prepare(sql).get(...p) as { id: number } | undefined)?.id ?? null;
+  const awb = m.awb?.trim();
+  if (awb) {
+    const id = one('SELECT id FROM orders WHERE awb = ? ORDER BY id DESC LIMIT 1', awb);
+    if (id) return id;
+  }
+  const ref = m.ref?.trim().replace(/^#/, '');
+  if (ref) {
+    const id =
+      one('SELECT id FROM orders WHERE number = ? ORDER BY id DESC LIMIT 1', ref) ??
+      one("SELECT id FROM orders WHERE external_source = 'woocommerce' AND CAST(external_id AS TEXT) = ? LIMIT 1", ref);
+    if (id) return id;
+  }
+  const phone = normalizeIndianPhone(m.phone ?? null);
+  if (phone && awb) {
+    // Only when exactly one recent order from this number is still waiting for its AWB.
+    const rows = db
+      .prepare("SELECT id FROM orders WHERE phone = ? AND awb IS NULL AND history_only = 0 AND stage IN ('new', 'shipped') AND placed_at >= ? LIMIT 2")
+      .all(phone, iso(new Date(now.getTime() - 21 * 86_400_000))) as { id: number }[];
+    if (rows.length === 1) return rows[0].id;
+  }
+  return null;
+}
+
 /** Handles a courier status update (Shiprocket, Nimbuspost or similar JSON). Never throws for bad payloads. */
 export function handleLogisticsWebhook(db: Db, raw: unknown) {
   const body = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const data = (body.data && typeof body.data === 'object' ? body.data : body) as Record<string, unknown>;
   const awb = pick(data, ['awb', 'awb_code', 'awb_number', 'awbno', 'waybill', 'tracking_number', 'AWB']);
-  const ref = pick(data, ['order_id', 'channel_order_id', 'order_number', 'reference', 'order_ref']);
-  const statusText = pick(data, ['current_status', 'shipment_status', 'status', 'current_status_body', 'event']);
-  const meaning = courierStatus(statusText);
-  const trackingUrl = pick(data, ['tracking_url', 'track_url']);
+  const ref = pick(data, ['channel_order_id', 'order_number', 'order_id', 'reference', 'order_ref']);
+  const status = pick(data, ['current_status', 'shipment_status', 'status', 'current_status_body', 'event']);
+  const provider: Courier | null = 'sr_order_id' in data || 'shipment_status_id' in data ? 'shiprocket' : 'awb_number' in data ? 'nimbuspost' : null;
 
-  let order: OrderRow | null = null;
-  if (awb) order = (db.prepare('SELECT * FROM orders WHERE awb = ? ORDER BY id DESC LIMIT 1').get(awb) as OrderRow | undefined) ?? null;
-  if (!order && ref) {
-    const clean = ref.replace(/^#/, '');
-    order = (db.prepare('SELECT * FROM orders WHERE number = ? ORDER BY id DESC LIMIT 1').get(clean) as OrderRow | undefined) ?? null;
-  }
-  let result = 'ignored';
+  const orderId = findShipmentOrder(db, { awb, ref, phone: pick(data, ['customer_phone', 'phone']) });
+  let result: string;
   try {
-    if (!order) result = 'no matching order';
-    else if (!meaning) result = `status not used: ${statusText ?? 'none'}`;
-    else if (order.stage === 'cancelled' || order.stage === 'delivered') result = `order already ${order.stage}`;
-    else {
-      if (order.stage === 'new' && meaning !== 'rto') {
-        shipOrder(db, order.id, { source: 'courier', courier: order.courier ?? undefined, awb: awb ?? undefined, tracking_url: trackingUrl ?? undefined });
-      } else if (awb && !order.awb) updateTracking(db, order.id, { awb, tracking_url: trackingUrl ?? undefined }, 'courier');
-      if (meaning === 'out_for_delivery') outForDelivery(db, order.id, 'courier');
-      if (meaning === 'delivered') deliverOrder(db, order.id, 'courier');
-      if (meaning === 'ndr' || meaning === 'rto') {
-        if (getOrderRow(db, order.id)!.stage === 'shipped') setException(db, order.id, meaning, statusText, 'courier');
-      }
-      result = meaning;
-    }
+    result = orderId
+      ? applyCourierUpdate(db, orderId, {
+          awb,
+          courier: provider,
+          courier_name: pick(data, ['courier_name', 'courier']),
+          tracking_url: pick(data, ['tracking_url', 'track_url']),
+          status,
+          at: null,
+        })
+      : 'no matching order';
   } catch (err) {
     result = `error: ${err instanceof Error ? err.message : String(err)}`;
   }
   db.prepare('INSERT INTO logistics_webhooks (received_at, body, order_id, result) VALUES (?, ?, ?, ?)').run(
     iso(),
     JSON.stringify(raw ?? null).slice(0, 4000),
-    order?.id ?? null,
+    orderId,
     result,
   );
   db.prepare('DELETE FROM logistics_webhooks WHERE id NOT IN (SELECT id FROM logistics_webhooks ORDER BY id DESC LIMIT 300)').run();
-  return { matched: !!order, result };
+  return { matched: !!orderId, result };
 }

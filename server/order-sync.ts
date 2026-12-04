@@ -231,7 +231,7 @@ export function httpWriter(cfg: WooConfig): WooWriter {
   };
 }
 
-const WOO_STATUS = { shipped: 'shipped', completed: 'completed', processing: 'processing', cancelled: 'cancelled' } as const;
+const WOO_STATUS = { shipped: 'shipped', completed: 'completed', processing: 'processing', cancelled: 'cancelled', note: null } as const;
 
 /** Sends queued changes to WooCommerce. Stops early if the key can't write. */
 export async function processWooOutbox(db: Db, write: WooWriter) {
@@ -254,7 +254,8 @@ export async function processWooOutbox(db: Db, write: WooWriter) {
           return sent;
         }
       }
-      const r = await write('PUT', `orders/${job.external_id}`, { status: WOO_STATUS[job.action] });
+      // A note-only job (tracking added later) doesn't change the store's status.
+      const r = WOO_STATUS[job.action] ? await write('PUT', `orders/${job.external_id}`, { status: WOO_STATUS[job.action] }) : { status: 200 };
       if (r.status === 401 || r.status === 403) {
         setSetting(db, 'woo_write_access', JSON.stringify({ state: 'denied', at: new Date().toISOString() }));
         fail('The WooCommerce key is read-only');

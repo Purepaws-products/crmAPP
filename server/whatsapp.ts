@@ -10,6 +10,7 @@ import express from 'express';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { normalizeIndianPhone } from '../shared/orders.ts';
+import { TRACKING_QUESTION, trackingReplyText } from './tracking.ts';
 import { CLOSED_STAGES, type Stage } from '../shared/domain.ts';
 import {
   WA_AUTOMATIONS,
@@ -719,6 +720,8 @@ export function handleWebhook(db: Db, body: any) {
           });
         } else if (START.test(text) && (existing.opted_out_at || existing.marketing_opted_out_at)) {
           upsertContact(db, phone, { opted_out_at: null, marketing_opted_out_at: null });
+        } else if (TRACKING_QUESTION.test(text) && automationOn(db, 'tracking_reply')) {
+          queueTrackingReply(db, phone, key);
         }
       }
     }
@@ -726,7 +729,18 @@ export function handleWebhook(db: Db, body: any) {
   return out;
 }
 
-export const waWebhookToken = (secret: string) => crypto.createHmac('sha256', secret).update('whatsapp-webhook').digest('base64url').slice(0, 32);
+/** Answers a question about an order with its status and tracking, at most once every 6 hours per customer. */
+function queueTrackingReply(db: Db, phone: string, key: string, now = new Date()) {
+  const recent = db
+    .prepare("SELECT 1 FROM notifications WHERE phone = ? AND event = 'tracking_reply' AND created_at >= ?")
+    .get(phone, iso(new Date(now.getTime() - 6 * HOUR)));
+  if (recent) return;
+  const body = trackingReplyText(db, phone, now);
+  if (!body) return;
+  enqueue(db, { event: 'tracking_reply', phone, idem: `track:${key}`, automation: 'tracking_reply', payload: textReply(phone, body) });
+}
+
+export const waWebhookToken =(secret: string) => crypto.createHmac('sha256', secret).update('whatsapp-webhook').digest('base64url').slice(0, 32);
 
 /** Mount before the app-wide JSON parser: it needs the raw body to check Meta's signature. */
 export function waWebhook(db: Db, secret: string, appSecret = process.env.WHATSAPP_APP_SECRET?.trim()) {

@@ -14,10 +14,13 @@ import {
   type OrderCard,
   type OrderChannel,
   type PaymentStatus,
+  type Courier,
 } from '../../shared/orders.ts';
 import { ApiError, useCreateOrder, useItems, useOrderAction, useShipPlan } from '../api.ts';
 import { fmtCurrency, fmtNumber, fmtQty, fmtRelative } from '../format.ts';
 import { Modal } from './Modal.tsx';
+import { SlipPhoto, type SlipReading } from './SlipPhoto.tsx';
+import { COURIER_COMPANIES } from '../../shared/shipping.ts';
 import { useToast } from './Toast.tsx';
 
 export function ChannelBadge({ channel }: { channel: OrderChannel }) {
@@ -107,9 +110,80 @@ export function OrderCardView({
         )}
         {o.stock_status === 'short' && <span className="badge stock-out">Shipped short</span>}
         {o.history_only && <span className="badge lost">Imported</span>}
+        {o.stage === 'shipped' && !o.awb && !o.history_only && <span className="badge stock-low" title="The customer gets shipping details once the AWB is added">Needs AWB</span>}
         <OrderClock o={o} />
       </div>
     </button>
+  );
+}
+
+// ---------- tracking fields ----------
+
+export interface TrackingValues {
+  courier: Courier;
+  courierName: string;
+  awb: string;
+  url: string;
+}
+
+export const trackingValues = (o: OrderCard): TrackingValues => ({
+  courier: o.courier ?? 'shiprocket',
+  courierName: o.courier_name ?? '',
+  awb: o.awb ?? '',
+  url: o.tracking_url ?? '',
+});
+
+/** Courier, AWB, link and the slip photo, shared by the ship form and Edit tracking. */
+export function TrackingFields({ order, v, set }: { order: OrderCard; v: TrackingValues; set: (patch: Partial<TrackingValues>) => void }) {
+  const onRead = (r: SlipReading) => {
+    const patch: Partial<TrackingValues> = {};
+    if (!v.awb.trim() && r.awbs[0]) patch.awb = r.awbs[0];
+    if (r.aggregator) patch.courier = r.aggregator;
+    else if (r.courier) patch.courier = 'other';
+    if (r.courier && !v.courierName.trim()) patch.courierName = r.courier;
+    set(patch);
+  };
+  return (
+    <div className="form-grid">
+      <div className="field full">
+        <span className="field-label">Sent with</span>
+        <div className="seg seg-wide" role="group" aria-label="Courier">
+          {COURIERS.map((c) => (
+            <button key={c} type="button" aria-pressed={v.courier === c} onClick={() => set({ courier: c })}>{COURIER_LABELS[c]}</button>
+          ))}
+        </div>
+      </div>
+      <label className="field full">
+        <span className="field-label">{v.courier === 'other' ? 'Courier name' : 'Delivery partner (optional)'}</span>
+        <input
+          className="input"
+          value={v.courierName}
+          onChange={(e) => set({ courierName: e.target.value })}
+          list="courier-companies"
+          placeholder="DTDC, Delhivery, India Post…"
+        />
+        <datalist id="courier-companies">
+          {COURIER_COMPANIES.map((c) => <option key={c.key} value={c.name} />)}
+        </datalist>
+      </label>
+      <label className="field">
+        <span className="field-label">AWB / tracking number</span>
+        <input className="input num" value={v.awb} onChange={(e) => set({ awb: e.target.value.toUpperCase() })} autoCapitalize="characters" />
+      </label>
+      <label className="field">
+        <span className="field-label">Tracking link (optional)</span>
+        <input className="input" type="url" value={v.url} onChange={(e) => set({ url: e.target.value })} placeholder="https://" />
+      </label>
+      <div className="field full">
+        <span className="field-label">Photo of the slip (optional)</span>
+        <SlipPhoto orderId={order.id} hasSlip={order.has_slip} onRead={onRead} onPickAwb={(awb) => set({ awb })} />
+        <p className="subtle" style={{ margin: 0 }}>
+          {v.awb.trim()
+            ? 'The customer gets the courier, tracking number and link on WhatsApp and email when you save.'
+            : 'Without a tracking number the customer isn’t told yet. They get the details as soon as you add it.'}
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -119,26 +193,23 @@ export function ShipModal({ order, onClose, thenDeliver = false }: { order: Orde
   const toast = useToast();
   const act = useOrderAction();
   const { data: plan } = useShipPlan(order.id);
-  const [courier, setCourier] = useState(order.courier ?? 'shiprocket');
-  const [courierName, setCourierName] = useState(order.courier_name ?? '');
-  const [awb, setAwb] = useState(order.awb ?? '');
-  const [url, setUrl] = useState(order.tracking_url ?? '');
+  const [v, setV] = useState(() => trackingValues(order));
   const [packing, setPacking] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (courier === 'other' && !courierName.trim()) return setError('Enter the courier name.');
+    if (v.courier === 'other' && !v.courierName.trim()) return setError('Enter the courier name.');
     try {
       await act.mutateAsync({
         id: order.id,
         action: 'ship',
         body: {
-          courier,
-          courier_name: courierName || null,
-          awb: awb || null,
-          tracking_url: url || null,
+          courier: v.courier,
+          courier_name: v.courierName.trim() || null,
+          awb: v.awb.trim() || null,
+          tracking_url: v.url.trim() || null,
           packing: plan?.packing.map((p) => ({ item_id: p.item_id, quantity: Number(packing[p.item_id] ?? p.quantity) || 0 })),
         },
       });
@@ -166,30 +237,7 @@ export function ShipModal({ order, onClose, thenDeliver = false }: { order: Orde
     >
       <form id="ship-form" onSubmit={submit} noValidate>
         {error && <div className="form-error" role="alert">{error}</div>}
-        <div className="form-grid">
-          <div className="field full">
-            <span className="field-label">Courier</span>
-            <div className="seg seg-wide" role="group" aria-label="Courier">
-              {COURIERS.map((c) => (
-                <button key={c} type="button" aria-pressed={courier === c} onClick={() => setCourier(c)}>{COURIER_LABELS[c]}</button>
-              ))}
-            </div>
-          </div>
-          {courier === 'other' && (
-            <label className="field full">
-              <span className="field-label">Courier name</span>
-              <input className="input" value={courierName} onChange={(e) => setCourierName(e.target.value)} placeholder="DTDC, India Post, Delhivery…" autoFocus />
-            </label>
-          )}
-          <label className="field">
-            <span className="field-label">AWB / tracking number</span>
-            <input className="input" value={awb} onChange={(e) => setAwb(e.target.value)} autoCapitalize="characters" />
-          </label>
-          <label className="field">
-            <span className="field-label">Tracking link</span>
-            <input className="input" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
-          </label>
-        </div>
+        <TrackingFields order={order} v={v} set={(p) => setV((x) => ({ ...x, ...p }))} />
 
         <h3 className="field-label" style={{ margin: '20px 0 8px' }}>Taken from stock</h3>
         {!plan ? (

@@ -2,7 +2,7 @@
 // Business-initiated WhatsApp messages must use a template approved by Meta. The texts below are what
 // to submit in the WhatsApp partner's dashboard; the {{n}} variables are filled in by the app.
 
-export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder'] as const;
+export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder', 'tracking_reply'] as const;
 export type WaAutomation = (typeof WA_AUTOMATIONS)[number];
 
 export type WaCategory = 'utility' | 'marketing';
@@ -108,6 +108,11 @@ export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; descripti
     description: 'Once per order, to customers who agreed to offers and haven’t ordered since',
     templates: ['kj_reorder_reminder'],
   },
+  tracking_reply: {
+    label: 'Tracking replies',
+    description: 'When a customer asks where their order is, reply with its status, courier, tracking number and link. At most once every 6 hours per customer',
+    templates: [],
+  },
 };
 
 export const WA_EVENT_LABELS: Record<string, string> = {
@@ -122,6 +127,7 @@ export const WA_EVENT_LABELS: Record<string, string> = {
   broadcast: 'Offer',
   reply: 'Reply',
   opt_out_reply: 'Opt-out confirmation',
+  tracking_reply: 'Tracking reply',
 };
 
 export type WaMessageStatus = 'logged' | 'queued' | 'skipped' | 'sent' | 'delivered' | 'read' | 'failed';

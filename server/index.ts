@@ -12,6 +12,8 @@ import { ensureCatalogue } from './inventory.ts';
 import { scheduleOrderJob } from './order-sync.ts';
 import { scheduleZohoSync, zohoConfigFromEnv } from './zoho.ts';
 import { httpTransport, scheduleWhatsApp, waConfigFromEnv } from './whatsapp.ts';
+import { scheduleOrderEmails } from './order-email.ts';
+import { scheduleShippingSync, shippingProvidersFromEnv } from './shipping-sync.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,6 +65,14 @@ const email = emailConfigFromEnv();
 if (email && auth.password) {
   scheduleWorkflows(db, email, resendSender(email), auth.secret, Math.max(5, Number(process.env.WORKFLOW_RUN_MINUTES) || 15));
   console.log(`Workflow emails enabled (sending as ${email.from}).`);
+}
+// Shipping emails to customers (shipped with tracking, out for delivery, failed delivery), every minute.
+if (email && auth.password) scheduleOrderEmails(db, email, resendSender(email), path.join(path.dirname(DEFAULT_DB_PATH), 'uploads'));
+// Shiprocket / Nimbuspost: AWBs and courier status every 15 minutes once their logins are set.
+const shipping = shippingProvidersFromEnv();
+if (shipping.length && auth.password) {
+  scheduleShippingSync(db, shipping, Math.max(5, Number(process.env.SHIPPING_SYNC_MINUTES) || 15));
+  console.log(`Shipping sync enabled (${shipping.map((p) => p.key).join(', ')}).`);
 }
 if (!auth.password) console.warn('APP_PASSWORD is not set: anyone who can reach this server can use the CRM.');
 

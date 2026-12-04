@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, KanbanSquare, List, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, KanbanSquare, List, Mail, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
 import {
   AUTO_DELIVER_HOURS,
   BOARD_STAGES,
   CHANNEL_LABELS,
-  COURIERS,
-  COURIER_LABELS,
   EXCEPTION_LABELS,
   ORDER_CHANNELS,
   ORDER_SCOPES,
@@ -17,20 +15,34 @@ import {
   inScope,
   isZoho,
   type OrderScope,
-  type Courier,
   type OrderCard,
   type OrderChannel,
   type OrderDetail,
+  type OrderEmailRecord,
   type OrderStage,
 } from '../../shared/orders.ts';
 import { WA_EVENT_LABELS, WA_STATUS_LABELS } from '../../shared/whatsapp.ts';
 import { WaConsentRow } from '../components/WaConsent.tsx';
-import { ApiError, useOrder, useOrderAction, useOrderList, useOrderSettings, useOrders, useSyncOrders, useZohoSync } from '../api.ts';
+import {
+  ApiError,
+  trackingPhotoUrl,
+  useOrder,
+  useOrderAction,
+  useOrderEmailsSwitch,
+  useOrderList,
+  useOrderSettings,
+  useOrders,
+  useShippingStatus,
+  useShippingSync,
+  useSyncOrders,
+  useZohoSync,
+} from '../api.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtQty, fmtRelative } from '../format.ts';
-import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, ZohoBadge, courierText } from '../components/OrderParts.tsx';
+import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, TrackingFields, ZohoBadge, courierText, trackingValues } from '../components/OrderParts.tsx';
 import { useOpenLead } from '../components/LeadDrawer.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
+import { Switch } from '../components/Switch.tsx';
 
 const STAGE_COLORS: Record<OrderStage, string> = {
   new: 'var(--red)',
@@ -624,6 +636,37 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                       )}
                     </dd>
                   </div>
+                  {o.carrier_status && o.stage !== 'new' && (
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <dt>Courier says</dt>
+                      <dd>{o.carrier_status}{o.carrier_status_at ? <span className="subtle"> · {fmtRelative(o.carrier_status_at)}</span> : null}</dd>
+                    </div>
+                  )}
+                  {o.tracking_page && (
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <dt>Customer’s tracking page</dt>
+                      <dd className="copy-row">
+                        <a href={o.tracking_page} target="_blank" rel="noreferrer noopener" className="truncate">{o.tracking_page.replace(/^https?:\/\//, '')}</a>
+                        <button
+                          className="icon-btn"
+                          aria-label="Copy tracking page link"
+                          onClick={() => navigator.clipboard.writeText(o.tracking_page!).then(() => toast('Link copied'), () => toast('Copy failed'))}
+                        >
+                          <Copy size={16} />
+                        </button>
+                      </dd>
+                    </div>
+                  )}
+                  {o.has_slip && (
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <dt>Slip</dt>
+                      <dd>
+                        <a href={trackingPhotoUrl(o.id, o.id)} target="_blank" rel="noreferrer" className="slip-thumb">
+                          <img src={trackingPhotoUrl(o.id, o.id)} alt="Courier slip" loading="lazy" />
+                        </a>
+                      </dd>
+                    </div>
+                  )}
                   <div><dt>Placed</dt><dd>{fmtDate(o.placed_at)}</dd></div>
                   {o.shipped_at && <div><dt>Shipped</dt><dd>{fmtDate(o.shipped_at)}</dd></div>}
                   {o.delivered_at && <div><dt>Delivered</dt><dd>{fmtDate(o.delivered_at)}{o.delivered_by === 'auto' ? ' (automatic)' : ''}</dd></div>}
@@ -631,6 +674,12 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                   {o.payment_method && !isZoho(o) && <div><dt>Paid with</dt><dd>{o.payment_method}</dd></div>}
                   {o.woo_status && <div><dt>Store status</dt><dd>{o.woo_status}{o.woo_pending > 0 ? ' · update pending' : ''}</dd></div>}
                 </dl>
+                {o.stage === 'shipped' && !o.awb && !o.history_only && (
+                  <p className="note-line" style={{ marginTop: 14 }}>
+                    Waiting for the tracking number. The customer gets the courier, AWB and tracking link on WhatsApp and email once it’s added.{' '}
+                    <button className="link-btn" onClick={() => setEditingTracking(true)}>Add tracking</button>
+                  </p>
+                )}
                 {o.notes && <p style={{ whiteSpace: 'pre-wrap', marginTop: 14 }}>{o.notes}</p>}
                 {o.lead_id && (
                   <button className="btn btn-sm" style={{ marginTop: 14 }} onClick={() => openLead(o.lead_id)}>
@@ -683,6 +732,29 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                   </ul>
                 )}
               </section>
+
+              {(o.emails.length > 0 || o.stage !== 'new') && !o.history_only && (
+                <section>
+                  <div className="section-title">Emails</div>
+                  {o.emails.length === 0 ? (
+                    <p className="subtle">None yet. An email with the shipping details is prepared once the order has a tracking number.</p>
+                  ) : (
+                    <ul className="timeline">
+                      {o.emails.map((e) => (
+                        <li key={e.id}>
+                          <span className="feed-icon"><Mail size={14} aria-hidden /></span>
+                          <div>
+                            <div className="feed-text">{ORDER_EMAIL_TEXT[e.event]}{e.to_email && <span className="subtle"> · {e.to_email}</span>}</div>
+                            <div className="t-time">
+                              {EMAIL_STATUS_TEXT[e.status]}{e.error && (e.status === 'skipped' || e.status === 'failed') ? `: ${e.error}` : ''} · {fmtRelative(e.sent_at ?? e.created_at)}
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
             </div>
           </>
         )}
@@ -758,20 +830,35 @@ function OrderActions({
   );
 }
 
+const ORDER_EMAIL_TEXT: Record<OrderEmailRecord['event'], string> = {
+  order_shipped: 'Shipping details',
+  out_for_delivery: 'Out for delivery',
+  ndr_alert: 'Delivery failed',
+};
+
+const EMAIL_STATUS_TEXT: Record<OrderEmailRecord['status'], string> = {
+  logged: 'Prepared, not sent (switch is off)',
+  queued: 'Sending',
+  skipped: 'Not sent',
+  sent: 'Sent',
+  failed: 'Failed',
+};
+
 function TrackingModal({ order, onClose }: { order: OrderCard; onClose: () => void }) {
   const act = useOrderAction();
   const toast = useToast();
-  const [courier, setCourier] = useState<Courier>(order.courier ?? 'shiprocket');
-  const [courierName, setCourierName] = useState(order.courier_name ?? '');
-  const [awb, setAwb] = useState(order.awb ?? '');
-  const [url, setUrl] = useState(order.tracking_url ?? '');
+  const [v, setV] = useState(() => trackingValues(order));
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     setError(null);
-    if (courier === 'other' && !courierName.trim()) return setError('Enter the courier name.');
+    if (v.courier === 'other' && !v.courierName.trim()) return setError('Enter the courier name.');
     try {
-      await act.mutateAsync({ id: order.id, action: 'tracking', body: { courier, courier_name: courierName || null, awb: awb || null, tracking_url: url || null } });
-      toast('Tracking updated');
+      await act.mutateAsync({
+        id: order.id,
+        action: 'tracking',
+        body: { courier: v.courier, courier_name: v.courierName.trim() || null, awb: v.awb.trim() || null, tracking_url: v.url.trim() || null },
+      });
+      toast(!order.awb && v.awb.trim() ? 'Tracking saved. Sending it to the customer' : 'Tracking updated');
       onClose();
     } catch (err) {
       setError(err instanceof ApiError ? (err.fieldErrors.tracking_url?.[0] ?? err.message) : 'Something went wrong. Please try again.');
@@ -789,28 +876,7 @@ function TrackingModal({ order, onClose }: { order: OrderCard; onClose: () => vo
       }
     >
       {error && <div className="form-error" role="alert">{error}</div>}
-      <div className="form-grid">
-        <div className="field full">
-          <span className="field-label">Courier</span>
-          <div className="seg seg-wide" role="group" aria-label="Courier">
-            {COURIERS.map((c) => <button key={c} type="button" aria-pressed={courier === c} onClick={() => setCourier(c)}>{COURIER_LABELS[c]}</button>)}
-          </div>
-        </div>
-        {courier === 'other' && (
-          <label className="field full">
-            <span className="field-label">Courier name</span>
-            <input className="input" value={courierName} onChange={(e) => setCourierName(e.target.value)} />
-          </label>
-        )}
-        <label className="field">
-          <span className="field-label">AWB / tracking number</span>
-          <input className="input" value={awb} onChange={(e) => setAwb(e.target.value)} />
-        </label>
-        <label className="field">
-          <span className="field-label">Tracking link</span>
-          <input className="input" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
-        </label>
-      </div>
+      <TrackingFields order={order} v={v} set={(p) => setV((x) => ({ ...x, ...p }))} />
     </Modal>
   );
 }
@@ -826,11 +892,12 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
         <div className="loading">Loading…</div>
       ) : (
         <div className="settings-list">
+          <ShippingSettings />
           <div>
             <div className="field-label">Courier tracking webhook</div>
             <p className="subtle">
-              Paste this into the webhook settings of Shiprocket, Nimbuspost or another courier panel. Shipped, out-for-delivery, delivered and failed-delivery updates then move orders here
-              automatically. Keep it private: anyone with the link can post tracking updates.
+              Paste this into the webhook settings of your Shiprocket and Nimbuspost accounts. AWBs, shipped, out-for-delivery, delivered and
+              failed-delivery updates then reach the app within seconds. Keep it private: anyone with the link can post tracking updates.
             </p>
             {s.webhook_url ? (
               <div className="copy-row">
@@ -899,5 +966,69 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
         </div>
       )}
     </Modal>
+  );
+}
+
+function ShippingSettings() {
+  const { data: s } = useShippingStatus();
+  const sync = useShippingSync();
+  const emails = useOrderEmailsSwitch();
+  const toast = useToast();
+  if (!s) return null;
+  const connected = s.providers.filter((p) => p.connected);
+  return (
+    <>
+      <div>
+        <div className="field-label">Shiprocket and Nimbuspost</div>
+        <ul className="provider-list">
+          {s.providers.map((p) => (
+            <li key={p.key}>
+              <span className={`dot ${p.connected ? (p.error ? 'dot-warn' : 'dot-ok') : 'dot-off'}`} aria-hidden />
+              <span className="provider-name">{p.name}</span>
+              <span className="subtle">
+                {p.connected ? (p.error ? p.error : 'Connected') : `Not connected. Set ${p.missing.join(' and ')} on the server`}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="subtle">
+          Every 15 minutes the app reads new shipments (Shiprocket), ships the matching orders with their AWB, courier and tracking link, and checks shipped orders until they are
+          delivered.
+          {s.last_sync &&
+            ` Last check ${fmtRelative(s.last_sync.at)}: ${s.last_sync.updated} order${s.last_sync.updated === 1 ? '' : 's'} updated${s.last_sync.unmatched ? `, ${s.last_sync.unmatched} shipment${s.last_sync.unmatched === 1 ? '' : 's'} not matched to an order` : ''}.`}
+          {s.awaiting_awb > 0 && ` ${s.awaiting_awb} shipped order${s.awaiting_awb === 1 ? ' is' : 's are'} waiting for an AWB.`}
+        </p>
+        {connected.length > 0 && (
+          <button
+            className="btn btn-sm"
+            disabled={sync.isPending}
+            onClick={() =>
+              sync.mutate(undefined, {
+                onSuccess: (r) => toast(r.errors.length ? r.errors[0] : `Checked: ${r.updated} order${r.updated === 1 ? '' : 's'} updated`),
+                onError: (e) => toast(e.message),
+              })
+            }
+          >
+            <RefreshCw aria-hidden className={sync.isPending ? 'spin' : undefined} /> {sync.isPending ? 'Checking…' : 'Check now'}
+          </button>
+        )}
+      </div>
+      <div className="setting-switch">
+        <div>
+          <div className="field-label">Shipping emails to customers</div>
+          <p className="subtle">
+            {s.emails.configured
+              ? `Courier, tracking number, tracking link and slip photo when an order ships, plus out-for-delivery and failed-delivery emails. ${s.emails.sent_today} of ${s.emails.daily_cap} emails used in the last 24 hours (shared with workflow emails).`
+              : 'Connect Resend on the server to send shipping emails.'}
+          </p>
+        </div>
+        <Switch
+          on={s.emails.on}
+          label="Shipping emails to customers"
+          disabled={emails.isPending || (!s.emails.on && !s.emails.configured)}
+          onChange={(on) => emails.mutate(on, { onSuccess: () => toast(`Shipping emails ${on ? 'on' : 'off'}`), onError: (e) => toast(e.message) })}
+        />
+      </div>
+    </>
   );
 }

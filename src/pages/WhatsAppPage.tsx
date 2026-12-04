@@ -17,6 +17,7 @@ import {
   useWaTest,
 } from '../api.ts';
 import { fmtDate, fmtNumber, fmtRelative } from '../format.ts';
+import { Switch } from '../components/Switch.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { WaTabs } from './WhatsAppInbox.tsx';
@@ -195,16 +196,6 @@ function Setup({ s }: { s: WaStatus }) {
         </li>
       </ol>
     </section>
-  );
-}
-
-function Switch({ on, disabled, label, onChange }: { on: boolean; disabled?: boolean; label: string; onChange: (on: boolean) => void }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} className="switch" disabled={disabled} onClick={() => onChange(!on)}>
-      <span className="switch-track">
-        <span className="switch-thumb" />
-      </span>
-    </button>
   );
 }
 

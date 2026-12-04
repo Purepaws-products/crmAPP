@@ -61,6 +61,8 @@ export interface OutgoingEmail {
   headers?: Record<string, string>;
   /** Resend drops a repeat of the same key within 24 hours, so a retry can never send twice. */
   idempotencyKey?: string;
+  /** Files to attach; content is base64. */
+  attachments?: { filename: string; content: string }[];
 }
 
 export class SendError extends Error {
@@ -95,6 +97,7 @@ export function resendSender(cfg: Pick<EmailConfig, 'apiKey' | 'from' | 'replyTo
           html: msg.html,
           text: msg.text,
           headers: msg.headers,
+          ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
           ...(cfg.replyTo ? { reply_to: cfg.replyTo } : {}),
         }),
         signal: AbortSignal.timeout(20_000),
