@@ -304,7 +304,10 @@ export function homeStats(db: Db): HomeStats {
 export function logisticsWebhook(db: Db, secret: string) {
   const r = express.Router();
   const expected = Buffer.from(webhookToken(secret));
-  r.post('/:token', express.json({ limit: '100kb' }), express.urlencoded({ extended: false, limit: '100kb' }), (req, res) => {
+  const keepRaw = (req: express.Request, _res: unknown, buf: Buffer) => {
+    (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+  };
+  r.post('/:token', express.json({ limit: '100kb', verify: keepRaw }), express.urlencoded({ extended: false, limit: '100kb', verify: keepRaw }), (req, res) => {
     const got = Buffer.from(String(req.params.token));
     if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) {
       res.status(404).json({ error: 'Not found' });
@@ -316,9 +319,35 @@ export function logisticsWebhook(db: Db, secret: string) {
         .filter(([k]) => !/^(cookie|authorization|x-forwarded-|x-real-ip|cf-|true-client-ip)/i.test(k))
         .map(([k, v]) => [k, String(v).slice(0, 300)]),
     );
+    const raw = (req as express.Request & { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
+    headers['x-app-signature-check'] = nimbusSignature(raw, req.headers['x-nimbus-signature'], process.env.NIMBUSPOST_WEBHOOK_SECRET);
     const out = handleLogisticsWebhook(db, req.body, headers);
     // Couriers retry on errors, so always answer 200 once the token is right.
     res.json({ ok: true, ...out });
   });
   return r;
+}
+
+/**
+ * Checks Nimbuspost's x-nimbus-signature against the webhook signing secret. Their format isn't
+ * published, so the usual HMAC-SHA256 forms are tried and the one that matches is recorded.
+ */
+export function nimbusSignature(raw: Buffer, header: string | string[] | undefined, secret: string | undefined): string {
+  const sig = (Array.isArray(header) ? header[0] : header)?.trim();
+  if (!sig) return 'none';
+  if (!secret) return 'unchecked: no secret set';
+  const mac = crypto.createHmac('sha256', secret).update(raw);
+  const digest = mac.digest();
+  const given = sig.replace(/^sha256=/i, '');
+  const forms: [string, string][] = [
+    ['hex', digest.toString('hex')],
+    ['base64', digest.toString('base64')],
+    ['base64url', digest.toString('base64url')],
+  ];
+  for (const [name, want] of forms) {
+    const a = Buffer.from(given);
+    const b = Buffer.from(want);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return `valid (${name})`;
+  }
+  return `no match (signature ${given.length} chars, ${/^[0-9a-f]+$/i.test(given) ? 'hex' : 'other'})`;
 }

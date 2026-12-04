@@ -176,6 +176,9 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   app.set('trust proxy', 1); // behind Hostinger's proxy: needed for secure cookies and client IPs
   // WhatsApp delivery statuses and replies. Before the JSON parser: it reads the raw body itself.
   app.use('/hooks/wa', waWebhook(db, auth.secret));
+  // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
+  // Before the JSON parser: it keeps the raw body to check Nimbuspost's signature.
+  app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
   app.use(express.json({ limit: '200kb' }));
 
   // Public unsubscribe page, linked from every workflow email. GET only shows a confirmation so that
@@ -194,8 +197,6 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     res.type('html').send(unsubscribePage('done', ''));
   });
 
-  // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
-  app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
 
   // Customers' tracking pages (/t/<code>): public, private by their random code.
   const uploadsDir = opts.uploadsDir ?? (opts.dbFile && opts.dbFile !== ':memory:' ? path.join(path.dirname(opts.dbFile), 'uploads') : null);

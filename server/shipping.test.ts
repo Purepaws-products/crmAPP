@@ -417,3 +417,15 @@ describe('courier webhook log', () => {
     }
   });
 });
+
+describe('Nimbuspost signature', () => {
+  test('recognises an HMAC-SHA256 of the raw body, in hex or base64', async () => {
+    const { nimbusSignature } = await import('./order-routes.ts');
+    const raw = Buffer.from('{"awb_number":"1"}');
+    const mac = crypto.createHmac('sha256', 's3cret').update(raw).digest();
+    assert.equal(nimbusSignature(raw, mac.toString('hex'), 's3cret'), 'valid (hex)');
+    assert.equal(nimbusSignature(raw, `sha256=${mac.toString('base64')}`, 's3cret'), 'valid (base64)');
+    assert.match(nimbusSignature(raw, 'deadbeef', 's3cret'), /^no match/);
+    assert.equal(nimbusSignature(raw, undefined, 's3cret'), 'none');
+  });
+});

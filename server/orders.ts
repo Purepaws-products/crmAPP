@@ -893,6 +893,21 @@ export function recentWebhooks(db: Db, limit = 20) {
       result: w.result,
       header_names: legacy ? [] : Object.keys(parsed.headers ?? {}),
       fields: keysOf(legacy ? parsed : parsed.body).slice(0, 60),
+      // Non-personal values, and the shape of references (digits shown as 9).
+      safe: (() => {
+        const b = (legacy ? parsed : parsed.body) as Record<string, unknown> | null;
+        const shape = (v: unknown) => (v == null ? null : String(v).replace(/[0-9]/g, '9').replace(/[a-z]/g, 'a').replace(/[A-Z]/g, 'A').slice(0, 30));
+        const h = parsed.headers ?? {};
+        return {
+          event: h['x-nimbus-event'] ?? null,
+          signature: h['x-app-signature-check'] ?? null,
+          status: b && typeof b === 'object' ? (b.status ?? null) : null,
+          status_code: b && typeof b === 'object' ? (b.status_code ?? null) : null,
+          order_number: b && typeof b === 'object' ? shape(b.order_number) : null,
+          order_id: b && typeof b === 'object' ? shape(b.order_id) : null,
+          awb: b && typeof b === 'object' ? shape(b.awb_number ?? b.awb) : null,
+        };
+      })(),
     };
   });
 }
