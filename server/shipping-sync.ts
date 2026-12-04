@@ -87,7 +87,9 @@ async function call(base: string, path: string, init: RequestInit & { token?: st
     body = null;
   }
   if (!res.ok) {
-    const msg = str(body, 'message', 'error') ?? `HTTP ${res.status}`;
+    // A page instead of JSON usually means a firewall in front of the API, not wrong details.
+    const page = body ? null : text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const msg = str(body, 'message', 'error') ?? `HTTP ${res.status}${page ? ` (${page})` : ''}`;
     throw new ShippingError(msg, res.status === 401 || res.status === 403);
   }
   return body;
@@ -224,10 +226,15 @@ const PROVIDERS = [
   { key: 'nimbuspost', name: 'Nimbuspost', env: ['NIMBUSPOST_EMAIL', 'NIMBUSPOST_PASSWORD'], make: nimbuspostProvider },
 ] as const;
 
+/** A setting's value; "base64:..." is decoded, for passwords with characters a .env file would mangle (#, $, quotes). */
+export function envValue(key: string): string | null {
+  const v = process.env[key]?.trim();
+  if (!v) return null;
+  return v.startsWith('base64:') ? Buffer.from(v.slice(7), 'base64').toString('utf8') : v;
+}
+
 export function shippingProvidersFromEnv(): ShippingProvider[] {
-  return PROVIDERS.filter((p) => p.env.every((k) => process.env[k]?.trim())).map((p) =>
-    p.make(process.env[p.env[0]]!.trim(), process.env[p.env[1]]!.trim()),
-  );
+  return PROVIDERS.filter((p) => p.env.every((k) => envValue(k))).map((p) => p.make(envValue(p.env[0])!, envValue(p.env[1])!));
 }
 
 // ---------- the job ----------

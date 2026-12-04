@@ -310,3 +310,14 @@ describe('WhatsApp tracking replies', () => {
     assert.match(trackingReplyText(db, '+919847066666')!, /Being packed/);
   });
 });
+
+describe('settings', () => {
+  test('base64: values are decoded', async () => {
+    const { envValue } = await import('./shipping-sync.ts');
+    process.env.KJ_TEST_SECRET = `base64:${Buffer.from('a#b$c&d').toString('base64')}`;
+    assert.equal(envValue('KJ_TEST_SECRET'), 'a#b$c&d');
+    process.env.KJ_TEST_SECRET = 'plain';
+    assert.equal(envValue('KJ_TEST_SECRET'), 'plain');
+    delete process.env.KJ_TEST_SECRET;
+  });
+});
