@@ -163,6 +163,8 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
       },
       webhook_url: WEBHOOK_URL,
       awaiting_awb: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'shipped' AND awb IS NULL AND history_only = 0"),
+      store_last_awb_at:
+        (db.prepare("SELECT MAX(created_at) AS at FROM order_events WHERE source = 'woocommerce' AND kind IN ('shipped', 'tracking') AND note LIKE '%AWB%'").get() as { at: string | null }).at,
     };
     res.json(status);
   });

@@ -979,26 +979,26 @@ function ShippingSettings() {
   return (
     <>
       <div>
-        <div className="field-label">Shiprocket and Nimbuspost</div>
-        <ul className="provider-list">
-          {s.providers.map((p) => (
-            <li key={p.key}>
-              <span className={`dot ${p.connected ? (p.error ? 'dot-warn' : 'dot-ok') : 'dot-off'}`} aria-hidden />
-              <span className="provider-name">{p.name}</span>
-              <span className="subtle">
-                {p.connected ? (p.error ? p.error : 'Connected') : `Not connected. Set ${p.missing.join(' and ')} on the server`}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <div className="field-label">Tracking from the store</div>
         <p className="subtle">
-          Every 15 minutes the app reads new shipments (Shiprocket), ships the matching orders with their AWB, courier and tracking link, and checks shipped orders until they are
-          delivered.
-          {s.last_sync &&
-            ` Last check ${fmtRelative(s.last_sync.at)}: ${s.last_sync.updated} order${s.last_sync.updated === 1 ? '' : 's'} updated${s.last_sync.unmatched ? `, ${s.last_sync.unmatched} shipment${s.last_sync.unmatched === 1 ? '' : 's'} not matched to an order` : ''}.`}
-          {s.awaiting_awb > 0 && ` ${s.awaiting_awb} shipped order${s.awaiting_awb === 1 ? ' is' : 's are'} waiting for an AWB.`}
+          AWBs, courier names and delivery updates come from the store’s Shipment Tracker plugin, checked every 10 minutes. When an AWB arrives the customer gets the
+          shipping details; out for delivery, delivered and failed delivery move the order on.{' '}
+          {s.store_last_awb_at ? `Last AWB from the store ${fmtRelative(s.store_last_awb_at)}.` : 'No AWB has come from the store since the app started.'}
+          {s.awaiting_awb > 0 && ` ${s.awaiting_awb} shipped order${s.awaiting_awb === 1 ? ' is' : 's are'} waiting for an AWB: add it with Edit tracking, or check the plugin’s Nimbuspost settings.`}
         </p>
-        {connected.length > 0 && (
+      </div>
+      {connected.length > 0 && (
+        <div>
+          <div className="field-label">Direct connections</div>
+          <ul className="provider-list">
+            {connected.map((p) => (
+              <li key={p.key}>
+                <span className={`dot ${p.error ? 'dot-warn' : 'dot-ok'}`} aria-hidden />
+                <span className="provider-name">{p.name}</span>
+                <span className="subtle">{p.error ?? 'Connected'}</span>
+              </li>
+            ))}
+          </ul>
           <button
             className="btn btn-sm"
             disabled={sync.isPending}
@@ -1011,8 +1011,8 @@ function ShippingSettings() {
           >
             <RefreshCw aria-hidden className={sync.isPending ? 'spin' : undefined} /> {sync.isPending ? 'Checking…' : 'Check now'}
           </button>
-        )}
-      </div>
+        </div>
+      )}
       <div className="setting-switch">
         <div>
           <div className="field-label">Shipping emails to customers</div>

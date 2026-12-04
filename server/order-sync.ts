@@ -6,6 +6,7 @@
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { getItemBySku } from './inventory.ts';
 import {
+  applyCourierUpdate,
   autoDeliver,
   cancelOrder,
   confirmPayment,
@@ -16,7 +17,6 @@ import {
   logEvent,
   queueNotification,
   shipOrder,
-  updateTracking,
 } from './orders.ts';
 import { fetchAll, httpFetcher, type Fetcher, type WooConfig } from './woocommerce.ts';
 import type { Courier, OrderStage, PaymentStatus } from '../shared/orders.ts';
@@ -102,6 +102,10 @@ export function wooTracking(o: WooOrderFull): Tracking {
   };
 }
 
+/** Whether the plugin's tracking says something the order doesn't have yet. */
+const trackingChanged = (cur: { awb: string | null; tracking_url: string | null; courier_name: string | null; carrier_status: string | null }, t: Tracking) =>
+  (!!t.awb && !cur.awb) || (!!t.tracking_url && !cur.tracking_url) || (!!t.courier_name && !cur.courier_name) || (!!t.status && t.status !== cur.carrier_status);
+
 /** Upserts pipeline orders from WooCommerce orders. Returns how many orders changed. */
 export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()) {
   const live = new Date(goLive(db, now)).getTime();
@@ -176,6 +180,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
           if (wooPayment(o) !== 'pending') queueNotification(db, id, 'order_confirmed');
           // An order that is already further along in the store follows it.
           if (target === 'shipped' || target === 'delivered') shipOrder(db, id, { source: 'woocommerce', ...tracking });
+          if (tracking.status && target !== 'delivered' && target !== 'cancelled') applyCourierUpdate(db, id, { ...tracking, at: gmt(o.date_modified_gmt) }, now, 'woocommerce');
           if (target === 'delivered') deliverOrder(db, id, 'woocommerce');
           if (target === 'cancelled') cancelOrder(db, id, `Store status: ${o.status}`, 'woocommerce');
           return;
@@ -193,8 +198,12 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
         if (cur.stage === 'new' && (target === 'shipped' || target === 'delivered')) {
           shipOrder(db, cur.id, { source: 'woocommerce', ...tracking });
           changed++;
-        } else if (cur.stage === 'shipped' && tracking.awb && !cur.awb) {
-          updateTracking(db, cur.id, tracking, 'woocommerce');
+        }
+        // The Shipment Tracker plugin's AWB and courier status: fills in tracking (which tells the
+        // customer), and moves the order on for out for delivery, delivered, NDR and RTO.
+        if ((tracking.awb || tracking.status) && trackingChanged(cur, tracking)) {
+          applyCourierUpdate(db, cur.id, { ...tracking, at: gmt(o.date_modified_gmt) }, now, 'woocommerce');
+          changed++;
         }
         const after = getOrderRow(db, cur.id)!;
         if (after.stage === 'shipped' && target === 'delivered') {
@@ -306,6 +315,22 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
         );
         importWooOrders(db, recent, now);
         setSetting(db, 'woo_orders_since', now.toISOString());
+        // Tracking plugins can save an AWB without changing the order's modified date, so shipped
+        // orders from the last 3 weeks are re-read until they have an AWB and are delivered.
+        const open = (
+          db
+            .prepare(
+              `SELECT external_id FROM orders WHERE external_source = 'woocommerce' AND history_only = 0 AND stage = 'shipped'
+               AND shipped_at >= ? AND external_id IS NOT NULL ORDER BY shipped_at DESC LIMIT 100`,
+            )
+            .all(new Date(now.getTime() - 21 * 86_400_000).toISOString()) as { external_id: number }[]
+        )
+          .map((r) => r.external_id)
+          .filter((id) => !recent.some((o) => o.id === id));
+        if (open.length) {
+          const again = await fetchAll<WooOrderFull>(fetcher ?? httpFetcher(cfg), `orders?include=${open.join(',')}`);
+          importWooOrders(db, again, now);
+        }
       }
       await processWooOutbox(db, writer ?? httpWriter(cfg));
     }

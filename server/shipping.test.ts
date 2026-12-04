@@ -321,3 +321,70 @@ describe('settings', () => {
     delete process.env.KJ_TEST_SECRET;
   });
 });
+
+describe('tracking from the store (Shipment Tracker plugin)', async () => {
+  const { importWooOrders } = await import('./order-sync.ts');
+  let wooId = 5000;
+  const wooOrder = (status: string, tracking: Record<string, unknown> | null, over: Record<string, unknown> = {}) => ({
+    id: wooId,
+    number: String(wooId),
+    status,
+    currency: 'INR',
+    total: '600',
+    date_created_gmt: new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 19),
+    date_modified_gmt: new Date().toISOString().slice(0, 19),
+    payment_method: 'razorpay',
+    payment_method_title: 'Razorpay',
+    billing: { first_name: 'Asha', last_name: 'Test', email: 'asha@example.com', phone: '98470 77777', city: 'Kochi' },
+    shipping: {},
+    line_items: [{ sku: 'SBB', name: 'Sweet BBQ Beef Jerky', quantity: 1, price: 600, total: '600' }],
+    meta_data: [
+      { key: '_bt_shipping_provider', value: 'nimbuspost' },
+      ...(tracking ? [{ key: '_bt_shipment_tracking', value: { shipping_provider: 'nimbuspost', awb: null, current_status: 'new', courier_name: null, tracking_url: null, ...tracking } }] : []),
+    ],
+    ...over,
+  });
+
+  test('AWB, courier and status from the plugin ship, announce and deliver the order', () => {
+    const db = setup();
+    const id = wooId++;
+    const at = (o: any) => ({ ...o, id, number: String(id) });
+    importWooOrders(db, [at(wooOrder('processing', null))] as any);
+    const orderId = (db.prepare('SELECT id FROM orders WHERE external_id = ?').get(id) as { id: number }).id;
+    assert.equal(getOrder(db, orderId)!.stage, 'new');
+
+    // Shipped in the store by hand: no AWB yet, so the customer isn't told.
+    importWooOrders(db, [at(wooOrder('shipped', null))] as any);
+    assert.equal(getOrder(db, orderId)!.stage, 'shipped');
+    assert.ok(!waEvents(db, orderId).includes('order_shipped'));
+
+    // The plugin gets the AWB from Nimbuspost.
+    importWooOrders(db, [at(wooOrder('shipped', { awb: '361234567890', courier_name: 'Amazon Shipping Surface 1kg', current_status: 'in-transit' }))] as any);
+    let d = getOrder(db, orderId)!;
+    assert.equal(d.awb, '361234567890');
+    assert.equal(d.courier, 'nimbuspost');
+    assert.equal(d.courier_name, 'Amazon Shipping Surface 1kg');
+    assert.equal(d.carrier_status, 'in-transit');
+    assert.equal(waEvents(db, orderId).filter((e) => e === 'order_shipped').length, 1);
+    const woo = db.prepare('SELECT COUNT(*) AS n FROM woo_outbox WHERE order_id = ?').get(orderId) as { n: number };
+    assert.equal(woo.n, 0, 'nothing written back: the store already has it');
+
+    importWooOrders(db, [at(wooOrder('shipped', { awb: '361234567890', courier_name: 'Amazon Shipping Surface 1kg', current_status: 'out-for-delivery' }))] as any);
+    assert.ok(waEvents(db, orderId).includes('out_for_delivery'));
+    importWooOrders(db, [at(wooOrder('shipped', { awb: '361234567890', current_status: 'delivered' }))] as any);
+    d = getOrder(db, orderId)!;
+    assert.equal(d.stage, 'delivered');
+    assert.equal(d.delivered_by, 'woocommerce');
+  });
+
+  test('a failed delivery reported by the plugin flags NDR', () => {
+    const db = setup();
+    const id = wooId++;
+    importWooOrders(db, [{ ...wooOrder('processing', null), id, number: String(id) }] as any);
+    importWooOrders(db, [{ ...wooOrder('shipped', { awb: 'NP1000', current_status: 'ndr' }), id, number: String(id) }] as any);
+    const orderId = (db.prepare('SELECT id FROM orders WHERE external_id = ?').get(id) as { id: number }).id;
+    const d = getOrder(db, orderId)!;
+    assert.equal(d.stage, 'shipped');
+    assert.equal(d.exception, 'ndr');
+  });
+});

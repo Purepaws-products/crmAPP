@@ -21,7 +21,8 @@ export const COURIER_COMPANIES: CourierCompany[] = [
   { key: 'ekart', name: 'Ekart', site: 'https://ekartlogistics.com', words: ['ekart'] },
   { key: 'xpressbees', name: 'Xpressbees', site: 'https://www.xpressbees.com', words: ['xpressbees', 'xpress bees'] },
   { key: 'shadowfax', name: 'Shadowfax', site: 'https://www.shadowfax.in', words: ['shadowfax'] },
-  { key: 'ecom', name: 'Ecom Express', site: 'https://ecomexpress.in', words: ['ecom express', 'ecomexpress'] },
+  { key: 'amazon', name: 'Amazon Shipping', site: 'https://track.amazon.in', words: ['amazon'] },
+  { key: 'ecom',name: 'Ecom Express', site: 'https://ecomexpress.in', words: ['ecom express', 'ecomexpress'] },
 ];
 
 export const courierByName = (name: string | null | undefined) => {
@@ -93,4 +94,6 @@ export interface ShippingStatus {
   webhook_url: string | null;
   /** Shipped orders still waiting for their AWB. */
   awaiting_awb: number;
+  /** When the store (Shipment Tracker plugin) last sent an AWB. */
+  store_last_awb_at: string | null;
 }

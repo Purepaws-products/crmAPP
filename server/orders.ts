@@ -795,7 +795,7 @@ export interface CourierUpdate {
  * an AWB, fills in missing tracking details (never overwriting what the team typed), and moves it
  * on for out-for-delivery, delivered, failed delivery and return. Returns what happened.
  */
-export function applyCourierUpdate(db: Db, orderId: number, u: CourierUpdate, now = new Date()): string {
+export function applyCourierUpdate(db: Db, orderId: number, u: CourierUpdate, now = new Date(), source: EventSource = 'courier'): string {
   const o = getOrderRow(db, orderId);
   if (!o) return 'no matching order';
   const status = u.status?.trim().slice(0, 120) || null;
@@ -824,19 +824,19 @@ export function applyCourierUpdate(db: Db, orderId: number, u: CourierUpdate, no
   quietShipping = meaning === 'delivered';
   try {
     if (o.stage === 'new') {
-      shipOrder(db, orderId, { ...patch, source: 'courier' });
+      shipOrder(db, orderId, { ...patch, source });
       done.push('shipped');
     } else if (Object.values(patch).some(Boolean)) {
-      updateTracking(db, orderId, patch, 'courier');
+      updateTracking(db, orderId, patch, source);
       done.push('tracking');
     }
   } finally {
     quietShipping = false;
   }
-  if (meaning === 'out_for_delivery') outForDelivery(db, orderId, 'courier');
-  if (meaning === 'delivered') deliverOrder(db, orderId, 'courier');
+  if (meaning === 'out_for_delivery') outForDelivery(db, orderId, source);
+  if (meaning === 'delivered') deliverOrder(db, orderId, source);
   if (meaning === 'ndr' || meaning === 'rto') {
-    if (getOrderRow(db, orderId)!.stage === 'shipped') setException(db, orderId, meaning, status, 'courier');
+    if (getOrderRow(db, orderId)!.stage === 'shipped') setException(db, orderId, meaning, status, source);
   }
   if (meaning && meaning !== 'shipped') done.push(meaning);
   return done.join(', ') || (status ? `no change: ${status}` : 'no change');
