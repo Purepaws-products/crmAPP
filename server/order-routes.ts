@@ -12,6 +12,7 @@ import {
   getOrder,
   goLive,
   handleLogisticsWebhook,
+  recentWebhooks,
   listOrders,
   moveOrder,
   setException,
@@ -163,10 +164,20 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
       },
       webhook_url: WEBHOOK_URL,
       awaiting_awb: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'shipped' AND awb IS NULL AND history_only = 0"),
+      last_webhook: (() => {
+        const w = db.prepare('SELECT received_at AS at, result, order_id FROM logistics_webhooks ORDER BY id DESC LIMIT 1').get() as
+          | { at: string; result: string; order_id: number | null }
+          | undefined;
+        return w ? { at: w.at, result: w.result, matched: w.order_id != null } : null;
+      })(),
       store_last_awb_at:
         (db.prepare("SELECT MAX(created_at) AS at FROM order_events WHERE source = 'woocommerce' AND kind IN ('shipped', 'tracking') AND note LIKE '%AWB%'").get() as { at: string | null }).at,
     };
     res.json(status);
+  });
+
+  r.get('/shipping/webhooks', (_req, res) => {
+    res.json(recentWebhooks(db));
   });
 
   r.post('/shipping/sync', async (_req, res) => {
@@ -299,7 +310,13 @@ export function logisticsWebhook(db: Db, secret: string) {
       res.status(404).json({ error: 'Not found' });
       return;
     }
-    const out = handleLogisticsWebhook(db, req.body);
+    // Kept with the update so a signature scheme can be checked later. Never cookies or credentials.
+    const headers = Object.fromEntries(
+      Object.entries(req.headers)
+        .filter(([k]) => !/^(cookie|authorization|x-forwarded-|x-real-ip|cf-|true-client-ip)/i.test(k))
+        .map(([k, v]) => [k, String(v).slice(0, 300)]),
+    );
+    const out = handleLogisticsWebhook(db, req.body, headers);
     // Couriers retry on errors, so always answer 200 once the token is right.
     res.json({ ok: true, ...out });
   });

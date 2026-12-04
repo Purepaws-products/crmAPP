@@ -896,9 +896,10 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           <div>
             <div className="field-label">Courier tracking webhook</div>
             <p className="subtle">
-              Paste this into the webhook settings of your Shiprocket and Nimbuspost accounts. AWBs, shipped, out-for-delivery, delivered and
-              failed-delivery updates then reach the app within seconds. Keep it private: anyone with the link can post tracking updates.
+              Paste this into Nimbuspost’s webhook settings (and any other courier panel that offers webhooks). New AWBs, out-for-delivery, delivered and
+              failed-delivery updates then reach the app within seconds, and the customer is told. Keep it private: anyone with the link can post tracking updates.
             </p>
+            <WebhookLast />
             {s.webhook_url ? (
               <div className="copy-row">
                 <code className="num">{s.webhook_url}</code>
@@ -1030,5 +1031,17 @@ function ShippingSettings() {
         />
       </div>
     </>
+  );
+}
+
+function WebhookLast() {
+  const { data: s } = useShippingStatus();
+  if (!s) return null;
+  return (
+    <p className="subtle" style={{ marginTop: 8 }}>
+      {s.last_webhook
+        ? `Last update received ${fmtRelative(s.last_webhook.at)}: ${s.last_webhook.matched ? s.last_webhook.result : 'no matching order'}.`
+        : 'No updates received yet.'}
+    </p>
   );
 }

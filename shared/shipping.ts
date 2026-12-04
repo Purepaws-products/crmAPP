@@ -96,4 +96,6 @@ export interface ShippingStatus {
   awaiting_awb: number;
   /** When the store (Shipment Tracker plugin) last sent an AWB. */
   store_last_awb_at: string | null;
+  /** The last courier webhook received. */
+  last_webhook: { at: string; result: string; matched: boolean } | null;
 }

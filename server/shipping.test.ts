@@ -388,3 +388,32 @@ describe('tracking from the store (Shipment Tracker plugin)', async () => {
     assert.equal(d.exception, 'ndr');
   });
 });
+
+describe('courier webhook log', () => {
+  test('keeps header names and field names, never cookies or values', async () => {
+    const db = setup();
+    const secret = 'test-secret';
+    const server = createApp(db, { auth: { secret }, shipping: [] }).listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const o = newOrder(db);
+      await fetch(`${base}/hooks/logistics/${webhookToken(secret)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-np-signature': 'abc123', cookie: 'session=zzz' },
+        body: JSON.stringify({ awb_number: 'NPW1', order_number: o.number, status: 'in transit', customer: { phone: '9847012345' } }),
+      });
+      const { recentWebhooks } = await import('./orders.ts');
+      const [w] = recentWebhooks(db);
+      assert.equal(w.matched, true);
+      assert.ok(w.header_names.includes('x-np-signature'));
+      assert.ok(!w.header_names.includes('cookie'));
+      assert.deepEqual(w.fields, ['awb_number', 'order_number', 'status', 'customer', 'customer.phone']);
+      assert.ok(!JSON.stringify(w).includes('9847012345'));
+      assert.equal(getOrder(db, o.id)!.courier, 'nimbuspost');
+      assert.equal(getOrder(db, o.id)!.awb, 'NPW1');
+    } finally {
+      server.close();
+    }
+  });
+});

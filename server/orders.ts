@@ -868,8 +868,37 @@ export function findShipmentOrder(db: Db, m: { awb?: string | null; ref?: string
   return null;
 }
 
+/** Recent courier webhooks without their contents: field names only, to check formats without customer details. */
+export function recentWebhooks(db: Db, limit = 20) {
+  const keysOf = (v: unknown): string[] =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => (x && typeof x === 'object' && !Array.isArray(x) ? [k, ...keysOf(x).map((c) => `${k}.${c}`)] : [k]))
+      : [];
+  return (db.prepare('SELECT received_at, body, order_id, result FROM logistics_webhooks ORDER BY id DESC LIMIT ?').all(limit) as {
+    received_at: string;
+    body: string;
+    order_id: number | null;
+    result: string;
+  }[]).map((w) => {
+    let parsed: { headers?: Record<string, string>; body?: unknown } = {};
+    try {
+      parsed = JSON.parse(w.body);
+    } catch {
+      parsed = {};
+    }
+    const legacy = !parsed || typeof parsed !== 'object' || !('headers' in parsed);
+    return {
+      received_at: w.received_at,
+      matched: w.order_id != null,
+      result: w.result,
+      header_names: legacy ? [] : Object.keys(parsed.headers ?? {}),
+      fields: keysOf(legacy ? parsed : parsed.body).slice(0, 60),
+    };
+  });
+}
+
 /** Handles a courier status update (Shiprocket, Nimbuspost or similar JSON). Never throws for bad payloads. */
-export function handleLogisticsWebhook(db: Db, raw: unknown) {
+export function handleLogisticsWebhook(db: Db, raw: unknown, headers: Record<string, string> = {}) {
   const body = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const data = (body.data && typeof body.data === 'object' ? body.data : body) as Record<string, unknown>;
   const awb = pick(data, ['awb', 'awb_code', 'awb_number', 'awbno', 'waybill', 'tracking_number', 'AWB']);
@@ -895,7 +924,7 @@ export function handleLogisticsWebhook(db: Db, raw: unknown) {
   }
   db.prepare('INSERT INTO logistics_webhooks (received_at, body, order_id, result) VALUES (?, ?, ?, ?)').run(
     iso(),
-    JSON.stringify(raw ?? null).slice(0, 4000),
+    JSON.stringify({ headers, body: raw ?? null }).slice(0, 6000),
     orderId,
     result,
   );
