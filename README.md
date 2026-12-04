@@ -73,7 +73,19 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `ZOHO_DC` | `in` | Zoho data centre: `in` for zoho.in accounts, `com`, `eu`, `com.au`, â€¦ |
 | `ZOHO_INVOICE_STATUSES` | all but draft/void | Comma list of invoice statuses that enter the pipeline, e.g. `sent,overdue,paid`. |
 | `ZOHO_SYNC_MINUTES` | `30` | How often Zoho Books is checked. |
-| `WHATSAPP_AUTOMATION_ENABLED` | `false` | When `true`, order WhatsApp messages are queued for sending instead of only being prepared and logged. |
+| `WHATSAPP_API_KEY` | (none) | 360dialog API key (D360-API-KEY) for the business number. Turns on WhatsApp sending. |
+| `WHATSAPP_PROVIDER` | `360dialog` | `meta` to use Meta's Cloud API directly, with `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID` and optionally `WHATSAPP_APP_SECRET` (checks webhook signatures). |
+
+### WhatsApp
+
+The **WhatsApp** page sends messages from the business number through the WhatsApp Cloud API, via 360dialog by default (the number can stay on the WhatsApp Business phone app: "coexistence").
+
+- **Automatic messages**, each with its own switch, off until turned on: order updates; payment reminders (once per order still waiting for payment, after a set number of hours, within 3 days); new lead follow-up (leads added in the app with a mobile number, after a set delay; dropped if the lead is won or lost first); reorder reminders (customers who agreed to offers, a set number of days after their last order).
+- **Templates**: WhatsApp only allows business-started messages from Meta-approved templates. The page lists the ones the app needs (`kj_*`), with the text to submit, and shows their approval status. A switch can only be turned on once its templates are approved.
+- **Offers**: pick an approved marketing template, fill its variables, and send it to everyone who agreed to offers or to those who haven't ordered in a number of days.
+- **Consent**: offers and reorder reminders only go to customers recorded as agreeing (on the WhatsApp page, or on a lead or order). Replying STOP stops all automatic messages; STOP PROMOTIONS stops offers only; START undoes it.
+- **Sending**: every 30 seconds once `WHATSAPP_API_KEY` and `APP_PASSWORD` are set. Temporary errors are retried up to 5 times; messages older than 48 hours are dropped rather than sent late.
+- **Webhook**: `/hooks/wa/<token>` (shown on the page; the token comes from `SESSION_SECRET`) receives delivery reports and replies. With 360dialog, use *Register with 360dialog* on the page.
 
 ### Online store (WooCommerce) sync
 
@@ -102,7 +114,7 @@ One board for website and offline (WhatsApp, B2B retail, direct) orders: **New â
 - **Zoho Books**: invoices come in as B2B retail orders with a Zoho badge, numbered by invoice (reference shown too), phones as +91, products matched by SKU or name. Paid invoices show *Paid*, others *B2B credit*; payments, edits (while still New) and voids in Zoho update the order; re-syncs never duplicate (unique on invoice id). The first sync imports all invoices as history and puts open ones from the last 14 days into New. History is read from the invoice list only; pipeline invoices are read in full, at most 40 per sync, so Zoho's daily API limit isn't hit. Drafts are skipped, and so are invoices whose reference is a website order number already in the app. Nothing is written back to Zoho.
 - **Moving orders**: drag a card to another column (desktop) or use *Move to* in the order panel. Moving out of New opens the ship form. Moving back to New returns the stock taken at shipping to its lots and clears the courier details; moving Delivered back to Shipped switches off automatic delivery for that order.
 - **Courier webhook**: the address is shown under the settings button on the Orders page (`/hooks/logistics/<token>`; the token comes from `SESSION_SECRET`). Matches orders by AWB, then order number.
-- **WhatsApp**: order confirmed, shipped, out for delivery, delivered and failed-delivery messages are prepared once per order and event for +91 mobiles and shown on the order. Nothing is sent unless `WHATSAPP_AUTOMATION_ENABLED=true`.
+- **WhatsApp**: order confirmed, shipped, out for delivery, delivered and failed-delivery messages are prepared once per order and event for +91 mobiles and shown on the order. They are sent when *Order updates* is switched on in the WhatsApp page.
 
 **All orders, Online, Offline**: tabs at the top of Orders. Online is the website store; offline is Zoho Books invoices, WhatsApp, B2B retail and direct. *Board* shows the live pipeline; *All orders* lists every order (history and cancelled included) with search, stage filter and pages.
 

@@ -120,7 +120,7 @@ export interface OrderNotification {
   id: number;
   event: NotificationEvent;
   phone: string | null;
-  status: 'logged' | 'queued' | 'skipped' | 'sent' | 'failed';
+  status: 'logged' | 'queued' | 'skipped' | 'sent' | 'delivered' | 'read' | 'failed';
   payload: unknown;
   error: string | null;
   created_at: string;

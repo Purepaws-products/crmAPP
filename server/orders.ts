@@ -14,6 +14,8 @@ import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { bundleComponents, consume, getItem, getItemBySku } from './inventory.ts';
 import { addActivity } from './repository.ts';
+import { automationOn, enqueue, firstName as waFirstName, rupees, templatePayload, waConfigFromEnv } from './whatsapp.ts';
+import { ORDER_EVENT_TEMPLATES } from '../shared/whatsapp.ts';
 import {
   AUTO_DELIVER_HOURS,
   CHANNEL_LABELS,
@@ -41,7 +43,8 @@ export type EventSource = 'app' | 'woocommerce' | 'courier' | 'auto' | 'zoho';
 const iso = (d = new Date()) => d.toISOString();
 const EPS = 1e-9;
 
-export const whatsappEnabled = () => process.env.WHATSAPP_AUTOMATION_ENABLED === 'true';
+/** Order WhatsApp messages go out when the Order updates switch is on and WhatsApp is connected. */
+export const whatsappEnabled = (db: Db) => automationOn(db, 'order_updates') && !!waConfigFromEnv().cfg;
 
 /** When the pipeline was switched on. Orders before this are imported as history. */
 export function goLive(db: Db, now = new Date()) {
@@ -315,42 +318,34 @@ export function logEvent(db: Db, orderId: number, kind: string, note: string | n
   db.prepare('INSERT INTO order_events (order_id, kind, note, source, created_at) VALUES (?, ?, ?, ?, ?)').run(orderId, kind, note, source, at);
 }
 
-const firstName = (name: string) => name.trim().split(/\s+/)[0] || 'there';
-
-/** WhatsApp Cloud API template payload, ready for when sending is switched on. */
+/** WhatsApp Cloud API template payload for an order event; variables in the order the template expects. */
 export function notificationPayload(o: OrderRow, items: OrderItem[], event: NotificationEvent) {
-  const summary = items.map((i) => `${i.quantity}× ${i.name}`).join(', ');
+  const summary = items.map((i) => `${i.quantity}× ${i.name}`).join(', ') || 'your items';
   const courier = o.courier === 'other' ? o.courier_name : o.courier ? COURIER_LABELS[o.courier] : null;
+  const name = waFirstName(o.customer_name);
   const params: Record<NotificationEvent, string[]> = {
-    order_confirmed: [firstName(o.customer_name), o.number, summary, `₹${o.total.toFixed(0)}`],
-    order_shipped: [firstName(o.customer_name), o.number, courier ?? 'our courier', o.awb ?? '-', o.tracking_url ?? '-'],
-    out_for_delivery: [firstName(o.customer_name), o.number],
-    order_delivered: [firstName(o.customer_name), o.number],
-    ndr_alert: [firstName(o.customer_name), o.number, courier ?? 'the courier'],
+    order_confirmed: [name, o.number, summary, rupees(o.total)],
+    order_shipped: [name, o.number, courier ?? 'our courier', o.awb ?? '-', o.tracking_url ?? '-'],
+    out_for_delivery: [name, o.number],
+    order_delivered: [name, o.number],
+    ndr_alert: [name, o.number, courier ?? 'the courier'],
   };
-  return {
-    messaging_product: 'whatsapp',
-    to: o.phone ? o.phone.replace('+', '') : null,
-    type: 'template',
-    template: {
-      name: `kj_${event}`,
-      language: { code: 'en' },
-      components: [{ type: 'body', parameters: params[event].map((text) => ({ type: 'text', text })) }],
-    },
-  };
+  return templatePayload(o.phone, ORDER_EVENT_TEMPLATES[event], params[event]);
 }
 
 /** Records a WhatsApp message for an order event, once per order and event. */
 export function queueNotification(db: Db, orderId: number, event: NotificationEvent) {
   const o = getOrderRow(db, orderId);
   if (!o || o.history_only) return;
-  const key = `${orderId}:${event}`;
-  if (db.prepare('SELECT 1 FROM notifications WHERE idem_key = ?').get(key)) return;
-  const payload = notificationPayload(o, itemsOf(db, orderId), event);
-  const status = !o.phone ? 'skipped' : whatsappEnabled() ? 'queued' : 'logged';
-  db.prepare(
-    'INSERT INTO notifications (order_id, event, phone, payload, idem_key, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(orderId, event, o.phone, JSON.stringify(payload), key, status, o.phone ? null : 'No valid +91 mobile number', iso());
+  enqueue(db, {
+    event,
+    phone: o.phone,
+    name: o.customer_name,
+    idem: `${orderId}:${event}`,
+    automation: 'order_updates',
+    payload: notificationPayload(o, itemsOf(db, orderId), event),
+    order_id: orderId,
+  });
 }
 
 function queueWoo(db: Db, o: OrderRow, action: 'shipped' | 'completed' | 'processing' | 'cancelled', note: string | null = null) {

@@ -29,6 +29,8 @@ import { unsubscribePage } from './unsubscribe-page.ts';
 import { erpRouter } from './erp-routes.ts';
 import { homeStats, logisticsWebhook, ordersRouter } from './order-routes.ts';
 import { zohoConfigFromEnv, type ZohoConfig, type ZohoSource } from './zoho.ts';
+import { queueLeadFollowup, waWebhook, type WaTransport } from './whatsapp.ts';
+import { whatsappRouter } from './whatsapp-routes.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -138,6 +140,8 @@ export interface AppOptions {
   dbFile?: string | null;
   /** Where uploaded bills are stored. Defaults to an uploads folder next to the database file. */
   uploadsDir?: string | null;
+  /** Test hook: replaces the WhatsApp API client. */
+  waTransport?: WaTransport;
   /** Zoho Books settings; defaults to the environment. */
   zoho?: { cfg: ZohoConfig | null; missing: string[] } | null;
   /** Test hook: replaces the Zoho Books HTTP client. */
@@ -166,6 +170,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind Hostinger's proxy: needed for secure cookies and client IPs
+  // WhatsApp delivery statuses and replies. Before the JSON parser: it reads the raw body itself.
+  app.use('/hooks/wa', waWebhook(db, auth.secret));
   app.use(express.json({ limit: '200kb' }));
 
   // Public unsubscribe page, linked from every workflow email. GET only shows a confirmation so that
@@ -228,7 +234,9 @@ export function createApp(db: Db, opts: AppOptions = {}) {
 
   api.post('/leads', (req, res) => {
     const input = parse(leadSchema, req.body);
-    res.status(201).json(createLead(db, input));
+    const lead = createLead(db, input);
+    queueLeadFollowup(db, lead);
+    res.status(201).json(lead);
   });
 
   api.get('/leads/:id', (req, res) => {
@@ -347,6 +355,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     '/orders',
     ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, zoho: { ...(opts.zoho ?? zohoConfigFromEnv()), blocked: syncBlocked, source: opts.zohoSource } }),
   );
+  api.use('/whatsapp', whatsappRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked, transport: opts.waTransport }));
   api.get('/home', (_req, res) => {
     res.json(homeStats(db));
   });

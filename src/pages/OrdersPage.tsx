@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, KanbanSquare, List, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
 import {
   AUTO_DELIVER_HOURS,
@@ -23,6 +23,8 @@ import {
   type OrderDetail,
   type OrderStage,
 } from '../../shared/orders.ts';
+import { WA_EVENT_LABELS, WA_STATUS_LABELS } from '../../shared/whatsapp.ts';
+import { WaConsentRow } from '../components/WaConsent.tsx';
 import { ApiError, useOrder, useOrderAction, useOrderList, useOrderSettings, useOrders, useSyncOrders, useZohoSync } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtQty, fmtRelative } from '../format.ts';
 import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, ZohoBadge, courierText } from '../components/OrderParts.tsx';
@@ -468,13 +470,6 @@ const SOURCE_TEXT: Record<string, string> = {
   zoho: 'from Zoho Books',
 };
 
-const NOTIFICATION_LABELS: Record<string, string> = {
-  order_confirmed: 'Order confirmed',
-  order_shipped: 'Order shipped',
-  out_for_delivery: 'Out for delivery',
-  order_delivered: 'Order delivered',
-  ndr_alert: 'Delivery failed alert',
-};
 
 function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; move: MoveApi }) {
   const { data: o, isLoading, isError } = useOrder(id);
@@ -609,6 +604,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                     </dd>
                   </div>
                   <div><dt>Email</dt><dd>{o.email ? <a href={`mailto:${o.email}`}>{o.email}</a> : '–'}</dd></div>
+                  <WaConsentRow phone={o.phone} name={o.customer_name} />
                   <div style={{ gridColumn: '1 / -1' }}>
                     <dt>Address</dt>
                     <dd style={{ whiteSpace: 'pre-line' }}>
@@ -674,9 +670,9 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                           <span className="feed-icon"><MessageCircle size={14} aria-hidden /></span>
                           <div style={{ flex: 1 }}>
-                            <div className="feed-text">{NOTIFICATION_LABELS[n.event] ?? n.event}</div>
+                            <div className="feed-text">{WA_EVENT_LABELS[n.event] ?? n.event}</div>
                             <div className="t-time">
-                              {n.status === 'logged' ? 'Prepared, not sent (automation is off)' : n.status === 'skipped' ? `Skipped: ${n.error ?? 'no number'}` : n.status} · {fmtRelative(n.created_at)}
+                              {n.status === 'logged' ? 'Prepared, not sent (switch is off)' : n.error && (n.status === 'skipped' || n.status === 'failed') ? `${WA_STATUS_LABELS[n.status]}: ${n.error}` : WA_STATUS_LABELS[n.status]} · {fmtRelative(n.created_at)}
                             </div>
                           </div>
                           <button className="link-btn" onClick={() => setPreview(preview === n.id ? null : n.id)}>{preview === n.id ? 'Hide' : 'Preview'}</button>
@@ -884,9 +880,8 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           <div>
             <div className="field-label">WhatsApp messages</div>
             <p className="subtle">
-              {s.whatsapp_enabled
-                ? 'On: messages are queued for sending.'
-                : 'Off: messages are prepared and shown on each order but not sent. Turn on with WHATSAPP_AUTOMATION_ENABLED once a WhatsApp Business sender is set up.'}
+              {s.whatsapp_enabled ? 'On: order updates go out on WhatsApp.' : 'Off: messages are prepared and shown on each order but not sent.'}{' '}
+              <Link to="/whatsapp">WhatsApp settings</Link>
             </p>
           </div>
           <div>

@@ -1,0 +1,158 @@
+import express from 'express';
+import { z } from 'zod';
+import type { Db } from './db.ts';
+import { HttpError, parse } from './http.ts';
+import {
+  audienceOf,
+  createBroadcast,
+  getContact,
+  httpTransport,
+  listBroadcasts,
+  listContacts,
+  listMessages,
+  refreshTemplates,
+  saveWaSettings,
+  sendDue,
+  setAutomation,
+  setOptIn,
+  templatePayload,
+  waConfigFromEnv,
+  waStatus,
+  WaError,
+  type WaTransport,
+} from './whatsapp.ts';
+import { WA_AUDIENCES, WA_AUTOMATIONS, WA_TEMPLATES } from '../shared/whatsapp.ts';
+
+export interface WaRouteOptions {
+  publicUrl?: string | null;
+  secret: string;
+  /** Why automatic sending can't run (no app password), or null. */
+  blocked: string | null;
+  /** For tests. */
+  transport?: WaTransport;
+}
+
+export function whatsappRouter(db: Db, opts: WaRouteOptions) {
+  const r = express.Router();
+  const transport = () => {
+    if (opts.transport) return opts.transport;
+    const { cfg, missing } = waConfigFromEnv();
+    if (!cfg) throw new HttpError(400, `Connect WhatsApp first. Missing on the server: ${missing.join(', ')}.`);
+    return httpTransport(cfg);
+  };
+  const status = () => waStatus(db, opts);
+  const asHttp = (err: unknown) => (err instanceof WaError ? new HttpError(502, err.message) : err);
+
+  r.get('/status', (_req, res) => {
+    res.json(status());
+  });
+
+  r.put('/automations/:name', (req, res) => {
+    const name = parse(z.enum(WA_AUTOMATIONS), req.params.name);
+    const { on } = parse(z.object({ on: z.boolean() }), req.body);
+    setAutomation(db, name, on);
+    res.json(status());
+  });
+
+  r.put('/settings', (req, res) => {
+    saveWaSettings(
+      db,
+      parse(
+        z.object({
+          payment_reminder_hours: z.number().min(1).max(48).optional(),
+          lead_followup_hours: z.number().min(0).max(48).optional(),
+          reorder_days: z.number().int().min(7).max(365).optional(),
+        }),
+        req.body,
+      ),
+    );
+    res.json(status());
+  });
+
+  r.post('/templates/refresh', async (_req, res) => {
+    try {
+      await refreshTemplates(db, transport());
+    } catch (err) {
+      throw asHttp(err);
+    }
+    res.json(status());
+  });
+
+  r.post('/webhook/register', async (_req, res) => {
+    const url = status().webhook_url;
+    if (!url) throw new HttpError(400, 'Set PUBLIC_URL on the server first, so the app knows its own address.');
+    try {
+      await transport().setWebhook(url);
+    } catch (err) {
+      throw asHttp(err);
+    }
+    res.json({ ok: true });
+  });
+
+  /** Send one template right now to a number, with sample values: to check the setup. */
+  r.post('/test', async (req, res) => {
+    const { phone, template } = parse(z.object({ phone: z.string().min(10).max(20), template: z.string().min(1).max(100) }), req.body);
+    const c = getContact(db, phone);
+    if (!c) throw new HttpError(400, 'That is not a valid Indian mobile number.');
+    const spec = WA_TEMPLATES.find((t) => t.name === template);
+    const cached = status().templates.find((t) => t.name === template && t.status === 'approved');
+    if (!cached) throw new HttpError(400, `${template} isn't approved in WhatsApp yet.`);
+    const params = spec?.sample ?? Array.from({ length: cached.variables }, (_, i) => `Sample ${i + 1}`);
+    try {
+      const { id } = await transport().send(templatePayload(c.phone, template, params, cached.language));
+      res.json({ ok: true, id });
+    } catch (err) {
+      throw asHttp(err);
+    }
+  });
+
+  /** Send whatever is due now instead of waiting for the next run. */
+  r.post('/run', async (_req, res) => {
+    res.json(await sendDue(db, transport()));
+  });
+
+  r.get('/messages', (req, res) => {
+    const q = parse(z.object({ status: z.string().max(20).optional() }), req.query);
+    res.json(listMessages(db, q));
+  });
+
+  r.get('/contacts', (req, res) => {
+    const { filter } = parse(z.object({ filter: z.enum(['opted_in', 'opted_out']).default('opted_in') }), req.query);
+    res.json(listContacts(db, filter));
+  });
+
+  r.get('/contact', (req, res) => {
+    const { phone } = parse(z.object({ phone: z.string().max(30) }), req.query);
+    res.json(getContact(db, phone));
+  });
+
+  r.put('/contact', (req, res) => {
+    const b = parse(z.object({ phone: z.string().max(30), name: z.string().max(200).nullish(), opt_in: z.boolean() }), req.body);
+    res.json(setOptIn(db, b.phone, b.opt_in, b.name ?? null));
+  });
+
+  r.get('/audience', (req, res) => {
+    const q = parse(z.object({ audience: z.enum(WA_AUDIENCES), days: z.coerce.number().int().min(7).max(730).optional() }), req.query);
+    res.json({ count: audienceOf(db, q.audience, q.days).length });
+  });
+
+  r.get('/broadcasts', (_req, res) => {
+    res.json(listBroadcasts(db));
+  });
+
+  r.post('/broadcasts', (req, res) => {
+    const input = parse(
+      z.object({
+        template: z.string().min(1).max(200),
+        language: z.string().min(2).max(20),
+        params: z.array(z.union([z.object({ type: z.literal('first_name') }), z.object({ type: z.literal('text'), value: z.string().max(500) })])).max(10),
+        audience: z.enum(WA_AUDIENCES),
+        days: z.number().int().min(7).max(730).optional(),
+      }),
+      req.body,
+    );
+    res.status(201).json(createBroadcast(db, input));
+  });
+
+  return r;
+}

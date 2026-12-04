@@ -11,6 +11,7 @@ import { scheduleDailyBackups, snapshotBeforeStart } from './backup.ts';
 import { ensureCatalogue } from './inventory.ts';
 import { scheduleOrderJob } from './order-sync.ts';
 import { scheduleZohoSync, zohoConfigFromEnv } from './zoho.ts';
+import { httpTransport, scheduleWhatsApp, waConfigFromEnv } from './whatsapp.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,6 +51,12 @@ scheduleOrderJob(db, woo && (auth.password || process.env.ALLOW_SYNC_WITHOUT_PAS
 const zoho = zohoConfigFromEnv();
 if (zoho.cfg && (auth.password || process.env.ALLOW_SYNC_WITHOUT_PASSWORD === 'true')) {
   scheduleZohoSync(db, zoho.cfg, Math.max(10, Number(process.env.ZOHO_SYNC_MINUTES) || 30));
+}
+// WhatsApp: send due messages every 30 seconds once the API key is set and the app is protected.
+const wa = waConfigFromEnv();
+if (wa.cfg && auth.password) {
+  scheduleWhatsApp(db, httpTransport(wa.cfg));
+  console.log(`WhatsApp sending enabled (${wa.provider}).`);
 }
 // Workflow emails: enrol and send every 15 minutes once Resend is set up and the app is protected.
 const email = emailConfigFromEnv();

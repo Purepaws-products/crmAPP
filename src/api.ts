@@ -49,6 +49,16 @@ import type {
   ShipPlan,
   ZohoSyncResult,
 } from '../shared/orders.ts';
+import type {
+  WaAudience,
+  WaAutomation,
+  WaBroadcast,
+  WaBroadcastInput,
+  WaContact,
+  WaMessage,
+  WaSettings,
+  WaStatus,
+} from '../shared/whatsapp.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -630,3 +640,67 @@ export function useZohoSync() {
 
 export const useHomeStats = () =>
   useQuery({ queryKey: ['home'], queryFn: () => request<HomeStats>('/home'), refetchInterval: 120_000 });
+
+// ---------- WhatsApp ----------
+
+export const useWaStatus = () =>
+  useQuery({ queryKey: ['wa', 'status'], queryFn: () => request<WaStatus>('/whatsapp/status'), refetchInterval: 60_000 });
+
+function useWaMutation<I, O>(fn: (input: I) => Promise<O>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (data) => {
+      if (data && typeof data === 'object' && 'automations' in data) qc.setQueryData(['wa', 'status'], data);
+      qc.invalidateQueries({ queryKey: ['wa'] });
+    },
+  });
+}
+
+export const useWaAutomation = () =>
+  useWaMutation(({ name, on }: { name: WaAutomation; on: boolean }) =>
+    request<WaStatus>(`/whatsapp/automations/${name}`, { method: 'PUT', body: JSON.stringify({ on }) }),
+  );
+
+export const useWaSettings = () =>
+  useWaMutation((s: Partial<WaSettings>) => request<WaStatus>('/whatsapp/settings', { method: 'PUT', body: JSON.stringify(s) }));
+
+export const useWaRefreshTemplates = () => useWaMutation(() => request<WaStatus>('/whatsapp/templates/refresh', { method: 'POST' }));
+
+export const useWaRegisterWebhook = () => useWaMutation(() => request<{ ok: true }>('/whatsapp/webhook/register', { method: 'POST' }));
+
+export const useWaTest = () =>
+  useWaMutation((b: { phone: string; template: string }) => request<{ ok: true; id: string }>('/whatsapp/test', { method: 'POST', body: JSON.stringify(b) }));
+
+export const useWaMessages = (status: '' | 'problems') =>
+  useQuery({
+    queryKey: ['wa', 'messages', status],
+    queryFn: () => request<WaMessage[]>(`/whatsapp/messages${status ? `?status=${status}` : ''}`),
+    refetchInterval: 60_000,
+  });
+
+export const useWaContacts = (filter: 'opted_in' | 'opted_out') =>
+  useQuery({ queryKey: ['wa', 'contacts', filter], queryFn: () => request<WaContact[]>(`/whatsapp/contacts?filter=${filter}`) });
+
+export const useWaContact = (phone: string | null | undefined) =>
+  useQuery({
+    queryKey: ['wa', 'contact', phone],
+    queryFn: () => request<WaContact | null>(`/whatsapp/contact?phone=${encodeURIComponent(phone!)}`),
+    enabled: !!phone,
+  });
+
+export const useWaSetOptIn = () =>
+  useWaMutation((b: { phone: string; name?: string | null; opt_in: boolean }) =>
+    request<WaContact>('/whatsapp/contact', { method: 'PUT', body: JSON.stringify(b) }),
+  );
+
+export const useWaAudience = (audience: WaAudience, days: number) =>
+  useQuery({
+    queryKey: ['wa', 'audience', audience, days],
+    queryFn: () => request<{ count: number }>(`/whatsapp/audience?audience=${audience}${audience === 'lapsed' ? `&days=${days}` : ''}`),
+  });
+
+export const useWaBroadcasts = () => useQuery({ queryKey: ['wa', 'broadcasts'], queryFn: () => request<WaBroadcast[]>('/whatsapp/broadcasts') });
+
+export const useWaCreateBroadcast = () =>
+  useWaMutation((b: WaBroadcastInput) => request<WaBroadcast>('/whatsapp/broadcasts', { method: 'POST', body: JSON.stringify(b) }));

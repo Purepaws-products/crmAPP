@@ -22,6 +22,7 @@ import {
   type ActivityType,
 } from '../../shared/domain.ts';
 import { useAddActivity, useDeleteLead, useLead, useUnsubscribeLead, useUpdateLead } from '../api.ts';
+import { WaConsentRow } from './WaConsent.tsx';
 import { fmtCurrency, fmtDate, fmtRelative } from '../format.ts';
 import { LeadForm, leadToInput } from './LeadForm.tsx';
 import { OrderText } from './OrderText.tsx';
@@ -227,6 +228,7 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
                 )}
               </dd>
             </div>
+            <WaConsentRow phone={lead.phone} name={name} />
             <div><dt>Expected close</dt><dd>{fmtDate(lead.expected_close_date)}</dd></div>
             <div><dt>Created</dt><dd>{fmtDate(lead.created_at)}</dd></div>
             {lead.closed_at && <div><dt>Closed</dt><dd>{fmtDate(lead.closed_at)}</dd></div>}

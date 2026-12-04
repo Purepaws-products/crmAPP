@@ -1,0 +1,791 @@
+// WhatsApp Business messaging through the Cloud API, either via 360dialog (works with a number that
+// stays on the WhatsApp Business app: "coexistence") or directly with Meta. Both take the same
+// message payloads; only the address and the key differ.
+//
+// Messages are written to the notifications table first (one per idem_key) and a sender picks up the
+// queued ones. Each automation has its own switch, off until someone turns it on. Customers who reply
+// STOP get no more automated messages; offers only go to customers who agreed to receive them.
+import crypto from 'node:crypto';
+import express from 'express';
+import { getSetting, setSetting, type Db } from './db.ts';
+import { HttpError } from './http.ts';
+import { normalizeIndianPhone } from '../shared/orders.ts';
+import { CLOSED_STAGES, type Stage } from '../shared/domain.ts';
+import {
+  WA_AUTOMATIONS,
+  WA_TEMPLATES,
+  type WaAudience,
+  type WaAutomation,
+  type WaBroadcast,
+  type WaBroadcastInput,
+  type WaCategory,
+  type WaContact,
+  type WaMessage,
+  type WaMessageStatus,
+  type WaSettings,
+  type WaStatus,
+  type WaTemplateInfo,
+  type WaTemplateState,
+} from '../shared/whatsapp.ts';
+
+const iso = (d = new Date()) => d.toISOString();
+const HOUR = 3_600_000;
+/** Queued messages older than this are dropped rather than sent late. */
+const MAX_AGE_HOURS = 48;
+const MAX_ATTEMPTS = 5;
+
+// ---------- configuration ----------
+
+export interface WaConfig {
+  provider: '360dialog' | 'meta';
+  base: string;
+  headers: Record<string, string>;
+  phoneId: string | null;
+  wabaId: string | null;
+}
+
+export function waConfigFromEnv(env: NodeJS.ProcessEnv = process.env): { provider: WaConfig['provider']; cfg: WaConfig | null; missing: string[] } {
+  const provider = env.WHATSAPP_PROVIDER?.trim().toLowerCase() === 'meta' ? 'meta' : '360dialog';
+  if (provider === '360dialog') {
+    const key = env.WHATSAPP_API_KEY?.trim();
+    if (!key) return { provider, cfg: null, missing: ['WHATSAPP_API_KEY'] };
+    return {
+      provider,
+      missing: [],
+      cfg: { provider, base: (env.WHATSAPP_API_URL?.trim() || 'https://waba-v2.360dialog.io').replace(/\/+$/, ''), headers: { 'D360-API-KEY': key }, phoneId: null, wabaId: null },
+    };
+  }
+  const token = env.WHATSAPP_TOKEN?.trim();
+  const phoneId = env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const wabaId = env.WHATSAPP_BUSINESS_ACCOUNT_ID?.trim();
+  const missing = [!token && 'WHATSAPP_TOKEN', !phoneId && 'WHATSAPP_PHONE_NUMBER_ID', !wabaId && 'WHATSAPP_BUSINESS_ACCOUNT_ID'].filter(Boolean) as string[];
+  if (missing.length) return { provider, cfg: null, missing };
+  return {
+    provider,
+    missing: [],
+    cfg: { provider, base: `https://graph.facebook.com/${env.WHATSAPP_GRAPH_VERSION?.trim() || 'v23.0'}`, headers: { authorization: `Bearer ${token}` }, phoneId: phoneId!, wabaId: wabaId! },
+  };
+}
+
+const configured = () => !!waConfigFromEnv().cfg;
+
+// ---------- transport ----------
+
+export class WaError extends Error {
+  status: number;
+  code: number | null;
+  retryable: boolean;
+  constructor(message: string, status: number, code: number | null, retryable: boolean) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+export interface WaTransport {
+  send(payload: unknown): Promise<{ id: string }>;
+  templates(): Promise<WaTemplateInfo[]>;
+  setWebhook(url: string): Promise<void>;
+}
+
+const RETRYABLE_CODES = new Set([1, 2, 4, 80007, 130429, 131000, 131048, 131056, 133004]);
+
+/** A plain-words reason for a WhatsApp error code. */
+export function explainError(code: number | null, fallback: string): string {
+  switch (code) {
+    case 132001:
+      return "The template isn't approved yet, or its name or language doesn't match";
+    case 132000:
+    case 132012:
+      return "The message doesn't fit the approved template (wrong number of variables)";
+    case 132015:
+    case 132016:
+      return 'The template is paused or disabled by Meta';
+    case 131026:
+      return "This number can't receive WhatsApp messages";
+    case 131047:
+      return "More than 24 hours since the customer's last message, so only templates can be sent";
+    case 131050:
+      return 'The customer has stopped marketing messages from you';
+    case 131049:
+      return 'Meta held this marketing message back so the customer isn’t sent too many';
+    case 131048:
+      return 'Sending was limited because too many people blocked or reported messages';
+    case 130429:
+    case 131056:
+      return 'Sending too fast; will try again shortly';
+    case 190:
+    case 0:
+      return 'The WhatsApp key is wrong or has expired';
+    case 368:
+      return 'The WhatsApp account is temporarily restricted by Meta';
+    default:
+      return fallback || 'WhatsApp refused the message';
+  }
+}
+
+const templateState = (s: unknown): WaTemplateState => {
+  const v = String(s ?? '').toLowerCase();
+  if (v === 'approved') return 'approved';
+  if (v === 'rejected') return 'rejected';
+  if (v === 'paused' || v === 'disabled' || v === 'deleted') return 'paused';
+  return 'pending';
+};
+
+const countVariables = (body: string) => new Set([...body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => m[1])).size;
+
+export function toTemplateInfo(t: Record<string, unknown>): WaTemplateInfo {
+  const components = (Array.isArray(t.components) ? t.components : []) as { type?: string; text?: string }[];
+  const body = components.find((c) => String(c.type).toUpperCase() === 'BODY')?.text ?? '';
+  return {
+    name: String(t.name ?? ''),
+    language: String(t.language ?? 'en'),
+    category: String(t.category ?? '').toLowerCase(),
+    status: templateState(t.status),
+    body,
+    variables: countVariables(body),
+  };
+}
+
+export function httpTransport(cfg: WaConfig, fetchImpl: typeof fetch = fetch): WaTransport {
+  const call = async (method: string, url: string, body?: unknown) => {
+    let res: Response;
+    try {
+      res = await fetchImpl(url, {
+        method,
+        headers: { ...cfg.headers, ...(body ? { 'content-type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (err) {
+      throw new WaError(`Couldn't reach WhatsApp: ${err instanceof Error ? err.message : err}`, 0, null, true);
+    }
+    const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (!res.ok || json.error) {
+      const e = json.error ?? json.meta ?? {};
+      const code = typeof e.code === 'number' ? e.code : null;
+      const raw = [e.message ?? e.developer_message, e.error_data?.details].filter(Boolean).join(': ') || `HTTP ${res.status}`;
+      const msg = res.status === 401 ? explainError(190, raw) : explainError(code, raw);
+      throw new WaError(msg, res.status, code, res.status >= 500 || res.status === 429 || (code != null && RETRYABLE_CODES.has(code)));
+    }
+    return json;
+  };
+  const messagesUrl = cfg.provider === 'meta' ? `${cfg.base}/${cfg.phoneId}/messages` : `${cfg.base}/messages`;
+  return {
+    async send(payload) {
+      const json = await call('POST', messagesUrl, payload);
+      const id = json.messages?.[0]?.id;
+      if (!id) throw new WaError('WhatsApp accepted the request but returned no message id', 200, null, false);
+      return { id: String(id) };
+    },
+    async templates() {
+      const url =
+        cfg.provider === 'meta'
+          ? `${cfg.base}/${cfg.wabaId}/message_templates?fields=name,status,category,language,components&limit=500`
+          : `${cfg.base}/v1/configs/templates?limit=500`;
+      const json = await call('GET', url);
+      const list = (json.waba_templates ?? json.data ?? []) as Record<string, unknown>[];
+      return list.map(toTemplateInfo).filter((t) => t.name);
+    },
+    async setWebhook(url) {
+      if (cfg.provider === 'meta') throw new HttpError(400, "With Meta directly, paste the webhook address into your Meta app's WhatsApp settings.");
+      await call('POST', `${cfg.base}/v1/configs/webhook`, { url });
+    },
+  };
+}
+
+// ---------- settings and switches ----------
+
+export const automationOn = (db: Db, a: WaAutomation) => getSetting(db, `wa_auto_${a}`) === '1';
+
+export function setAutomation(db: Db, a: WaAutomation, on: boolean) {
+  if (on && !configured()) throw new HttpError(400, 'Connect WhatsApp first: the API key is not set on the server.');
+  setSetting(db, `wa_auto_${a}`, on ? '1' : '0');
+}
+
+const num = (db: Db, key: string, fallback: number) => {
+  const v = Number(getSetting(db, key));
+  return Number.isFinite(v) && v >= 0 ? v : fallback;
+};
+
+export function waSettings(db: Db): WaSettings {
+  return {
+    payment_reminder_hours: num(db, 'wa_payment_reminder_hours', 3),
+    lead_followup_hours: num(db, 'wa_lead_followup_hours', 1),
+    reorder_days: num(db, 'wa_reorder_days', 45),
+  };
+}
+
+export function saveWaSettings(db: Db, s: Partial<WaSettings>) {
+  if (s.payment_reminder_hours != null) setSetting(db, 'wa_payment_reminder_hours', String(s.payment_reminder_hours));
+  if (s.lead_followup_hours != null) setSetting(db, 'wa_lead_followup_hours', String(s.lead_followup_hours));
+  if (s.reorder_days != null) setSetting(db, 'wa_reorder_days', String(s.reorder_days));
+  return waSettings(db);
+}
+
+// ---------- contacts and consent ----------
+
+export function getContact(db: Db, phone: string): WaContact | null {
+  const p = normalizeIndianPhone(phone);
+  if (!p) return null;
+  return (
+    (db.prepare('SELECT phone, name, opt_in_at, opt_in_source, opted_out_at, marketing_opted_out_at, last_inbound_at FROM wa_contacts WHERE phone = ?').get(p) as
+      | WaContact
+      | undefined) ?? { phone: p, name: null, opt_in_at: null, opt_in_source: null, opted_out_at: null, marketing_opted_out_at: null, last_inbound_at: null }
+  );
+}
+
+function upsertContact(db: Db, phone: string, patch: Partial<Omit<WaContact, 'phone'>>) {
+  db.prepare('INSERT INTO wa_contacts (phone, updated_at) VALUES (?, ?) ON CONFLICT(phone) DO NOTHING').run(phone, iso());
+  const keys = Object.keys(patch) as (keyof typeof patch)[];
+  if (!keys.length) return;
+  db.prepare(`UPDATE wa_contacts SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE phone = ?`).run(
+    ...keys.map((k) => patch[k] ?? null),
+    iso(),
+    phone,
+  );
+}
+
+/** Record that a customer agreed (or no longer agrees) to offers on WhatsApp. */
+export function setOptIn(db: Db, phoneRaw: string, on: boolean, name: string | null = null, source = 'app'): WaContact {
+  const phone = normalizeIndianPhone(phoneRaw);
+  if (!phone) throw new HttpError(400, 'That is not a valid Indian mobile number.');
+  const existing = getContact(db, phone)!;
+  upsertContact(
+    db,
+    phone,
+    on
+      ? { opt_in_at: iso(), opt_in_source: source, opted_out_at: null, marketing_opted_out_at: null, name: existing.name ?? name }
+      : { opt_in_at: null, opt_in_source: null, name: existing.name ?? name },
+  );
+  return getContact(db, phone)!;
+}
+
+/** Why a message can't go to this number, or null when it can. */
+export function blockReason(db: Db, phone: string, category: WaCategory): string | null {
+  const c = getContact(db, phone);
+  if (!c) return 'No valid Indian mobile number';
+  if (c.opted_out_at) return 'Replied STOP on WhatsApp';
+  if (category === 'marketing') {
+    if (c.marketing_opted_out_at) return 'Stopped offers on WhatsApp';
+    if (!c.opt_in_at) return "Hasn't agreed to offers on WhatsApp";
+  }
+  return null;
+}
+
+// ---------- the queue ----------
+
+const cleanParam = (s: string) => s.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 1000) || '-';
+
+export function templatePayload(phone: string | null, template: string, params: string[], language = 'en') {
+  return {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: phone ? phone.replace('+', '') : null,
+    type: 'template',
+    template: {
+      name: template,
+      language: { code: language },
+      components: params.length ? [{ type: 'body', parameters: params.map((p) => ({ type: 'text', text: cleanParam(p) })) }] : [],
+    },
+  };
+}
+
+export const firstName = (name: string | null | undefined) => (name ?? '').trim().split(/\s+/)[0] || 'there';
+export const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+export interface EnqueueInput {
+  event: string;
+  category?: WaCategory;
+  phone: string | null | undefined;
+  name?: string | null;
+  idem: string;
+  /** The switch that must be on for this to send; null for messages someone sent by hand. */
+  automation: WaAutomation | null;
+  template?: string;
+  params?: string[];
+  language?: string;
+  payload?: unknown;
+  order_id?: number | null;
+  lead_id?: number | null;
+  broadcast_id?: number | null;
+  send_after?: string | null;
+  /** Send even to someone who opted out (only the opt-out confirmation itself). */
+  force?: boolean;
+}
+
+/** Prepare a message once per idem key. Returns the new row id, or null if it already existed. */
+export function enqueue(db: Db, m: EnqueueInput): number | null {
+  if (db.prepare('SELECT 1 FROM notifications WHERE idem_key = ?').get(m.idem)) return null;
+  const phone = normalizeIndianPhone(m.phone);
+  const category = m.category ?? 'utility';
+  const block = !phone ? 'No valid Indian mobile number' : m.force ? null : blockReason(db, phone, category);
+  const status: WaMessageStatus = block ? 'skipped' : m.automation && !(automationOn(db, m.automation) && configured()) ? 'logged' : 'queued';
+  const payload = m.payload ?? templatePayload(phone, m.template!, m.params ?? [], m.language);
+  const r = db
+    .prepare(
+      `INSERT INTO notifications (order_id, lead_id, broadcast_id, event, category, phone, name, payload, idem_key, status, error, created_at, send_after)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(m.order_id ?? null, m.lead_id ?? null, m.broadcast_id ?? null, m.event, category, phone, m.name ?? null, JSON.stringify(payload), m.idem, status, block, iso(), m.send_after ?? null);
+  return Number(r.lastInsertRowid);
+}
+
+/** A follow-up for a lead added in the app (not store customers, who get order messages instead). */
+export function queueLeadFollowup(db: Db, lead: { id: number; first_name: string; last_name?: string; phone: string | null; external_source?: string | null }, now = new Date()) {
+  if (lead.external_source || !normalizeIndianPhone(lead.phone)) return;
+  enqueue(db, {
+    event: 'lead_followup',
+    phone: lead.phone,
+    name: [lead.first_name, lead.last_name].filter(Boolean).join(' '),
+    idem: `lead:${lead.id}:followup`,
+    automation: 'lead_followup',
+    template: 'kj_lead_followup',
+    params: [firstName(lead.first_name)],
+    lead_id: lead.id,
+    send_after: iso(new Date(now.getTime() + waSettings(db).lead_followup_hours * HOUR)),
+  });
+}
+
+/** Payment reminders and reorder reminders that have come due. Safe to run often. */
+export function scanReminders(db: Db, now = new Date()) {
+  const s = waSettings(db);
+  if (automationOn(db, 'payment_reminder')) {
+    const due = db
+      .prepare(
+        `SELECT id, number, customer_name, phone, total FROM orders
+         WHERE stage = 'new' AND payment_status = 'pending' AND history_only = 0 AND phone IS NOT NULL
+           AND placed_at <= ? AND placed_at >= ?`,
+      )
+      .all(iso(new Date(now.getTime() - s.payment_reminder_hours * HOUR)), iso(new Date(now.getTime() - 72 * HOUR))) as {
+      id: number;
+      number: string;
+      customer_name: string;
+      phone: string;
+      total: number;
+    }[];
+    for (const o of due)
+      enqueue(db, {
+        event: 'payment_reminder',
+        phone: o.phone,
+        name: o.customer_name,
+        idem: `${o.id}:payment_reminder`,
+        automation: 'payment_reminder',
+        template: 'kj_payment_reminder',
+        params: [firstName(o.customer_name), o.number, rupees(o.total)],
+        order_id: o.id,
+      });
+  }
+  if (automationOn(db, 'reorder_reminder')) {
+    // Each opted-in customer's latest real order, if it is between reorder_days and a week past that.
+    const rows = db
+      .prepare(
+        `SELECT o.id, o.customer_name, o.phone, o.placed_at FROM wa_contacts c
+         JOIN orders o ON o.id = (
+           SELECT o2.id FROM orders o2 WHERE o2.phone = c.phone AND o2.stage != 'cancelled'
+             AND o2.payment_status NOT IN ('refunded', 'pending') ORDER BY o2.placed_at DESC LIMIT 1)
+         WHERE c.opt_in_at IS NOT NULL AND c.opted_out_at IS NULL AND c.marketing_opted_out_at IS NULL
+           AND o.placed_at <= ? AND o.placed_at > ?`,
+      )
+      .all(iso(new Date(now.getTime() - s.reorder_days * 24 * HOUR)), iso(new Date(now.getTime() - (s.reorder_days + 7) * 24 * HOUR))) as {
+      id: number;
+      customer_name: string;
+      phone: string;
+    }[];
+    for (const o of rows)
+      enqueue(db, {
+        event: 'reorder_reminder',
+        category: 'marketing',
+        phone: o.phone,
+        name: o.customer_name,
+        idem: `reorder:${o.id}`,
+        automation: 'reorder_reminder',
+        template: 'kj_reorder_reminder',
+        params: [firstName(o.customer_name)],
+        order_id: o.id,
+      });
+  }
+}
+
+// ---------- templates cache ----------
+
+export function cachedTemplates(db: Db): WaTemplateInfo[] | null {
+  const raw = getSetting(db, 'wa_templates');
+  return raw ? (JSON.parse(raw) as WaTemplateInfo[]) : null;
+}
+
+export async function refreshTemplates(db: Db, transport: WaTransport) {
+  try {
+    const list = await transport.templates();
+    setSetting(db, 'wa_templates', JSON.stringify(list));
+    setSetting(db, 'wa_templates_at', iso());
+    setSetting(db, 'wa_templates_error', '');
+    return list;
+  } catch (err) {
+    setSetting(db, 'wa_templates_error', err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+}
+
+/** Use the language the template was approved in, if it differs from the one in the payload. */
+function fixLanguage(db: Db, payload: any) {
+  if (payload?.type !== 'template') return payload;
+  const approved = (cachedTemplates(db) ?? []).filter((t) => t.name === payload.template.name && t.status === 'approved');
+  if (approved.length && !approved.some((t) => t.language === payload.template.language.code)) payload.template.language.code = approved[0].language;
+  return payload;
+}
+
+// ---------- the sender ----------
+
+let sending = false;
+
+interface QueuedRow {
+  id: number;
+  event: string;
+  category: WaCategory;
+  phone: string | null;
+  payload: string;
+  attempts: number;
+  created_at: string;
+  order_id: number | null;
+  lead_id: number | null;
+}
+
+/** Why a queued message should no longer go out, checked just before sending. */
+function staleReason(db: Db, m: QueuedRow, now: Date): string | null {
+  if (now.getTime() - new Date(m.created_at).getTime() > MAX_AGE_HOURS * HOUR) return 'Too old to send';
+  if (!m.phone) return 'No valid Indian mobile number';
+  if (m.event !== 'opt_out_reply') {
+    const block = blockReason(db, m.phone, m.category);
+    if (block) return block;
+  }
+  if (m.event === 'lead_followup') {
+    const lead = db.prepare('SELECT stage FROM leads WHERE id = ?').get(m.lead_id) as { stage: Stage } | undefined;
+    if (!lead) return 'The lead was deleted';
+    if (CLOSED_STAGES.includes(lead.stage)) return 'The lead is already won or lost';
+  }
+  if (m.event === 'payment_reminder') {
+    const o = db.prepare('SELECT stage, payment_status FROM orders WHERE id = ?').get(m.order_id) as { stage: string; payment_status: string } | undefined;
+    if (!o || o.stage !== 'new' || o.payment_status !== 'pending') return 'The order is no longer waiting for payment';
+  }
+  return null;
+}
+
+export async function sendDue(db: Db, transport: WaTransport, now = new Date(), limit = 40) {
+  if (sending) return { sent: 0, failed: 0, retrying: 0, skipped: 0 };
+  sending = true;
+  const out = { sent: 0, failed: 0, retrying: 0, skipped: 0 };
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id, event, category, phone, payload, attempts, created_at, order_id, lead_id FROM notifications
+         WHERE status = 'queued' AND (send_after IS NULL OR send_after <= ?) ORDER BY id LIMIT ?`,
+      )
+      .all(iso(now), limit) as unknown as QueuedRow[];
+    for (const m of rows) {
+      const stale = staleReason(db, m, now);
+      if (stale) {
+        db.prepare("UPDATE notifications SET status = 'skipped', error = ? WHERE id = ?").run(stale, m.id);
+        out.skipped++;
+        continue;
+      }
+      try {
+        const { id } = await transport.send(fixLanguage(db, JSON.parse(m.payload)));
+        db.prepare("UPDATE notifications SET status = 'sent', provider_id = ?, sent_at = ?, status_at = ?, attempts = attempts + 1, error = NULL WHERE id = ?").run(
+          id,
+          iso(),
+          iso(),
+          m.id,
+        );
+        out.sent++;
+      } catch (err) {
+        const e = err instanceof WaError ? err : new WaError(err instanceof Error ? err.message : String(err), 0, null, true);
+        if (e.code === 131050 && m.phone) upsertContact(db, m.phone, { marketing_opted_out_at: iso() });
+        if (e.retryable && m.attempts + 1 < MAX_ATTEMPTS) {
+          const wait = 5 * 2 ** m.attempts * 60_000; // 5, 10, 20, 40 minutes
+          db.prepare('UPDATE notifications SET attempts = attempts + 1, error = ?, send_after = ? WHERE id = ?').run(e.message, iso(new Date(now.getTime() + wait)), m.id);
+          out.retrying++;
+          // A rate limit or an outage affects every message: stop this round.
+          if (e.status === 429 || e.status >= 500 || e.status === 0 || e.code === 130429) break;
+        } else {
+          db.prepare("UPDATE notifications SET status = 'failed', attempts = attempts + 1, error = ?, status_at = ? WHERE id = ?").run(e.message, iso(), m.id);
+          out.failed++;
+          // A bad key fails everything; stop until someone fixes it.
+          if (e.status === 401 || e.code === 190) break;
+        }
+      }
+    }
+  } finally {
+    sending = false;
+  }
+  return out;
+}
+
+// ---------- offers (broadcasts) ----------
+
+interface AudienceRow {
+  phone: string;
+  name: string | null;
+}
+
+export function audienceOf(db: Db, audience: WaAudience, days: number | undefined, now = new Date()): AudienceRow[] {
+  const rows = db
+    .prepare(
+      `SELECT c.phone,
+              COALESCE((SELECT o.customer_name FROM orders o WHERE o.phone = c.phone ORDER BY o.placed_at DESC LIMIT 1), c.name) AS name,
+              (SELECT MAX(o.placed_at) FROM orders o WHERE o.phone = c.phone AND o.stage != 'cancelled'
+                 AND o.payment_status NOT IN ('refunded', 'pending')) AS last_order
+       FROM wa_contacts c
+       WHERE c.opt_in_at IS NOT NULL AND c.opted_out_at IS NULL AND c.marketing_opted_out_at IS NULL`,
+    )
+    .all() as unknown as (AudienceRow & { last_order: string | null })[];
+  if (audience === 'opted_in') return rows;
+  const cutoff = iso(new Date(now.getTime() - (days ?? 60) * 24 * HOUR));
+  return rows.filter((r) => r.last_order && r.last_order < cutoff);
+}
+
+export function createBroadcast(db: Db, input: WaBroadcastInput, now = new Date()): WaBroadcast {
+  if (!configured()) throw new HttpError(400, 'Connect WhatsApp first: the API key is not set on the server.');
+  const t = (cachedTemplates(db) ?? []).find((x) => x.name === input.template && x.language === input.language);
+  if (!t || t.status !== 'approved') throw new HttpError(400, "That template isn't approved in WhatsApp. Refresh templates and pick an approved one.");
+  if (t.variables !== input.params.length) throw new HttpError(400, `This template has ${t.variables} variable${t.variables === 1 ? '' : 's'}; fill in each one.`);
+  if (input.params.some((p) => p.type === 'text' && !p.value.trim())) throw new HttpError(400, 'Fill in every variable.');
+  const people = audienceOf(db, input.audience, input.days, now);
+  if (!people.length) throw new HttpError(400, 'Nobody in this audience has agreed to offers on WhatsApp yet.');
+  const r = db
+    .prepare('INSERT INTO wa_broadcasts (template, language, params, audience, days, recipients, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(input.template, input.language, JSON.stringify(input.params), input.audience, input.audience === 'lapsed' ? (input.days ?? 60) : null, people.length, iso(now));
+  const id = Number(r.lastInsertRowid);
+  for (const p of people)
+    enqueue(db, {
+      event: 'broadcast',
+      category: 'marketing',
+      phone: p.phone,
+      name: p.name,
+      idem: `bc:${id}:${p.phone}`,
+      automation: null,
+      template: input.template,
+      language: input.language,
+      params: input.params.map((x) => (x.type === 'first_name' ? firstName(p.name) : x.value)),
+      broadcast_id: id,
+    });
+  return listBroadcasts(db).find((b) => b.id === id)!;
+}
+
+export function listBroadcasts(db: Db): WaBroadcast[] {
+  return db
+    .prepare(
+      `SELECT b.id, b.template, b.audience, b.days, b.recipients, b.created_at,
+              SUM(n.status IN ('sent', 'delivered', 'read')) AS sent,
+              SUM(n.status IN ('delivered', 'read')) AS delivered,
+              SUM(n.status = 'read') AS read,
+              SUM(n.status = 'failed') AS failed
+       FROM wa_broadcasts b LEFT JOIN notifications n ON n.broadcast_id = b.id
+       GROUP BY b.id ORDER BY b.id DESC LIMIT 50`,
+    )
+    .all()
+    .map((r: any) => ({ ...r, sent: r.sent ?? 0, delivered: r.delivered ?? 0, read: r.read ?? 0, failed: r.failed ?? 0 })) as WaBroadcast[];
+}
+
+// ---------- incoming: delivery statuses, replies, opt-outs ----------
+
+const RANK: Record<string, number> = { queued: 0, sent: 1, delivered: 2, read: 3 };
+const STOP_ALL = /^\s*(stop|unsubscribe|stop all)\s*[.!]*\s*$/i;
+const STOP_OFFERS = /^\s*(stop promotions|stop offers)\s*[.!]*\s*$/i;
+const START = /^\s*(start|unstop|subscribe)\s*[.!]*\s*$/i;
+
+const textReply = (phone: string, body: string) => ({
+  messaging_product: 'whatsapp',
+  recipient_type: 'individual',
+  to: phone.replace('+', ''),
+  type: 'text',
+  text: { body },
+});
+
+export function handleWebhook(db: Db, body: any) {
+  const out = { statuses: 0, messages: 0, opt_outs: 0 };
+  setSetting(db, 'wa_last_webhook_at', iso());
+  for (const entry of Array.isArray(body?.entry) ? body.entry : []) {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      if (change?.field && change.field !== 'messages') continue; // echoes and history from the phone app
+      const v = change?.value ?? {};
+      for (const st of Array.isArray(v.statuses) ? v.statuses : []) {
+        const row = db.prepare('SELECT id, status, phone FROM notifications WHERE provider_id = ?').get(String(st.id)) as
+          | { id: number; status: string; phone: string | null }
+          | undefined;
+        if (!row) continue;
+        out.statuses++;
+        const at = st.timestamp ? iso(new Date(Number(st.timestamp) * 1000)) : iso();
+        if (st.status === 'failed') {
+          const e = st.errors?.[0] ?? {};
+          const code = typeof e.code === 'number' ? e.code : null;
+          if (code === 131050 && row.phone) upsertContact(db, row.phone, { marketing_opted_out_at: at });
+          db.prepare("UPDATE notifications SET status = 'failed', error = ?, status_at = ? WHERE id = ?").run(
+            explainError(code, [e.title, e.error_data?.details].filter(Boolean).join(': ')),
+            at,
+            row.id,
+          );
+        } else if ((RANK[st.status] ?? -1) > (RANK[row.status] ?? 99)) {
+          db.prepare('UPDATE notifications SET status = ?, status_at = ? WHERE id = ?').run(st.status, at, row.id);
+        }
+      }
+      const names = new Map<string, string>();
+      for (const c of Array.isArray(v.contacts) ? v.contacts : []) if (c?.wa_id && c.profile?.name) names.set(String(c.wa_id), String(c.profile.name));
+      for (const msg of Array.isArray(v.messages) ? v.messages : []) {
+        const phone = normalizeIndianPhone(String(msg.from ?? ''));
+        if (!phone) continue;
+        out.messages++;
+        const at = msg.timestamp ? iso(new Date(Number(msg.timestamp) * 1000)) : iso();
+        const existing = getContact(db, phone)!;
+        upsertContact(db, phone, { last_inbound_at: at, name: existing.name ?? names.get(String(msg.from)) ?? null });
+        const text = String(msg.text?.body ?? msg.button?.text ?? msg.interactive?.button_reply?.title ?? '');
+        const key = `${phone}:${msg.id ?? at}`;
+        if (STOP_OFFERS.test(text)) {
+          upsertContact(db, phone, { marketing_opted_out_at: at });
+          out.opt_outs++;
+          enqueue(db, {
+            event: 'opt_out_reply',
+            phone,
+            idem: `optout:${key}`,
+            automation: null,
+            force: true,
+            payload: textReply(phone, "Done. You won't get offers from Kochin Jerky Company on WhatsApp any more. Order updates will still reach you here."),
+          });
+        } else if (STOP_ALL.test(text)) {
+          upsertContact(db, phone, { opted_out_at: at, marketing_opted_out_at: at });
+          out.opt_outs++;
+          enqueue(db, {
+            event: 'opt_out_reply',
+            phone,
+            idem: `optout:${key}`,
+            automation: null,
+            force: true,
+            payload: textReply(phone, "Done. You won't get automated messages from Kochin Jerky Company on WhatsApp any more. Reply START to undo."),
+          });
+        } else if (START.test(text) && (existing.opted_out_at || existing.marketing_opted_out_at)) {
+          upsertContact(db, phone, { opted_out_at: null, marketing_opted_out_at: null });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export const waWebhookToken = (secret: string) => crypto.createHmac('sha256', secret).update('whatsapp-webhook').digest('base64url').slice(0, 32);
+
+/** Mount before the app-wide JSON parser: it needs the raw body to check Meta's signature. */
+export function waWebhook(db: Db, secret: string, appSecret = process.env.WHATSAPP_APP_SECRET?.trim()) {
+  const r = express.Router();
+  const expected = Buffer.from(waWebhookToken(secret));
+  const tokenOk = (t: unknown) => {
+    const got = Buffer.from(String(t));
+    return got.length === expected.length && crypto.timingSafeEqual(got, expected);
+  };
+  // Meta's one-time check when the webhook is added in the Meta app: the verify token is the same token.
+  r.get('/:token', (req, res) => {
+    if (tokenOk(req.params.token) && req.query['hub.mode'] === 'subscribe' && tokenOk(req.query['hub.verify_token'])) {
+      res.type('text').send(String(req.query['hub.challenge'] ?? ''));
+      return;
+    }
+    res.status(404).json({ error: 'Not found' });
+  });
+  r.post(
+    '/:token',
+    express.json({ limit: '5mb', verify: (req, _res, buf) => ((req as unknown as { rawBody: Buffer }).rawBody = buf) }),
+    (req, res) => {
+      if (!tokenOk(req.params.token)) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      if (appSecret) {
+        const sig = String(req.headers['x-hub-signature-256'] ?? '');
+        const want = `sha256=${crypto.createHmac('sha256', appSecret).update((req as unknown as { rawBody?: Buffer }).rawBody ?? '').digest('hex')}`;
+        if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) {
+          res.status(401).json({ error: 'Bad signature' });
+          return;
+        }
+      }
+      try {
+        res.json({ ok: true, ...handleWebhook(db, req.body) });
+      } catch (err) {
+        console.error('WhatsApp webhook failed:', err instanceof Error ? err.message : err);
+        res.json({ ok: false }); // answer 200 so the provider doesn't retry a payload we can't read
+      }
+    },
+  );
+  return r;
+}
+
+// ---------- status and lists for the app ----------
+
+export function waStatus(db: Db, opts: { publicUrl?: string | null; secret: string; blocked: string | null }): WaStatus {
+  const env = waConfigFromEnv();
+  const cache = cachedTemplates(db);
+  const templates: WaTemplateInfo[] = [...(cache ?? [])];
+  for (const spec of WA_TEMPLATES)
+    if (!templates.some((t) => t.name === spec.name))
+      templates.push({ name: spec.name, language: 'en', category: spec.category, status: 'missing', body: spec.body, variables: spec.sample.length });
+  const since = iso(new Date(Date.now() - 24 * HOUR));
+  const count = (sql: string, ...p: string[]) => (db.prepare(sql).get(...p) as { n: number }).n;
+  return {
+    provider: env.provider,
+    configured: !!env.cfg,
+    missing: env.missing,
+    blocked: opts.blocked,
+    webhook_url: opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, '')}/hooks/wa/${waWebhookToken(opts.secret)}` : null,
+    last_webhook_at: getSetting(db, 'wa_last_webhook_at') || null,
+    automations: Object.fromEntries(WA_AUTOMATIONS.map((a) => [a, automationOn(db, a)])) as Record<WaAutomation, boolean>,
+    settings: waSettings(db),
+    templates,
+    templates_checked_at: getSetting(db, 'wa_templates_at') || null,
+    templates_error: getSetting(db, 'wa_templates_error') || null,
+    counts: {
+      sent_24h: count("SELECT COUNT(*) AS n FROM notifications WHERE status IN ('sent', 'delivered', 'read') AND sent_at >= ?", since),
+      failed_24h: count("SELECT COUNT(*) AS n FROM notifications WHERE status = 'failed' AND status_at >= ?", since),
+      queued: count("SELECT COUNT(*) AS n FROM notifications WHERE status = 'queued'"),
+      opted_in: count('SELECT COUNT(*) AS n FROM wa_contacts WHERE opt_in_at IS NOT NULL AND opted_out_at IS NULL AND marketing_opted_out_at IS NULL'),
+      opted_out: count('SELECT COUNT(*) AS n FROM wa_contacts WHERE opted_out_at IS NOT NULL OR marketing_opted_out_at IS NOT NULL'),
+    },
+  };
+}
+
+export function listMessages(db: Db, q: { status?: string; limit?: number } = {}): WaMessage[] {
+  const where = q.status === 'problems' ? "WHERE n.status IN ('failed', 'skipped')" : q.status ? 'WHERE n.status = ?' : '';
+  const params = q.status && q.status !== 'problems' ? [q.status] : [];
+  return db
+    .prepare(
+      `SELECT n.id, n.event, n.category, n.phone, COALESCE(n.name, o.customer_name) AS name, n.status, n.error, n.created_at, n.sent_at,
+              n.order_id, o.number AS order_number, n.lead_id
+       FROM notifications n LEFT JOIN orders o ON o.id = n.order_id ${where}
+       ORDER BY n.id DESC LIMIT ?`,
+    )
+    .all(...params, Math.min(200, q.limit ?? 100)) as unknown as WaMessage[];
+}
+
+export function listContacts(db: Db, filter: 'opted_in' | 'opted_out'): WaContact[] {
+  const where =
+    filter === 'opted_in'
+      ? 'opt_in_at IS NOT NULL AND opted_out_at IS NULL AND marketing_opted_out_at IS NULL'
+      : '(opted_out_at IS NOT NULL OR marketing_opted_out_at IS NOT NULL)';
+  return db
+    .prepare(`SELECT phone, name, opt_in_at, opt_in_source, opted_out_at, marketing_opted_out_at, last_inbound_at FROM wa_contacts WHERE ${where} ORDER BY updated_at DESC LIMIT 500`)
+    .all() as unknown as WaContact[];
+}
+
+// ---------- schedule ----------
+
+export function scheduleWhatsApp(db: Db, transport: WaTransport) {
+  const tick = async () => {
+    try {
+      scanReminders(db);
+      await sendDue(db, transport);
+    } catch (err) {
+      console.error('WhatsApp run failed:', err instanceof Error ? err.message : err);
+    }
+  };
+  const templates = () => refreshTemplates(db, transport).catch((err) => console.error('WhatsApp templates:', err instanceof Error ? err.message : err));
+  setTimeout(() => void templates(), 15_000).unref();
+  setInterval(() => void templates(), 6 * HOUR).unref();
+  setInterval(() => void tick(), 30_000).unref();
+}

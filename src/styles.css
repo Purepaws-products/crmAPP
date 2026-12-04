@@ -876,3 +876,50 @@ table.batch-lines .select { min-width: 180px; }
 .pay-text.pay-pending { color: var(--warn); font-weight: 500; }
 .pay-text.pay-credit { color: var(--ink-2); }
 .pay-text.pay-refunded { color: var(--muted); text-decoration: line-through; }
+
+/* ---------- WhatsApp ---------- */
+.wa-card { margin-bottom: 16px; }
+.wa-steps { list-style: none; counter-reset: step; display: grid; gap: 16px; margin: 0; }
+.wa-steps li { counter-increment: step; position: relative; padding-left: 36px; line-height: 20px; }
+.wa-steps li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--ink-2); font-size: 12px; font-weight: 600; display: grid; place-items: center; }
+.wa-steps li.done { color: var(--ink-2); }
+.wa-steps li.done::before { content: '✓'; background: var(--good-wash); color: var(--good); }
+.copy-line { display: flex; align-items: center; gap: 8px; margin: 8px 0; min-width: 0; }
+.copy-line code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 8px 12px; background: var(--raised); border-radius: var(--r-control); font-size: 12px; }
+.wa-autos { list-style: none; margin: 0; padding: 8px 20px 0; }
+.wa-autos li { display: flex; align-items: flex-start; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.wa-autos li:last-child { border-bottom: none; }
+.wa-auto-text { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.wa-auto-label { font-weight: 500; }
+.wa-setting { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.input.input-num { width: 64px; height: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+.wa-foot { padding: 0 20px 20px; }
+.switch { background: none; border: none; padding: 0; cursor: pointer; flex-shrink: 0; min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: flex-end; }
+.switch:disabled { cursor: default; opacity: 0.45; }
+.switch-track { width: 40px; height: 24px; border-radius: 12px; background: var(--line-strong); position: relative; transition: background-color 150ms var(--ease); }
+.switch-thumb { position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 20%); transition: transform 150ms var(--ease); }
+.switch[aria-checked='true'] .switch-track { background: var(--ink); }
+.switch[aria-checked='true'] .switch-thumb { transform: translateX(16px); }
+.switch:focus-visible { outline: none; }
+.switch:focus-visible .switch-track { outline: 2px solid var(--red); outline-offset: 2px; }
+.stage-text[class*='tpl-']::before, .stage-text[class*='wa-']::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
+.stage-text.tpl-approved::before, .stage-text.wa-sent::before, .stage-text.wa-delivered::before, .stage-text.wa-read::before { background: var(--good); }
+.stage-text.tpl-pending::before, .stage-text.wa-queued::before { background: var(--warn); }
+.stage-text.tpl-rejected::before, .stage-text.tpl-paused::before, .stage-text.wa-failed::before { background: var(--danger); }
+.wa-detail td { background: var(--page); }
+.payload.wa-body { margin: 0 0 8px; white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 20px; }
+.wa-test { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 8px; }
+.wa-test .input, .wa-test .select { width: auto; flex: 1 1 160px; }
+.wa-offer { display: grid; gap: 16px; max-width: 560px; }
+.wa-param { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.wa-param .select { width: auto; }
+.wa-past { margin-top: 24px; }
+.wa-none { padding: 16px 0 0; }
+.wa-consent { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+@media (max-width: 800px) {
+  .wa-autos { padding: 4px 16px 0; }
+  .wa-foot { padding: 0 16px 16px; }
+  .wa-test .btn { flex: 1 1 100%; }
+  .wa-card .table th, .wa-card .table td { padding-left: 8px; padding-right: 8px; }
+  .wa-card .table code { font-size: 12px; }
+}

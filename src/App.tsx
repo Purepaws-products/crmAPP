@@ -6,6 +6,7 @@ import { LeadsPage } from './pages/LeadsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { WorkflowsPage } from './pages/WorkflowsPage.tsx';
+import { WhatsAppPage } from './pages/WhatsAppPage.tsx';
 import { WorkflowDetailPage } from './pages/WorkflowDetailPage.tsx';
 import { WorkflowEditorPage } from './pages/WorkflowEditorPage.tsx';
 import { InventoryPage } from './pages/InventoryPage.tsx';
@@ -104,6 +105,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             />
             <Route path="/leads" element={<LeadsPage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
+            <Route path="/whatsapp" element={<WhatsAppPage />} />
             <Route path="/workflows" element={<WorkflowsPage />} />
             <Route path="/workflows/new" element={<WorkflowEditorPage />} />
             <Route path="/workflows/:id" element={<WorkflowDetailPage />} />

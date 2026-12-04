@@ -1,0 +1,222 @@
+// WhatsApp messaging: automations, the message templates they use, and API shapes.
+// Business-initiated WhatsApp messages must use a template approved by Meta. The texts below are what
+// to submit in the WhatsApp partner's dashboard; the {{n}} variables are filled in by the app.
+
+export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder'] as const;
+export type WaAutomation = (typeof WA_AUTOMATIONS)[number];
+
+export type WaCategory = 'utility' | 'marketing';
+
+export interface WaTemplateSpec {
+  name: string;
+  category: WaCategory;
+  purpose: string;
+  body: string;
+  /** Sample values for each {{n}}, needed when submitting the template. */
+  sample: string[];
+  /** A "Stop promotions" quick-reply button (marketing templates). */
+  stop_button?: boolean;
+}
+
+export const WA_TEMPLATES: WaTemplateSpec[] = [
+  {
+    name: 'kj_order_confirmed',
+    category: 'utility',
+    purpose: 'Order confirmed',
+    body: "Hi {{1}}, thanks for your order {{2}} with Kochin Jerky Company. Your order: {{3}}. Total {{4}}. We'll message you here when it ships.",
+    sample: ['Asha', '#4821', '2× Original Smoked Beef Jerky', '₹600'],
+  },
+  {
+    name: 'kj_order_shipped',
+    category: 'utility',
+    purpose: 'Order shipped',
+    body: 'Hi {{1}}, your order {{2}} is on its way with {{3}} (tracking number {{4}}). Track it here: {{5}}\n\nThank you for ordering from Kochin Jerky Company.',
+    sample: ['Asha', '#4821', 'Delhivery', '1234567890', 'https://www.delhivery.com/track/package/1234567890'],
+  },
+  {
+    name: 'kj_out_for_delivery',
+    category: 'utility',
+    purpose: 'Out for delivery',
+    body: 'Hi {{1}}, your Kochin Jerky order {{2}} is out for delivery today. Please keep your phone close for the courier.',
+    sample: ['Asha', '#4821'],
+  },
+  {
+    name: 'kj_order_delivered',
+    category: 'utility',
+    purpose: 'Order delivered',
+    body: "Hi {{1}}, your order {{2}} has been delivered. If anything isn't right, reply to this message and we'll sort it out.",
+    sample: ['Asha', '#4821'],
+  },
+  {
+    name: 'kj_ndr_alert',
+    category: 'utility',
+    purpose: 'Delivery failed',
+    body: "Hi {{1}}, the courier couldn't deliver your order {{2}} ({{3}}). Reply to this message with a good time or a corrected address and we'll arrange another attempt.",
+    sample: ['Asha', '#4821', 'Delhivery'],
+  },
+  {
+    name: 'kj_payment_reminder',
+    category: 'utility',
+    purpose: 'Payment reminder',
+    body: "Hi {{1}}, your order {{2}} for {{3}} is still waiting for payment. Reply to this message if you need help completing it, and we'll ship as soon as it's paid.",
+    sample: ['Asha', '#4821', '₹600'],
+  },
+  {
+    name: 'kj_lead_followup',
+    category: 'utility',
+    purpose: 'New lead follow-up',
+    body: "Hi {{1}}, thanks for getting in touch with Kochin Jerky Company. Reply here with any questions about our jerky, bulk orders or gifting and we'll get back to you.",
+    sample: ['Asha'],
+  },
+  {
+    name: 'kj_reorder_reminder',
+    category: 'marketing',
+    purpose: 'Reorder reminder',
+    body: "Hi {{1}}, it's been a while since your last Kochin Jerky order. Restock your favourites at kochinjerkycompany.com/store, or reply here to order on WhatsApp.",
+    sample: ['Asha'],
+    stop_button: true,
+  },
+];
+
+/** Order events and the template each one sends. */
+export const ORDER_EVENT_TEMPLATES: Record<string, string> = {
+  order_confirmed: 'kj_order_confirmed',
+  order_shipped: 'kj_order_shipped',
+  out_for_delivery: 'kj_out_for_delivery',
+  order_delivered: 'kj_order_delivered',
+  ndr_alert: 'kj_ndr_alert',
+};
+
+export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; description: string; templates: string[] }> = {
+  order_updates: {
+    label: 'Order updates',
+    description: 'Confirmed, shipped with tracking, out for delivery, delivered, and failed delivery',
+    templates: ['kj_order_confirmed', 'kj_order_shipped', 'kj_out_for_delivery', 'kj_order_delivered', 'kj_ndr_alert'],
+  },
+  payment_reminder: {
+    label: 'Payment reminders',
+    description: 'Once per order, when a new order is still waiting for payment',
+    templates: ['kj_payment_reminder'],
+  },
+  lead_followup: {
+    label: 'New lead follow-up',
+    description: 'Once, after a lead with a mobile number is added in the app',
+    templates: ['kj_lead_followup'],
+  },
+  reorder_reminder: {
+    label: 'Reorder reminders',
+    description: 'Once per order, to customers who agreed to offers and haven’t ordered since',
+    templates: ['kj_reorder_reminder'],
+  },
+};
+
+export const WA_EVENT_LABELS: Record<string, string> = {
+  order_confirmed: 'Order confirmed',
+  order_shipped: 'Order shipped',
+  out_for_delivery: 'Out for delivery',
+  order_delivered: 'Order delivered',
+  ndr_alert: 'Delivery failed alert',
+  payment_reminder: 'Payment reminder',
+  lead_followup: 'Lead follow-up',
+  reorder_reminder: 'Reorder reminder',
+  broadcast: 'Offer',
+  opt_out_reply: 'Opt-out confirmation',
+};
+
+export type WaMessageStatus = 'logged' | 'queued' | 'skipped' | 'sent' | 'delivered' | 'read' | 'failed';
+
+export const WA_STATUS_LABELS: Record<WaMessageStatus, string> = {
+  logged: 'Prepared, not sent',
+  queued: 'Waiting to send',
+  skipped: 'Skipped',
+  sent: 'Sent',
+  delivered: 'Delivered',
+  read: 'Read',
+  failed: 'Failed',
+};
+
+export type WaTemplateState = 'approved' | 'pending' | 'rejected' | 'paused' | 'missing';
+
+export interface WaTemplateInfo {
+  name: string;
+  language: string;
+  category: string;
+  status: WaTemplateState;
+  body: string;
+  /** Number of {{n}} variables in the body. */
+  variables: number;
+}
+
+export interface WaSettings {
+  payment_reminder_hours: number;
+  lead_followup_hours: number;
+  reorder_days: number;
+}
+
+export interface WaStatus {
+  provider: '360dialog' | 'meta';
+  configured: boolean;
+  missing: string[];
+  blocked: string | null;
+  webhook_url: string | null;
+  last_webhook_at: string | null;
+  automations: Record<WaAutomation, boolean>;
+  settings: WaSettings;
+  /** Every template the provider has, plus any the app needs that are missing. */
+  templates: WaTemplateInfo[];
+  templates_checked_at: string | null;
+  templates_error: string | null;
+  counts: { sent_24h: number; failed_24h: number; queued: number; opted_in: number; opted_out: number };
+}
+
+export interface WaMessage {
+  id: number;
+  event: string;
+  category: WaCategory;
+  phone: string | null;
+  name: string | null;
+  status: WaMessageStatus;
+  error: string | null;
+  created_at: string;
+  sent_at: string | null;
+  order_id: number | null;
+  order_number: string | null;
+  lead_id: number | null;
+}
+
+export interface WaContact {
+  phone: string;
+  name: string | null;
+  opt_in_at: string | null;
+  opt_in_source: string | null;
+  opted_out_at: string | null;
+  marketing_opted_out_at: string | null;
+  last_inbound_at: string | null;
+}
+
+export type WaParam = { type: 'first_name' } | { type: 'text'; value: string };
+
+export const WA_AUDIENCES = ['opted_in', 'lapsed'] as const;
+export type WaAudience = (typeof WA_AUDIENCES)[number];
+
+export interface WaBroadcastInput {
+  template: string;
+  language: string;
+  params: WaParam[];
+  audience: WaAudience;
+  /** For 'lapsed': no order in this many days. */
+  days?: number;
+}
+
+export interface WaBroadcast {
+  id: number;
+  template: string;
+  audience: WaAudience;
+  days: number | null;
+  recipients: number;
+  created_at: string;
+  sent: number;
+  delivered: number;
+  read: number;
+  failed: number;
+}

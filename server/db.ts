@@ -297,6 +297,64 @@ CREATE TABLE IF NOT EXISTS batch_events (
 `;
 
 // Orders pipeline: website (WooCommerce) and offline orders, New → Shipped → Delivered.
+// WhatsApp messages: order updates, payment reminders, lead follow-ups and offers.
+// Prepared once per idem_key; the sender picks up 'queued' rows once send_after has passed.
+const notificationsTable = (name: string) => `
+CREATE TABLE IF NOT EXISTS ${name} (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id     INTEGER REFERENCES orders(id) ON DELETE CASCADE,
+  lead_id      INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+  broadcast_id INTEGER REFERENCES wa_broadcasts(id) ON DELETE SET NULL,
+  event        TEXT    NOT NULL,
+  category     TEXT    NOT NULL DEFAULT 'utility', -- utility | marketing
+  phone        TEXT,
+  name         TEXT,
+  payload      TEXT    NOT NULL,
+  idem_key     TEXT    NOT NULL UNIQUE,
+  status       TEXT    NOT NULL,                   -- logged | queued | skipped | sent | delivered | read | failed
+  error        TEXT,
+  created_at   TEXT    NOT NULL,
+  send_after   TEXT,
+  attempts     INTEGER NOT NULL DEFAULT 0,
+  provider_id  TEXT,
+  sent_at      TEXT,
+  status_at    TEXT
+);`;
+const NOTIFICATIONS_TABLE = notificationsTable('notifications');
+
+const SCHEMA_WA_INDEXES = `
+CREATE INDEX IF NOT EXISTS idx_notifications_due      ON notifications(status, send_after);
+CREATE INDEX IF NOT EXISTS idx_notifications_order    ON notifications(order_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_lead     ON notifications(lead_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_provider ON notifications(provider_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_created  ON notifications(created_at);
+`;
+
+const SCHEMA_WA = `
+-- One row per WhatsApp number we know about: consent and opt-outs.
+CREATE TABLE IF NOT EXISTS wa_contacts (
+  phone                  TEXT PRIMARY KEY,   -- +91XXXXXXXXXX
+  name                   TEXT,
+  opt_in_at              TEXT,               -- agreed to offers on WhatsApp
+  opt_in_source          TEXT,               -- app | whatsapp
+  opted_out_at           TEXT,               -- replied STOP: no automated messages at all
+  marketing_opted_out_at TEXT,               -- stopped offers only
+  last_inbound_at        TEXT,
+  updated_at             TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wa_broadcasts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  template   TEXT    NOT NULL,
+  language   TEXT    NOT NULL,
+  params     TEXT    NOT NULL,
+  audience   TEXT    NOT NULL,
+  days       INTEGER,
+  recipients INTEGER NOT NULL,
+  created_at TEXT    NOT NULL
+);
+`;
+
 const SCHEMA_ORDERS = `
 CREATE TABLE IF NOT EXISTS orders (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -362,19 +420,7 @@ CREATE TABLE IF NOT EXISTS order_events (
 );
 CREATE INDEX IF NOT EXISTS idx_order_events ON order_events(order_id);
 
--- WhatsApp messages, prepared now and sent later. One per order and event.
-CREATE TABLE IF NOT EXISTS notifications (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  order_id   INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  event      TEXT    NOT NULL,
-  phone      TEXT,
-  payload    TEXT    NOT NULL,
-  idem_key   TEXT    NOT NULL UNIQUE,
-  status     TEXT    NOT NULL,               -- logged | queued | skipped | sent | failed
-  error      TEXT,
-  created_at TEXT    NOT NULL,
-  sent_at    TEXT
-);
+${NOTIFICATIONS_TABLE}
 
 -- Changes to send back to WooCommerce; retried until the store accepts them.
 CREATE TABLE IF NOT EXISTS woo_outbox (
@@ -415,6 +461,24 @@ function migrate(db: DatabaseSync) {
   for (const [name, type] of ORDER_COLUMNS) {
     if (!orderCols.has(name)) db.exec(`ALTER TABLE orders ADD COLUMN ${name} ${type}`);
   }
+  db.exec(SCHEMA_WA); // contacts and offers first: the messages table refers to them
+  // WhatsApp messages were first order-only (order_id NOT NULL). Rebuild the table with the wider shape.
+  const notifCols = db.prepare('PRAGMA table_info(notifications)').all() as { name: string; notnull: number }[];
+  if (!notifCols.some((c) => c.name === 'lead_id')) {
+    db.exec('BEGIN');
+    try {
+      db.exec(notificationsTable('notifications_v2'));
+      db.exec(`INSERT INTO notifications_v2 (id, order_id, event, phone, payload, idem_key, status, error, created_at, sent_at)
+               SELECT id, order_id, event, phone, payload, idem_key, status, error, created_at, sent_at FROM notifications`);
+      db.exec('DROP TABLE notifications');
+      db.exec('ALTER TABLE notifications_v2 RENAME TO notifications');
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+  db.exec(SCHEMA_WA_INDEXES);
   // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
   db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
 }

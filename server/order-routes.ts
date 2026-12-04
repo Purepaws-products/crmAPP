@@ -125,7 +125,7 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
       woo_write: write.state,
       woo_write_checked_at: write.at,
       woo_pending: (db.prepare('SELECT COUNT(*) AS n FROM woo_outbox WHERE done_at IS NULL').get() as { n: number }).n,
-      whatsapp_enabled: whatsappEnabled(),
+      whatsapp_enabled: whatsappEnabled(db),
       auto_deliver_hours: AUTO_DELIVER_HOURS,
       go_live: getSetting(db, 'orders_go_live') ?? null,
       zoho: zohoStatus(db, zoho.cfg, zoho.missing, zoho.blocked),
