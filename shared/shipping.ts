@@ -25,7 +25,22 @@ export const COURIER_COMPANIES: CourierCompany[] = [
   { key: 'ecom',name: 'Ecom Express', site: 'https://ecomexpress.in', words: ['ecom express', 'ecomexpress'] },
 ];
 
-export const courierByName = (name: string | null | undefined) => {
+/**
+ * A web link that is safe to put in an href, or null. Couriers, the store and webhooks supply
+ * tracking links; anything that isn't plain http(s) (javascript:, data: ...) is dropped.
+ */
+export function safeLink(url: string | null | undefined): string | null {
+  const s = (url ?? '').trim();
+  if (!/^https?:\/\//i.test(s) || s.length > 500 || /[\s<>"']/.test(s)) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+export const courierByName =(name: string | null | undefined) => {
   const n = (name ?? '').trim().toLowerCase();
   if (!n) return null;
   return COURIER_COMPANIES.find((c) => c.name.toLowerCase() === n || c.words.some((w) => n.includes(w))) ?? null;

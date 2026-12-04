@@ -47,7 +47,7 @@ const trackingSchema = z.object({
   courier_name: text(80),
   awb: text(60),
   tracking_url: z
-    .union([z.url('Enter a full link starting with https://').max(500), z.literal(''), z.null()])
+    .union([z.url({ protocol: /^https?$/, error: 'Enter a full link starting with https://' }).max(500), z.literal(''), z.null()])
     .optional()
     .transform((v) => (v ? v : null)),
 });
@@ -69,7 +69,7 @@ const offlineSchema = z.object({
   city: text(80),
   state: text(80),
   postcode: text(12),
-  payment_status: z.enum(PAYMENT_STATUSES).refine((p) => p !== 'refunded', 'Pick a payment status'),
+  payment_status: z.enum(PAYMENT_STATUSES).refine((p) => p !== 'refunded' && p !== 'unpaid', 'Pick a payment status'),
   notes: text(1000),
   lead_id: z.number().int().positive().nullish().transform((v) => v ?? null),
   items: z

@@ -876,6 +876,7 @@ table.batch-lines .select { min-width: 180px; }
 .pay-text.pay-pending { color: var(--warn); font-weight: 500; }
 .pay-text.pay-credit { color: var(--ink-2); }
 .pay-text.pay-refunded { color: var(--muted); text-decoration: line-through; }
+.pay-text.pay-unpaid { color: var(--muted); }
 
 /* ---------- WhatsApp ---------- */
 .wa-card { margin-bottom: 16px; }

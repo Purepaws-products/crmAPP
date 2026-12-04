@@ -88,3 +88,6 @@ const shutdown = () => {
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// A background job that throws outside its own error handling is logged, not allowed to stop the
+// whole app (Node exits on unhandled rejections by default).
+process.on('unhandledRejection', (err) => console.error('Unhandled error in a background task:', err instanceof Error ? err.message : err));

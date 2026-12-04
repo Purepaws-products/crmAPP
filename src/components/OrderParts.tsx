@@ -32,7 +32,7 @@ export function ZohoBadge() {
 }
 
 export function PaymentBadge({ status }: { status: PaymentStatus }) {
-  const cls = status === 'pending' ? 'badge stock-low' : status === 'paid' ? 'badge won' : status === 'refunded' ? 'badge lost' : 'badge';
+  const cls = status === 'pending' ? 'badge stock-low' : status === 'paid' ? 'badge won' : status === 'refunded' || status === 'unpaid' ? 'badge lost' : 'badge';
   return <span className={cls}>{PAYMENT_LABELS[status]}</span>;
 }
 

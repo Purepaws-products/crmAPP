@@ -14,7 +14,7 @@ import {
   shipOrder,
   webhookToken,
 } from './orders.ts';
-import { importWooOrders, processWooOutbox, wooWriteState, type WooOrderFull, type WooWriter } from './order-sync.ts';
+import { importWooOrders, processWooOutbox, recheckPayments, wooPayment, wooWriteState, type WooOrderFull, type WooWriter } from './order-sync.ts';
 import { normalizeIndianPhone } from '../shared/orders.ts';
 
 // All names, phones and numbers below are made up.
@@ -269,5 +269,85 @@ describe('courier webhook', () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe('store payments', () => {
+  const upi = (over: Partial<WooOrderFull> = {}, meta: Record<string, string> = {}) =>
+    woo({
+      status: 'on-hold',
+      payment_method: 'wc-upi',
+      payment_method_title: 'Pay with UPI QR Code',
+      meta_data: Object.entries({ _upiwc_order_paid: 'yes', _transaction_upi_id: '412345678901', _upiwc_order_attachment_id: '77', ...meta }).map(([key, value]) => ({ key, value })),
+      ...over,
+    });
+  const razorpay = (over: Partial<WooOrderFull> = {}) =>
+    woo({ status: 'processing', payment_method: 'razorpay', payment_method_title: 'UPI/GPay, Cards', transaction_id: 'pay_TEST123', date_paid_gmt: '2026-12-02T10:01:00', ...over });
+
+  test('reads each plugin the way it records a payment', () => {
+    assert.deepEqual(wooPayment(upi()), { status: 'paid', ref: 'UPI · ref 412345678901 · screenshot sent' });
+    assert.equal(wooPayment(upi({}, { _upiwc_order_paid: 'no', _transaction_upi_id: '', _upiwc_order_attachment_id: '' })).status, 'pending');
+    assert.equal(wooPayment(upi({ status: 'cancelled' }, { _upiwc_order_paid: 'no', _transaction_upi_id: '' , _upiwc_order_attachment_id: '' })).status, 'unpaid');
+    assert.equal(wooPayment(upi({ status: 'shipped' }, { _upiwc_order_paid: 'no' })).status, 'paid', 'the store moved it on');
+    assert.deepEqual(wooPayment(razorpay()), { status: 'paid', ref: 'Razorpay pay_TEST123' });
+    assert.equal(wooPayment(razorpay({ status: 'failed', transaction_id: '', date_paid_gmt: null })).status, 'unpaid');
+    assert.equal(wooPayment(razorpay({ status: 'cancelled', transaction_id: '', date_paid_gmt: null })).status, 'unpaid');
+    assert.equal(wooPayment(razorpay({ status: 'refunded' })).status, 'refunded');
+    assert.equal(wooPayment(woo({ payment_method: 'cod', status: 'processing' })).status, 'cod');
+  });
+
+  test('a paid UPI order on hold enters New as paid, ready to ship, with its ref', () => {
+    const db = setup();
+    const o = upi();
+    importWooOrders(db, [o], NOW);
+    const ord = orderOf(db, o.id);
+    assert.equal(ord.payment_status, 'paid');
+    assert.equal(ord.payment_ref, 'UPI · ref 412345678901 · screenshot sent');
+    assert.equal(shipOrder(db, ord.id, { source: 'app', courier: 'nimbuspost', awb: 'X1' }).stage, 'shipped');
+  });
+
+  test('an unpaid UPI order turns paid when the customer confirms; a cancelled unpaid one is not paid', () => {
+    const db = setup();
+    const o = upi({}, { _upiwc_order_paid: 'no', _transaction_upi_id: '', _upiwc_order_attachment_id: '' });
+    importWooOrders(db, [o], NOW);
+    assert.equal(orderOf(db, o.id).payment_status, 'pending');
+    importWooOrders(db, [{ ...o, meta_data: upi().meta_data }], NOW);
+    assert.equal(orderOf(db, o.id).payment_status, 'paid');
+    assert.ok(orderOf(db, o.id).events.some((e) => e.kind === 'payment_confirmed'));
+
+    const c = razorpay({ status: 'pending', transaction_id: '', date_paid_gmt: null });
+    importWooOrders(db, [{ ...c, status: 'on-hold' }], NOW);
+    importWooOrders(db, [{ ...c, status: 'cancelled' }], NOW);
+    assert.equal(orderOf(db, c.id).payment_status, 'unpaid');
+  });
+
+  test('a payment confirmed in the app is not undone by the store', () => {
+    const db = setup();
+    const o = woo({ status: 'on-hold', payment_method: 'bacs' });
+    importWooOrders(db, [o], NOW);
+    confirmPayment(db, orderOf(db, o.id).id, 'app');
+    importWooOrders(db, [{ ...o, status: 'cancelled' }], NOW);
+    assert.equal(orderOf(db, o.id).payment_status, 'paid');
+  });
+
+  test('the one-time recheck fixes orders imported the old way', async () => {
+    const db = setup();
+    const hold = upi();
+    const gone = razorpay({ status: 'cancelled', transaction_id: '', date_paid_gmt: null });
+    importWooOrders(db, [hold, gone], NOW);
+    // As the old rule left them:
+    db.prepare("UPDATE orders SET payment_status = 'pending', payment_ref = NULL WHERE external_id = ?").run(hold.id);
+    db.prepare("UPDATE orders SET payment_status = 'paid' WHERE external_id = ?").run(gone.id);
+    const asked: string[] = [];
+    const fetcher = async (path: string) => {
+      asked.push(path);
+      return { items: [hold, gone], totalPages: 1 };
+    };
+    await recheckPayments(db, fetcher, NOW);
+    assert.equal(orderOf(db, hold.id).payment_status, 'paid');
+    assert.equal(orderOf(db, gone.id).payment_status, 'unpaid');
+    assert.equal(asked.length, 1);
+    await recheckPayments(db, fetcher, NOW);
+    assert.equal(asked.length, 1, 'runs once');
   });
 });

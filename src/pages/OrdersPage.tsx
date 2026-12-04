@@ -21,6 +21,7 @@ import {
   type OrderEmailRecord,
   type OrderStage,
 } from '../../shared/orders.ts';
+import { safeLink } from '../../shared/shipping.ts';
 import { WA_EVENT_LABELS, WA_STATUS_LABELS } from '../../shared/whatsapp.ts';
 import { WaConsentRow } from '../components/WaConsent.tsx';
 import {
@@ -43,6 +44,9 @@ import { useOpenLead } from '../components/LeadDrawer.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { Switch } from '../components/Switch.tsx';
+
+/** Orders that need their payment confirmed before they can ship. */
+const awaitingPayment = (o: { payment_status: string }) => o.payment_status === 'pending' || o.payment_status === 'unpaid';
 
 const STAGE_COLORS: Record<OrderStage, string> = {
   new: 'var(--red)',
@@ -142,7 +146,7 @@ export function OrdersPage() {
         ),
       onError: (err) => toast(err instanceof ApiError ? err.message : "Couldn't reach Zoho Books. Try again shortly"),
     });
-  const pending = newCol.items.filter((o) => o.payment_status === 'pending').length;
+  const pending = newCol.items.filter((o) => awaitingPayment(o)).length;
   const flagged = shippedCol.items.filter((o) => o.exception).length;
 
   return (
@@ -424,7 +428,7 @@ function useMoveOrder() {
   const to = (o: OrderCard, target: BoardStage) => {
     if (o.stage === target || o.stage === 'cancelled') return;
     if (o.stage === 'new') {
-      if (o.payment_status === 'pending') return toast(`#${o.number}: confirm the payment before shipping`);
+      if (awaitingPayment(o)) return toast(`#${o.number}: confirm the payment before shipping`);
       return setShip({ order: o, deliver: target === 'delivered' });
     }
     const back = target === 'new' || (o.stage === 'delivered' && target === 'shipped');
@@ -631,7 +635,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                       {o.tracking_url && (
                         <>
                           {' '}
-                          <a href={o.tracking_url} target="_blank" rel="noreferrer noopener">Track <ExternalLink size={12} aria-hidden /></a>
+                          <a href={safeLink(o.tracking_url) ?? undefined} target="_blank" rel="noreferrer noopener">Track <ExternalLink size={12} aria-hidden /></a>
                         </>
                       )}
                     </dd>
@@ -671,7 +675,16 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                   {o.shipped_at && <div><dt>Shipped</dt><dd>{fmtDate(o.shipped_at)}</dd></div>}
                   {o.delivered_at && <div><dt>Delivered</dt><dd>{fmtDate(o.delivered_at)}{o.delivered_by === 'auto' ? ' (automatic)' : ''}</dd></div>}
                   {isZoho(o) && <div><dt>Zoho Books invoice</dt><dd className="num">{o.number}{o.external_ref ? ` · Ref ${o.external_ref}` : ''}</dd></div>}
-                  {o.payment_method && !isZoho(o) && <div><dt>Paid with</dt><dd>{o.payment_method}</dd></div>}
+                  {o.payment_method && !isZoho(o) && <div><dt>{o.payment_status === 'unpaid' || o.payment_status === 'pending' ? 'Payment method' : 'Paid with'}</dt><dd>{o.payment_method}</dd></div>}
+                  {o.payment_ref && (
+                    <div>
+                      <dt>Payment proof</dt>
+                      <dd className="num">
+                        {o.payment_ref}
+                        {o.payment_ref.startsWith('UPI') && <div className="subtle">Entered by the customer. Match it with your bank or UPI app.</div>}
+                      </dd>
+                    </div>
+                  )}
                   {o.woo_status && <div><dt>Store status</dt><dd>{o.woo_status}{o.woo_pending > 0 ? ' · update pending' : ''}</dd></div>}
                 </dl>
                 {o.stage === 'shipped' && !o.awb && !o.history_only && (
@@ -791,13 +804,13 @@ function OrderActions({
 
   return (
     <div className="order-actions">
-      {o.stage === 'new' && o.payment_status === 'pending' && (
+      {o.stage === 'new' && awaitingPayment(o) && (
         <button className="btn" disabled={busy} onClick={() => run('confirm-payment', {}, 'Payment confirmed')}>
           <CheckCircle2 aria-hidden /> Confirm payment
         </button>
       )}
       {o.stage === 'new' && (
-        <button className="btn btn-primary" disabled={busy || o.payment_status === 'pending'} onClick={onShip} title={o.payment_status === 'pending' ? 'Confirm payment first' : undefined}>
+        <button className="btn btn-primary" disabled={busy || awaitingPayment(o)} onClick={onShip} title={awaitingPayment(o) ? 'Confirm payment first' : undefined}>
           <Truck aria-hidden /> Ship
         </button>
       )}
@@ -822,7 +835,7 @@ function OrderActions({
       <button className="btn btn-danger" disabled={busy} onClick={cancel}>
         <Ban aria-hidden /> Cancel order
       </button>
-      {o.stage === 'new' && o.payment_status === 'pending' && <p className="subtle" style={{ flexBasis: '100%' }}>Confirm the payment before shipping.</p>}
+      {o.stage === 'new' && awaitingPayment(o) && <p className="subtle" style={{ flexBasis: '100%' }}>Confirm the payment before shipping.</p>}
       {o.stage === 'shipped' && !o.exception && (
         <p className="subtle" style={{ flexBasis: '100%' }}>Flag NDR or RTO to stop the automatic delivery after {AUTO_DELIVER_HOURS} hours.</p>
       )}

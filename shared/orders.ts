@@ -21,7 +21,7 @@ export const ORDER_STAGE_LABELS: Record<OrderStage, string> = {
   cancelled: 'Cancelled',
 };
 
-export const PAYMENT_STATUSES = ['paid', 'pending', 'cod', 'credit', 'refunded'] as const;
+export const PAYMENT_STATUSES = ['paid', 'pending', 'cod', 'credit', 'refunded', 'unpaid'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 export const PAYMENT_LABELS: Record<PaymentStatus, string> = {
   paid: 'Paid',
@@ -29,7 +29,11 @@ export const PAYMENT_LABELS: Record<PaymentStatus, string> = {
   cod: 'COD',
   credit: 'B2B credit',
   refunded: 'Refunded',
+  unpaid: 'Not paid',
 };
+
+/** Payment statuses that count as money received (or due on delivery / on credit). */
+export const NOT_SALE_PAYMENTS = ['refunded', 'pending', 'unpaid'] as const;
 
 export const COURIERS = ['shiprocket', 'nimbuspost', 'other'] as const;
 export type Courier = (typeof COURIERS)[number];
@@ -82,6 +86,8 @@ export interface OrderCard {
   exception: OrderException | null;
   payment_status: PaymentStatus;
   payment_method: string | null;
+  /** Proof of payment from the store: the Razorpay payment id, or the UPI ref the customer entered. */
+  payment_ref: string | null;
   woo_status: string | null;
   total: number;
   currency: string;

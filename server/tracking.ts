@@ -9,7 +9,7 @@ import type { Db } from './db.ts';
 import { DEFAULT_BRAND } from './email.ts';
 import { HttpError } from './http.ts';
 import { MAX_BILL_BYTES, sniffBill } from './bills.ts';
-import { courierByName } from '../shared/shipping.ts';
+import { courierByName, safeLink } from '../shared/shipping.ts';
 import { COURIER_LABELS, type Courier } from '../shared/orders.ts';
 
 export const awbDir = (uploadsRoot: string) => path.join(uploadsRoot, 'awb');
@@ -74,7 +74,7 @@ export function courierLabel(o: { courier: Courier | null; courier_name: string 
 
 export function shippingInfo(db: Db, o: { id: number; courier: Courier | null; courier_name: string | null; awb: string | null; tracking_url: string | null }): ShippingInfo {
   const page = trackingPageUrl(db, o.id);
-  return { courier: courierLabel(o), awb: o.awb, link: o.tracking_url || page, page };
+  return { courier: courierLabel(o), awb: o.awb, link: safeLink(o.tracking_url) || page, page };
 }
 
 // ---------- answering "where is my order?" ----------
@@ -238,8 +238,8 @@ ${
   o.awb || courier
     ? `<div class="card"><dl>${courier ? `<dt>Courier</dt><dd>${esc(courier)}</dd>` : ''}${o.awb ? `<dt>Tracking number</dt><dd>${esc(o.awb)}</dd>` : ''}</dl>
 ${
-  o.tracking_url
-    ? `<a class="btn" href="${esc(o.tracking_url)}" rel="noopener">Track with ${esc(courier ?? 'the courier')}</a>`
+  safeLink(o.tracking_url)
+    ? `<a class="btn" href="${esc(safeLink(o.tracking_url)!)}" rel="noopener">Track with ${esc(courier ?? 'the courier')}</a>`
     : site
       ? `<a class="btn" href="${esc(site)}" rel="noopener">Open ${esc(courier!)}’s website</a><p class="note">Enter the tracking number above on their tracking page.</p>`
       : ''

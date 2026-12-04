@@ -11,9 +11,9 @@ import { adjustStock, ensureCatalogue, getItemBySku } from './inventory.ts';
 import { autoDeliver, createOfflineOrder, getOrder, shipOrder, updateTracking, webhookToken } from './orders.ts';
 import { runShippingSync, readDate, type ShippingProvider, type Shipment } from './shipping-sync.ts';
 import { renderOrderEmail, sendOrderEmails, setOrderEmails } from './order-email.ts';
-import { trackingReplyText } from './tracking.ts';
+import { trackingPageUrl, trackingReplyText } from './tracking.ts';
 import { handleWebhook, setAutomation } from './whatsapp.ts';
-import { awbCandidates, guessCourier } from '../shared/shipping.ts';
+import { awbCandidates, guessCourier, safeLink } from '../shared/shipping.ts';
 
 // All names, phones, emails and AWBs below are made up.
 process.env.WHATSAPP_PROVIDER = '360dialog';
@@ -427,5 +427,40 @@ describe('Nimbuspost signature', () => {
     assert.equal(nimbusSignature(raw, `sha256=${mac.toString('base64')}`, 's3cret'), 'valid (base64)');
     assert.match(nimbusSignature(raw, 'deadbeef', 's3cret'), /^no match/);
     assert.equal(nimbusSignature(raw, undefined, 's3cret'), 'none');
+  });
+});
+
+describe('unsafe tracking links', () => {
+  test('only plain web links are kept', () => {
+    assert.equal(safeLink('https://track.example.com/a?b=1'), 'https://track.example.com/a?b=1');
+    assert.equal(safeLink('http://x.example.com'), 'http://x.example.com');
+    for (const bad of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,hi', ' javascript:alert(1)', 'https://x.example.com/"onmouseover="x', 'ftp://x', '', null])
+      assert.equal(safeLink(bad), null, String(bad));
+  });
+
+  test('a javascript: link from a courier never reaches the order or the tracking page', async () => {
+    const db = setup();
+    const o = newOrder(db);
+    shipOrder(db, o.id, { source: 'app', courier: 'other', courier_name: 'DTDC', awb: 'D123', tracking_url: 'javascript:alert(document.cookie)' });
+    assert.equal(getOrder(db, o.id)!.tracking_url, null);
+    updateTracking(db, o.id, { tracking_url: 'javascript:alert(1)' }, 'app');
+    assert.equal(getOrder(db, o.id)!.tracking_url, null);
+    db.prepare('UPDATE orders SET tracking_url = ? WHERE id = ?').run('javascript:alert(1)', o.id); // e.g. stored before this fix
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kj-t-'));
+    const app = createApp(db, { uploadsDir: dir });
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    try {
+      const url = trackingPageUrl(db, o.id)!.replace('https://crm.example.com', `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      const res = await fetch(url);
+      const html = await res.text();
+      assert.equal(res.status, 200);
+      assert.ok(!html.includes('javascript:'), 'no javascript: link on the page');
+      assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    } finally {
+      server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

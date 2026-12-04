@@ -28,7 +28,7 @@ interface SaleRow {
   placed_at: string;
 }
 
-const saleWhere = (t = '') => `${t}stage != 'cancelled' AND ${t}payment_status NOT IN ('refunded', 'pending')`;
+const saleWhere = (t = '') => `${t}stage != 'cancelled' AND ${t}payment_status NOT IN ('refunded', 'pending', 'unpaid')`;
 const SALE_WHERE = saleWhere();
 
 const online = (r: { channel: OrderChannel }) => r.channel === 'website';

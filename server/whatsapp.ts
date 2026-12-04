@@ -438,7 +438,7 @@ export function scanReminders(db: Db, now = new Date()) {
         `SELECT o.id, o.customer_name, o.phone, o.placed_at FROM wa_contacts c
          JOIN orders o ON o.id = (
            SELECT o2.id FROM orders o2 WHERE o2.phone = c.phone AND o2.stage != 'cancelled'
-             AND o2.payment_status NOT IN ('refunded', 'pending') ORDER BY o2.placed_at DESC LIMIT 1)
+             AND o2.payment_status NOT IN ('refunded', 'pending', 'unpaid') ORDER BY o2.placed_at DESC LIMIT 1)
          WHERE c.opt_in_at IS NOT NULL AND c.opted_out_at IS NULL AND c.marketing_opted_out_at IS NULL
            AND o.placed_at <= ? AND o.placed_at > ?`,
       )
@@ -589,7 +589,7 @@ export function audienceOf(db: Db, audience: WaAudience, days: number | undefine
       `SELECT c.phone,
               COALESCE((SELECT o.customer_name FROM orders o WHERE o.phone = c.phone ORDER BY o.placed_at DESC LIMIT 1), c.name) AS name,
               (SELECT MAX(o.placed_at) FROM orders o WHERE o.phone = c.phone AND o.stage != 'cancelled'
-                 AND o.payment_status NOT IN ('refunded', 'pending')) AS last_order
+                 AND o.payment_status NOT IN ('refunded', 'pending', 'unpaid')) AS last_order
        FROM wa_contacts c
        WHERE c.opt_in_at IS NOT NULL AND c.opted_out_at IS NULL AND c.marketing_opted_out_at IS NULL`,
     )

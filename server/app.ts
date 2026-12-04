@@ -174,6 +174,16 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind Hostinger's proxy: needed for secure cookies and client IPs
+  // Basic hardening for every response: no framing (clickjacking), no MIME sniffing, no full
+  // URLs (with tracking codes) leaking to other sites, HTTPS only once a browser has seen it.
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    next();
+  });
   // WhatsApp delivery statuses and replies. Before the JSON parser: it reads the raw body itself.
   app.use('/hooks/wa', waWebhook(db, auth.secret));
   // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.

@@ -409,7 +409,7 @@ CREATE TABLE IF NOT EXISTS orders (
   postcode        TEXT,
   stage           TEXT    NOT NULL,          -- new | shipped | delivered | cancelled
   exception       TEXT,                      -- ndr | rto
-  payment_status  TEXT    NOT NULL,          -- paid | pending | cod | credit | refunded
+  payment_status  TEXT    NOT NULL,          -- paid | pending | cod | credit | refunded | unpaid
   payment_method  TEXT,
   woo_status      TEXT,
   total           REAL    NOT NULL DEFAULT 0,
@@ -552,6 +552,7 @@ const ORDER_COLUMNS: [string, string][] = [
   ['carrier_status_at', 'TEXT'],
   ['carrier_checked_at', 'TEXT'], // last time the aggregator was asked about this AWB
   ['track_code', 'TEXT'], // random code in the customer's tracking page link
+  ['payment_ref', 'TEXT'], // Razorpay payment id or the customer's UPI transaction ref, from the store
 ];
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

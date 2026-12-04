@@ -17,6 +17,7 @@ import {
   logEvent,
   queueNotification,
   shipOrder,
+  type OrderRow,
 } from './orders.ts';
 import { fetchAll, httpFetcher, type Fetcher, type WooConfig } from './woocommerce.ts';
 import type { Courier, OrderStage, PaymentStatus } from '../shared/orders.ts';
@@ -45,6 +46,8 @@ export interface WooOrderFull {
   date_completed_gmt?: string | null;
   payment_method?: string;
   payment_method_title?: string;
+  transaction_id?: string;
+  date_paid_gmt?: string | null;
   billing?: WooAddr;
   shipping?: WooAddr;
   line_items?: { sku?: string; name?: string; quantity?: number; price?: number | string; total?: string }[];
@@ -65,8 +68,46 @@ export function wooStage(o: WooOrderFull, tracking: Tracking): OrderStage {
   return 'new';
 }
 
-const wooPayment = (o: WooOrderFull): PaymentStatus =>
-  o.status === 'refunded' ? 'refunded' : o.payment_method === 'cod' ? 'cod' : o.status === 'on-hold' ? 'pending' : 'paid';
+export interface WooPayment {
+  status: PaymentStatus;
+  /** What shows the payment was made: Razorpay's payment id, or the UPI ref the customer entered. */
+  ref: string | null;
+}
+
+const metaValue = (o: WooOrderFull, key: string) => {
+  const v = (o.meta_data ?? []).find((m) => m.key === key)?.value;
+  return typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
+};
+
+/**
+ * Whether a store order was paid, from what the payment plugins record:
+ *  - Razorpay sets the transaction id and paid date when the payment goes through; failed or abandoned
+ *    payments have neither.
+ *  - The UPI QR Code plugin (wc-upi) holds the order "on-hold" for checking, but marks
+ *    _upiwc_order_paid = yes once the customer confirms the payment, usually with the UPI transaction
+ *    ref (_transaction_upi_id) and a screenshot. That counts as paid; the ref is kept so the team can
+ *    match it against the bank.
+ *  - Any order the store moved on to processing, shipped or completed was accepted as paid there.
+ */
+export function wooPayment(o: WooOrderFull): WooPayment {
+  const upiRef = metaValue(o, '_transaction_upi_id');
+  const upiPaid = /^(yes|1|true)$/i.test(metaValue(o, '_upiwc_order_paid'));
+  const screenshot = !!(metaValue(o, '_upiwc_screenshot_file') || metaValue(o, '_upiwc_order_attachment_id'));
+  const txn = clean(o.transaction_id);
+  const isUpi = o.payment_method === 'wc-upi' || upiPaid;
+  const ref = txn
+    ? `${o.payment_method === 'razorpay' ? 'Razorpay' : clean(o.payment_method_title) ?? 'Payment'} ${txn}`
+    : isUpi && (upiRef || screenshot)
+      ? ['UPI', upiRef ? `ref ${upiRef.slice(0, 60)}` : null, screenshot ? 'screenshot sent' : null].filter(Boolean).join(' · ')
+      : null;
+  if (o.status === 'refunded') return { status: 'refunded', ref };
+  if (o.payment_method === 'cod') return { status: 'cod', ref };
+  const evidence = !!txn || !!o.date_paid_gmt || (isUpi && upiPaid);
+  if (evidence) return { status: 'paid', ref };
+  if (o.status === 'cancelled' || o.status === 'failed') return { status: 'unpaid', ref };
+  if (o.status === 'on-hold' || o.status === 'pending' || o.status === 'checkout-draft') return { status: 'pending', ref };
+  return { status: 'paid', ref };
+}
 
 interface Tracking {
   courier: Courier | null;
@@ -106,6 +147,41 @@ export function wooTracking(o: WooOrderFull): Tracking {
 const trackingChanged = (cur: { awb: string | null; tracking_url: string | null; courier_name: string | null; carrier_status: string | null }, t: Tracking) =>
   (!!t.awb && !cur.awb) || (!!t.tracking_url && !cur.tracking_url) || (!!t.courier_name && !cur.courier_name) || (!!t.status && t.status !== cur.carrier_status);
 
+/**
+ * Brings an order's payment in line with the store. Only moves forward: pending or not paid ->
+ * paid, anything -> refunded, and pending -> not paid when the store cancels an unpaid order.
+ * A payment confirmed by hand in the app is never undone by the store.
+ */
+function syncPayment(db: Db, cur: OrderRow, pay: WooPayment, now: Date) {
+  let changed = false;
+  if (pay.ref && pay.ref !== cur.payment_ref) {
+    db.prepare('UPDATE orders SET payment_ref = ? WHERE id = ?').run(pay.ref, cur.id);
+    changed = true;
+  }
+  if (pay.status === cur.payment_status || cur.payment_status === 'refunded' || cur.payment_status === 'cod' || cur.payment_status === 'credit') return changed;
+  const at = now.toISOString();
+  if (pay.status === 'paid' && (cur.payment_status === 'pending' || cur.payment_status === 'unpaid')) {
+    if (cur.history_only || cur.payment_status === 'unpaid') {
+      db.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").run(at, cur.id);
+      if (!cur.history_only) logEvent(db, cur.id, 'payment_confirmed', 'Paid in the store', 'woocommerce');
+    } else confirmPayment(db, cur.id, 'woocommerce');
+    return true;
+  }
+  if (pay.status === 'refunded') {
+    db.prepare("UPDATE orders SET payment_status = 'refunded', updated_at = ? WHERE id = ?").run(at, cur.id);
+    return true;
+  }
+  // Cancelled in the store without any payment. 'paid' here was the old default for imports, unless someone confirmed it in the app.
+  if (pay.status === 'unpaid' && (cur.payment_status === 'pending' || (cur.payment_status === 'paid' && !confirmedInApp(db, cur.id)))) {
+    db.prepare("UPDATE orders SET payment_status = 'unpaid', updated_at = ? WHERE id = ?").run(at, cur.id);
+    return true;
+  }
+  return changed;
+}
+
+const confirmedInApp = (db: Db, orderId: number) =>
+  !!db.prepare("SELECT 1 FROM order_events WHERE order_id = ? AND kind = 'payment_confirmed' AND source = 'app' LIMIT 1").get(orderId);
+
 /** Upserts pipeline orders from WooCommerce orders. Returns how many orders changed. */
 export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()) {
   const live = new Date(goLive(db, now)).getTime();
@@ -125,6 +201,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
     const addr = clean(s.address_1) ? s : b;
     const email = clean(b.email)?.toLowerCase() ?? null;
     const leadId = email ? ((leadByEmail.get(email) as { id: number } | undefined)?.id ?? null) : null;
+    const pay = wooPayment(o);
 
     try {
       transaction(db, () => {
@@ -148,8 +225,9 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
             state: clean(addr.state),
             postcode: clean(addr.postcode),
             stage: history ? (target === 'new' ? 'delivered' : target) : 'new',
-            payment_status: wooPayment(o),
+            payment_status: pay.status,
             payment_method: clean(o.payment_method_title) ?? clean(o.payment_method),
+            payment_ref: pay.ref,
             woo_status: o.status,
             total: Number(o.total) || 0,
             currency: o.currency || 'INR',
@@ -177,7 +255,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
             return;
           }
           logEvent(db, id, 'placed', `Website order (${o.status})`, 'woocommerce', placedAt);
-          if (wooPayment(o) !== 'pending') queueNotification(db, id, 'order_confirmed');
+          if (pay.status !== 'pending' && pay.status !== 'unpaid') queueNotification(db, id, 'order_confirmed');
           // An order that is already further along in the store follows it.
           if (target === 'shipped' || target === 'delivered') shipOrder(db, id, { source: 'woocommerce', ...tracking });
           if (tracking.status && target !== 'delivered' && target !== 'cancelled') applyCourierUpdate(db, id, { ...tracking, at: gmt(o.date_modified_gmt) }, now, 'woocommerce');
@@ -193,8 +271,8 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
           changed++;
         }
         if (cur.lead_id == null && leadId) db.prepare('UPDATE orders SET lead_id = ? WHERE id = ?').run(leadId, cur.id);
+        if (syncPayment(db, cur, pay, now)) changed++;
         if (cur.history_only) return;
-        if (cur.payment_status === 'pending' && wooPayment(o) === 'paid') confirmPayment(db, cur.id, 'woocommerce');
         if (cur.stage === 'new' && (target === 'shipped' || target === 'delivered')) {
           shipOrder(db, cur.id, { source: 'woocommerce', ...tracking });
           changed++;
@@ -297,6 +375,33 @@ export function wooWriteState(db: Db): { state: 'unknown' | 'ok' | 'denied'; at:
 // ---------- frequent order job ----------
 
 
+/**
+ * Once: re-reads store orders whose payment was worked out the old way (on-hold = pending,
+ * everything else = paid), so UPI orders the customer paid show as paid, cancelled unpaid ones as
+ * not paid, and recent orders get their Razorpay / UPI reference.
+ */
+export async function recheckPayments(db: Db, fetcher: Fetcher, now = new Date()) {
+  if (getSetting(db, 'woo_payment_recheck_v1')) return 0;
+  const ids = (
+    db
+      .prepare(
+        `SELECT external_id FROM orders WHERE external_source = 'woocommerce' AND external_id IS NOT NULL AND (
+           payment_status = 'pending' OR (stage = 'cancelled' AND payment_status = 'paid')
+           OR (payment_ref IS NULL AND payment_status = 'paid' AND placed_at >= ?))
+         ORDER BY placed_at DESC LIMIT 1000`,
+      )
+      .all(new Date(now.getTime() - 90 * 86_400_000).toISOString()) as { external_id: number }[]
+  ).map((r) => r.external_id);
+  let changed = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = await fetchAll<WooOrderFull>(fetcher, `orders?include=${ids.slice(i, i + 100).join(',')}`);
+    changed += importWooOrders(db, batch, now);
+  }
+  setSetting(db, 'woo_payment_recheck_v1', now.toISOString());
+  if (ids.length) console.log(`Payment recheck: ${ids.length} store orders re-read, ${changed} updated`);
+  return changed;
+}
+
 let jobRunning = false;
 
 /** Every few minutes: pull recently changed store orders, send queued updates back, auto-deliver. */
@@ -320,8 +425,9 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
         const open = (
           db
             .prepare(
-              `SELECT external_id FROM orders WHERE external_source = 'woocommerce' AND history_only = 0 AND stage = 'shipped'
-               AND shipped_at >= ? AND external_id IS NOT NULL ORDER BY shipped_at DESC LIMIT 100`,
+              `SELECT external_id FROM orders WHERE external_source = 'woocommerce' AND history_only = 0 AND external_id IS NOT NULL
+               AND ((stage = 'shipped' AND shipped_at >= ?) OR (stage = 'new' AND payment_status = 'pending'))
+               ORDER BY placed_at DESC LIMIT 100`,
             )
             .all(new Date(now.getTime() - 21 * 86_400_000).toISOString()) as { external_id: number }[]
         )
@@ -331,6 +437,7 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
           const again = await fetchAll<WooOrderFull>(fetcher ?? httpFetcher(cfg), `orders?include=${open.join(',')}`);
           importWooOrders(db, again, now);
         }
+        await recheckPayments(db, fetcher ?? httpFetcher(cfg), now);
       }
       await processWooOutbox(db, writer ?? httpWriter(cfg));
     }

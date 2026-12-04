@@ -41,6 +41,7 @@ import {
   type ShipPlan,
   type ShipPlanLine,
 } from '../shared/orders.ts';
+import { safeLink } from '../shared/shipping.ts';
 import type { StockLot } from '../shared/erp.ts';
 
 export type EventSource = 'app' | 'woocommerce' | 'courier' | 'auto' | 'zoho';
@@ -62,7 +63,7 @@ export function goLive(db: Db, now = new Date()) {
 
 // ---------- reading ----------
 
-interface OrderRow {
+export interface OrderRow {
   id: number;
   channel: OrderChannel;
   external_source: string | null;
@@ -85,6 +86,7 @@ interface OrderRow {
   exception: OrderException | null;
   payment_status: PaymentStatus;
   payment_method: string | null;
+  payment_ref: string | null;
   woo_status: string | null;
   total: number;
   currency: string;
@@ -208,6 +210,7 @@ function toCard(db: Db, r: OrderRow): OrderCard {
     exception: r.exception,
     payment_status: r.payment_status,
     payment_method: r.payment_method,
+    payment_ref: r.payment_ref ?? null,
     woo_status: r.woo_status,
     total: r.total,
     currency: r.currency,
@@ -410,7 +413,7 @@ export function shipOrder(db: Db, id: number, opts: ShipOptions) {
   const o = getOrderRow(db, id);
   if (!o) throw new HttpError(404, 'Order not found');
   if (o.stage !== 'new') throw new HttpError(409, `This order is already ${o.stage}`);
-  if (opts.source === 'app' && o.payment_status === 'pending')
+  if (opts.source === 'app' && (o.payment_status === 'pending' || o.payment_status === 'unpaid'))
     throw new HttpError(409, 'Payment is still pending. Confirm the payment before shipping.');
   if (opts.source === 'app' && opts.courier === 'other' && !opts.courier_name?.trim())
     throw new HttpError(400, 'Enter the courier name');
@@ -446,7 +449,7 @@ export function shipOrder(db: Db, id: number, opts: ShipOptions) {
       opts.courier ?? null,
       opts.courier_name?.trim() || null,
       opts.awb?.trim() || null,
-      opts.tracking_url?.trim() || null,
+      safeLink(opts.tracking_url),
       o.history_only ? null : short ? 'short' : 'ok',
       iso(),
       id,
@@ -504,7 +507,7 @@ export function outForDelivery(db: Db, id: number, source: EventSource) {
 export function confirmPayment(db: Db, id: number, source: EventSource) {
   const o = getOrderRow(db, id);
   if (!o) throw new HttpError(404, 'Order not found');
-  if (o.payment_status !== 'pending') return getOrder(db, id)!;
+  if (o.payment_status !== 'pending' && o.payment_status !== 'unpaid') return getOrder(db, id)!;
   transaction(db, () => {
     db.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").run(iso(), id);
     logEvent(db, id, 'payment_confirmed', null, source);
@@ -534,7 +537,7 @@ export function updateTracking(db: Db, id: number, t: TrackingPatch, source: Eve
   db.prepare(
     `UPDATE orders SET courier = COALESCE(?, courier), courier_name = COALESCE(?, courier_name), awb = COALESCE(?, awb),
        tracking_url = COALESCE(?, tracking_url), updated_at = ? WHERE id = ?`,
-  ).run(t.courier ?? null, t.courier_name?.trim() || null, t.awb?.trim() || null, t.tracking_url?.trim() || null, iso(), id);
+  ).run(t.courier ?? null, t.courier_name?.trim() || null, t.awb?.trim() || null, safeLink(t.tracking_url), iso(), id);
   logEvent(db, id, 'tracking', [t.awb && `AWB ${t.awb}`, t.tracking_url].filter(Boolean).join(' · ') || null, source);
   const after = getOrderRow(db, id)!;
   if (after.awb && !o.awb) {
@@ -652,6 +655,7 @@ export interface NewOrderRow {
   stage: OrderStage;
   payment_status: PaymentStatus;
   payment_method: string | null;
+  payment_ref?: string | null;
   woo_status?: string | null;
   total: number;
   currency: string;
@@ -675,16 +679,16 @@ export function insertOrder(db: Db, o: NewOrderRow) {
   const r = db
     .prepare(
       `INSERT INTO orders (channel, external_source, external_id, external_ref, external_modified, number, lead_id, customer_name, phone, phone_raw, email,
-         address_1, address_2, city, state, postcode, stage, payment_status, payment_method, woo_status, total, currency,
+         address_1, address_2, city, state, postcode, stage, payment_status, payment_method, payment_ref, woo_status, total, currency,
          courier, courier_name, awb, tracking_url, history_only, notes, placed_at, shipped_at, delivered_at, delivered_by,
          cancelled_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       o.channel, o.external_source ?? null, o.external_id ?? null, o.external_ref ?? null, o.external_modified ?? null, o.number, o.lead_id, o.customer_name,
       normalizeIndianPhone(o.phone_raw), o.phone_raw, o.email, o.address_1, o.address_2, o.city, o.state, o.postcode,
-      o.stage, o.payment_status, o.payment_method, o.woo_status ?? null, o.total, o.currency,
-      o.courier ?? null, o.courier_name ?? null, o.awb ?? null, o.tracking_url ?? null, o.history_only ? 1 : 0, o.notes,
+      o.stage, o.payment_status, o.payment_method, o.payment_ref ?? null, o.woo_status ?? null, o.total, o.currency,
+      o.courier ?? null, o.courier_name ?? null, o.awb ?? null, safeLink(o.tracking_url), o.history_only ? 1 : 0, o.notes,
       o.placed_at, o.shipped_at ?? null, o.delivered_at ?? null, o.delivered_by ?? null, o.cancelled_at ?? null, now, now,
     );
   const id = Number(r.lastInsertRowid);
@@ -816,7 +820,7 @@ export function applyCourierUpdate(db: Db, orderId: number, u: CourierUpdate, no
     courier: o.courier ? undefined : (u.courier ?? undefined),
     courier_name: o.courier_name ? undefined : u.courier_name?.trim() || undefined,
     awb: o.awb ? undefined : (awb ?? undefined),
-    tracking_url: o.tracking_url ? undefined : u.tracking_url?.trim() || undefined,
+    tracking_url: o.tracking_url ? undefined : safeLink(u.tracking_url) || undefined,
   };
   const done: string[] = [];
   if (o.stage === 'new' && (meaning === 'rto' || (!awb && !meaning))) return `not shipped yet: ${status ?? 'no status'}`;
