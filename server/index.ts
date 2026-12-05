@@ -14,6 +14,7 @@ import { scheduleZohoSync, zohoConfigFromEnv } from './zoho.ts';
 import { httpTransport, scheduleWhatsApp, waConfigFromEnv } from './whatsapp.ts';
 import { scheduleOrderEmails } from './order-email.ts';
 import { scheduleShippingSync, shippingProvidersFromEnv } from './shipping-sync.ts';
+import { metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-ads.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -73,6 +74,12 @@ const shipping = shippingProvidersFromEnv();
 if (shipping.length && auth.password) {
   scheduleShippingSync(db, shipping, Math.max(5, Number(process.env.SHIPPING_SYNC_MINUTES) || 15));
   console.log(`Shipping sync enabled (${shipping.map((p) => p.key).join(', ')}).`);
+}
+// Meta ads: campaigns, ads and results every 3 hours once the token is set.
+const metaAds = metaAdsConfigFromEnv();
+if (metaAds.cfg && auth.password) {
+  scheduleMetaAdsSync(db, metaAds.cfg, Math.max(1, Number(process.env.META_ADS_SYNC_HOURS) || 3));
+  console.log(`Meta ads sync enabled (${metaAds.cfg.accountId}).`);
 }
 if (!auth.password) console.warn('APP_PASSWORD is not set: anyone who can reach this server can use the CRM.');
 

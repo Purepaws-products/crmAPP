@@ -516,9 +516,50 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_WA_INDEXES);
   db.exec(SCHEMA_ORDER_EMAILS);
   db.exec(SCHEMA_STOCK_ENTRIES);
+  db.exec(SCHEMA_ADS);
   // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
   db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
 }
+
+// Ad platforms (Meta, later Google): campaigns, ad sets and ads, and their results per day.
+const SCHEMA_ADS = `
+CREATE TABLE IF NOT EXISTS ad_objects (
+  platform         TEXT NOT NULL,             -- meta | google
+  id               TEXT NOT NULL,
+  level            TEXT NOT NULL,             -- campaign | adset | ad
+  parent_id        TEXT,                      -- an ad set's campaign, an ad's ad set
+  campaign_id      TEXT,
+  name             TEXT NOT NULL,
+  status           TEXT,                      -- the platform's effective status (ACTIVE, PAUSED ...)
+  objective        TEXT,
+  daily_budget     REAL,                      -- in the account currency (rupees, not paise)
+  lifetime_budget  REAL,
+  headline         TEXT,
+  body             TEXT,
+  thumbnail_url    TEXT,
+  link_url         TEXT,
+  created_time     TEXT,
+  updated_at       TEXT NOT NULL,
+  PRIMARY KEY (platform, id)
+);
+CREATE INDEX IF NOT EXISTS idx_ad_objects_parent ON ad_objects(platform, parent_id);
+
+CREATE TABLE IF NOT EXISTS ad_daily (
+  platform        TEXT NOT NULL,
+  ad_id           TEXT NOT NULL,
+  date            TEXT NOT NULL,              -- YYYY-MM-DD in the ad account's time zone
+  spend           REAL NOT NULL DEFAULT 0,
+  impressions     INTEGER NOT NULL DEFAULT 0,
+  reach           INTEGER NOT NULL DEFAULT 0,
+  link_clicks     INTEGER NOT NULL DEFAULT 0,
+  purchases       REAL NOT NULL DEFAULT 0,    -- as the platform reports them
+  purchase_value  REAL NOT NULL DEFAULT 0,
+  add_to_cart     REAL NOT NULL DEFAULT 0,
+  checkouts       REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (platform, ad_id, date)
+);
+CREATE INDEX IF NOT EXISTS idx_ad_daily_date ON ad_daily(platform, date);
+`;
 
 // Stock entered by staff from the stock app: one row per add, remove or count, with who did it.
 // The stock itself changes through lots and movements like everything else (ref_type 'stock_entry').
@@ -553,6 +594,13 @@ const ORDER_COLUMNS: [string, string][] = [
   ['carrier_checked_at', 'TEXT'], // last time the aggregator was asked about this AWB
   ['track_code', 'TEXT'], // random code in the customer's tracking page link
   ['payment_ref', 'TEXT'], // Razorpay payment id or the customer's UPI transaction ref, from the store
+  // Where a website order came from (WooCommerce order attribution): see shared/marketing.ts
+  ['attr_channel', 'TEXT'], // meta_ads | meta_organic | google_ads | ... | unknown
+  ['attr_source', 'TEXT'],
+  ['attr_medium', 'TEXT'],
+  ['attr_campaign', 'TEXT'], // utm_campaign: the Meta campaign id once the ads' URL tags are set up
+  ['attr_term', 'TEXT'], // utm_term: the ad set id
+  ['attr_content', 'TEXT'], // utm_content: the ad id
 ];
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

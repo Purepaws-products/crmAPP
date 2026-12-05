@@ -54,6 +54,7 @@ import type {
   ZohoSyncResult,
 } from '../shared/orders.ts';
 import type { ShippingStatus, ShippingSyncResult } from '../shared/shipping.ts';
+import type { MarketingOverview, MetaAdsStatus } from '../shared/marketing.ts';
 import type {
   WaAudience,
   WaAutomation,
@@ -848,5 +849,30 @@ export function useWaReply() {
       qc.invalidateQueries({ queryKey: ['wa', 'chats'] });
       qc.invalidateQueries({ queryKey: ['home'] });
     },
+  });
+}
+
+// ---------- marketing ----------
+
+export const useMarketingStatus = () =>
+  useQuery({
+    queryKey: ['marketing-status'],
+    queryFn: () => request<MetaAdsStatus>('/marketing/status'),
+    refetchInterval: (q) => (q.state.data?.running ? 4000 : false),
+  });
+
+export const useMarketingOverview = (from: string, to: string) =>
+  useQuery({
+    queryKey: ['marketing-overview', from, to],
+    queryFn: () => request<MarketingOverview>(`/marketing/overview?from=${from}&to=${to}`),
+    placeholderData: keepPreviousData,
+  });
+
+export function useSyncMetaAds() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<MetaAdsStatus>('/marketing/meta/sync', { method: 'POST' }),
+    onSuccess: (s) => qc.setQueryData(['marketing-status'], s),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
   });
 }

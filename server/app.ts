@@ -33,6 +33,8 @@ import { shippingProvidersFromEnv, type ShippingProvider } from './shipping-sync
 import { zohoConfigFromEnv, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { queueLeadFollowup, waWebhook, type WaTransport } from './whatsapp.ts';
 import { whatsappRouter } from './whatsapp-routes.ts';
+import { marketingRouter } from './marketing-routes.ts';
+import type { MetaGet } from './meta-ads.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -150,6 +152,9 @@ export interface AppOptions {
   zoho?: { cfg: ZohoConfig | null; missing: string[] } | null;
   /** Test hook: replaces the Zoho Books HTTP client. */
   zohoSource?: ZohoSource;
+  /** Test hooks for the Meta ads connection. */
+  metaGet?: MetaGet;
+  metaEnv?: NodeJS.ProcessEnv;
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -381,6 +386,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   });
 
   api.use('/erp', erpRouter(db, opts.dbFile ?? null, uploadsDir));
+  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv }));
 
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');

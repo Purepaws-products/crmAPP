@@ -3,6 +3,7 @@
 //    tracking added by the Shipment Tracker plugin) and moves them along when the store moves them.
 //  - processWooOutbox: sends the app's changes back (shipped / completed / processing / cancelled).
 //    Needs a Read/Write API key; with a read-only key the changes wait and the screen says so.
+import { saveAttribution } from './attribution.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { getItemBySku } from './inventory.ts';
 import {
@@ -249,6 +250,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
               return { item_id: item?.id ?? null, sku, name: clean(l.name) ?? sku, quantity: qty, unit_price: Number(l.price) || 0, line_total: Number(l.total) || 0 };
             }),
           });
+          saveAttribution(db, id, o.meta_data);
           changed++;
           if (history) {
             logEvent(db, id, 'imported', `Imported from the store as history (${o.status})`, 'woocommerce');
@@ -271,6 +273,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
           changed++;
         }
         if (cur.lead_id == null && leadId) db.prepare('UPDATE orders SET lead_id = ? WHERE id = ?').run(leadId, cur.id);
+        saveAttribution(db, cur.id, o.meta_data);
         if (syncPayment(db, cur, pay, now)) changed++;
         if (cur.history_only) return;
         if (cur.stage === 'new' && (target === 'shipped' || target === 'delivered')) {

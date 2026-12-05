@@ -29,6 +29,7 @@ import { setCurrency } from './format.ts';
 const OrdersPage = lazy(() => import('./pages/OrdersPage.tsx').then((m) => ({ default: m.OrdersPage })));
 // The staff stock app is a separate phone screen at /stock.
 const StockApp = lazy(() => import('./pages/StockApp.tsx').then((m) => ({ default: m.StockApp })));
+const MarketingPage = lazy(() => import('./pages/MarketingPage.tsx').then((m) => ({ default: m.MarketingPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
 
 /** Phones start on the home screen; larger screens go straight to the sidebar sections. */
@@ -139,6 +140,14 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
               element={
                 <Suspense fallback={<div className="loading">Loading…</div>}>
                   <AnalyticsPage />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/marketing"
+              element={
+                <Suspense fallback={<div className="loading">Loading…</div>}>
+                  <MarketingPage />
                 </Suspense>
               }
             />

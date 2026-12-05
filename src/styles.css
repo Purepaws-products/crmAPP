@@ -1000,3 +1000,11 @@ table.batch-lines .select { min-width: 180px; }
 .setting-switch > div { flex: 1; min-width: 0; }
 .row-muted td { color: var(--muted); }
 .row-muted .cell-primary { color: var(--muted); text-decoration: line-through; }
+
+/* ---------- marketing ---------- */
+.steps { margin: 12px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; line-height: 22px; }
+.steps code, .card-body code { font-size: 13px; background: var(--raised); padding: 1px 6px; border-radius: var(--r-tag); }
+.ad-name { display: flex; align-items: center; gap: 8px; min-width: 240px; }
+.ad-name > svg, .ad-chev-space { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.ad-name > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.ad-thumb { width: 40px; height: 40px; border-radius: var(--r-tag); object-fit: cover; flex: none; background: var(--raised); }
