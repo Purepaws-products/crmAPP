@@ -77,8 +77,7 @@ describe('statement parsing', () => {
 
   test('page footers and the next page header are not glued onto a narration', () => {
     const lines = [...PDF_TEXT.slice(0, 5), 'SAMPLE BANK LIMITED *Closing balance includes funds earmarked', 'State account branch GSTN:32AAAAA0000A1Z5', 'Page No .: 2', 'Account Branch : SAMPLE', ...PDF_TEXT.slice(5)];
-    const r = parseStatementText(lines.join('
-'), 'pdf', 'hdfc');
+    const r = parseStatementText(lines.join('\n'), 'pdf', 'hdfc');
     assert.equal(r.lines.length, 3);
     assert.doesNotMatch(r.lines[0].description, /GSTN|Page/);
   });
