@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -87,3 +87,16 @@ export const useAutoMatch = () => useAccMutation((bankId: number) => request<{ m
 export const useMatchLine = () =>
   useAccMutation((v: { bankLineId: number; ledger_line_id: number }) => request<void>(`/accounts/bank-lines/${v.bankLineId}/match`, json('POST', { ledger_line_id: v.ledger_line_id })));
 export const useUnmatchLine = () => useAccMutation((id: number) => request<void>(`/accounts/bank-lines/${id}/unmatch`, json('POST', {})));
+
+// ---------- parties, invoices, bills ----------
+export const useParties = () => useQuery({ queryKey: ['acc', 'parties'], queryFn: () => request<Party[]>('/accounts/parties') });
+export const useSaveParty = () =>
+  useAccMutation(({ id, ...p }: PartyInput & { id?: number }) => request<Party>(id ? `/accounts/parties/${id}` : '/accounts/parties', json(id ? 'PUT' : 'POST', p)));
+export const useDocs = (f: { kind: 'invoice' | 'bill'; open?: string }) =>
+  useQuery({ queryKey: ['acc', 'docs', f], queryFn: () => request<Doc[]>(`/accounts/docs${qs(f)}`) });
+export const useDoc = (id: number | null) => useQuery({ queryKey: ['acc', 'doc', id], enabled: id != null, queryFn: () => request<Doc>(`/accounts/docs/${id}`) });
+export const useCreateDoc = () => useAccMutation((d: DocInput) => request<Doc>('/accounts/docs', json('POST', d)));
+export const useVoidDoc = () => useAccMutation((v: { id: number; reason?: string }) => request<Doc>(`/accounts/docs/${v.id}/void`, json('POST', { reason: v.reason })));
+export const useAddPayment = () => useAccMutation(({ docId, ...p }: PaymentInput & { docId: number }) => request<Doc>(`/accounts/docs/${docId}/payments`, json('POST', p)));
+export const useVoidPayment = () => useAccMutation((id: number) => request<void>(`/accounts/payments/${id}/void`, json('POST', {})));
+export const useAgeing = (kind: 'invoice' | 'bill') => useQuery({ queryKey: ['acc', 'ageing', kind], queryFn: () => request<AgeingRow[]>(`/accounts/ageing${qs({ kind })}`) });

@@ -301,3 +301,92 @@ export interface ReconSummary {
   /** Should be 0. Anything else means a missing statement or a wrong entry. */
   unexplained: number | null;
 }
+
+// ---------- parties, invoices, bills ----------
+
+export interface Party {
+  id: number;
+  kind: 'customer' | 'vendor' | 'both';
+  name: string;
+  gstin: string | null;
+  pan: string | null;
+  phone: string | null;
+  email: string | null;
+  state_code: string | null;
+  tds_section: string | null;
+  notes: string | null;
+  receivable: number; // outstanding on invoices (paise)
+  payable: number; // outstanding on bills
+}
+export type PartyInput = Omit<Party, 'id' | 'receivable' | 'payable'>;
+
+export interface DocLineInput {
+  description: string;
+  hsn?: string | null;
+  qty: number;
+  rate: number; // paise
+  gst_rate?: number; // bills only
+  account_id: number;
+}
+
+export interface DocInput {
+  kind: 'invoice' | 'bill';
+  number?: string | null; // invoices: blank = next number
+  party_id: number;
+  date: string;
+  due_date?: string | null;
+  notes?: string | null;
+  lines: DocLineInput[];
+}
+
+export interface DocLine extends DocLineInput {
+  id: number;
+  taxable: number;
+  tax: number;
+}
+
+export interface Doc {
+  id: number;
+  kind: 'invoice' | 'bill';
+  number: string;
+  party_id: number;
+  party_name: string;
+  date: string;
+  due_date: string;
+  status: 'posted' | 'void';
+  total: number;
+  tax_total: number;
+  paid: number;
+  outstanding: number;
+  notes: string | null;
+  source: string | null;
+  journal_id: number | null;
+  lines?: DocLine[];
+  payments?: Payment[];
+}
+
+export interface PaymentInput {
+  date: string;
+  amount: number;
+  tds?: number;
+  tds_section?: string | null;
+  account_id: number;
+  reference?: string | null;
+}
+
+export interface Payment extends Required<Omit<PaymentInput, 'reference' | 'tds_section'>> {
+  id: number;
+  doc_id: number;
+  reference: string | null;
+  tds_section: string | null;
+  journal_id: number | null;
+  void: boolean;
+}
+
+export const AGE_BUCKETS = ['Not due', '1–30', '31–60', '61–90', '90+'] as const;
+export interface AgeingRow {
+  party_id: number;
+  party_name: string;
+  buckets: number[]; // one per AGE_BUCKETS
+  total: number;
+}

@@ -19,6 +19,7 @@ import {
 import { Modal } from '../components/Modal.tsx';
 import { BankTab, ReconTab, RulesTab } from './AccountsBank.tsx';
 import { ReportsTab } from './AccountsReports.tsx';
+import { DocsTab } from './AccountsDocs.tsx';
 import { AccountSelect } from '../components/AccountSelect.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { fmtDate } from '../format.ts';
@@ -32,6 +33,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something wen
 
 const TABS = [
   ['reports', 'Reports'],
+  ['docs', 'Sales & bills'],
   ['tb', 'Trial balance'],
   ['bank', 'Bank'],
   ['recon', 'Reconcile'],
@@ -65,6 +67,7 @@ export function AccountsPage() {
         </div>
       </div>
       {tab === 'reports' && <ReportsTab />}
+      {tab === 'docs' && <DocsTab />}
       {tab === 'tb' && <TrialBalanceTab />}
       {tab === 'bank' && <BankTab />}
       {tab === 'recon' && <ReconTab />}

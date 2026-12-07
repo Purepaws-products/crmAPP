@@ -174,3 +174,56 @@ INSERT OR IGNORE INTO acc_recon (bank_line_id, ledger_line_id, method, matched_a
   JOIN acc_lines l ON l.journal_id = bl.journal_id AND l.account_id = b.account_id
   WHERE bl.status = 'posted';
 `;
+
+// Sales invoices (bills of supply: a composition dealer charges no GST) and supplier bills, with
+// payments. Posting creates ledger journals; a posted document is voided (reversed), never edited.
+export const SCHEMA_ACC_DOCS = `
+CREATE TABLE IF NOT EXISTS acc_docs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind        TEXT    NOT NULL CHECK (kind IN ('invoice','bill')),
+  number      TEXT    NOT NULL,
+  party_id    INTEGER NOT NULL REFERENCES acc_parties(id),
+  date        TEXT    NOT NULL,
+  due_date    TEXT    NOT NULL,
+  status      TEXT    NOT NULL DEFAULT 'posted', -- posted | void
+  total       INTEGER NOT NULL,
+  tax_total   INTEGER NOT NULL DEFAULT 0,        -- bills: GST paid to the supplier (a cost; no input credit)
+  notes       TEXT,
+  source      TEXT,                              -- manual | woo | zoho | purchase
+  source_ref  TEXT,
+  journal_id  INTEGER REFERENCES acc_journals(id),
+  void_journal_id INTEGER REFERENCES acc_journals(id),
+  created_at  TEXT    NOT NULL,
+  UNIQUE (kind, party_id, number)
+);
+CREATE INDEX IF NOT EXISTS idx_acc_docs_party ON acc_docs(party_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_acc_docs_source ON acc_docs(source, source_ref) WHERE source_ref IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS acc_doc_lines (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id      INTEGER NOT NULL REFERENCES acc_docs(id),
+  description TEXT    NOT NULL,
+  hsn         TEXT,
+  qty         REAL    NOT NULL DEFAULT 1,
+  rate        INTEGER NOT NULL,                  -- paise per unit, before tax
+  taxable     INTEGER NOT NULL,                  -- qty x rate
+  gst_rate    REAL    NOT NULL DEFAULT 0,        -- bills only, percent
+  tax         INTEGER NOT NULL DEFAULT 0,
+  account_id  INTEGER NOT NULL REFERENCES acc_accounts(id)
+);
+
+CREATE TABLE IF NOT EXISTS acc_payments (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id      INTEGER NOT NULL REFERENCES acc_docs(id),
+  date        TEXT    NOT NULL,
+  amount      INTEGER NOT NULL,                  -- settles this much of the document (incl. TDS)
+  tds         INTEGER NOT NULL DEFAULT 0,        -- part of amount withheld as TDS
+  tds_section TEXT,
+  account_id  INTEGER NOT NULL REFERENCES acc_accounts(id), -- bank or cash
+  reference   TEXT,
+  journal_id  INTEGER REFERENCES acc_journals(id),
+  void_journal_id INTEGER REFERENCES acc_journals(id),
+  created_at  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_acc_payments_doc ON acc_payments(doc_id);
+`;

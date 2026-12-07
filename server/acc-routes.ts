@@ -6,6 +6,7 @@ import { HttpError, parse, parseId } from './http.ts';
 import { autoCategorize, ensureBuiltinRules, ignoreLines, listRules, postLines, saveRule, setCategory, unpostLine } from './acc-rules.ts';
 import { balanceSheet, cashFlow, profitAndLoss } from './acc-reports.ts';
 import { autoMatch, matchLine, reconSummary, suggestMatches, unmatchLine } from './acc-recon.ts';
+import { addPayment, ageing, createDoc, getDoc, listDocs, listParties, saveParty, voidDoc, voidPayment } from './acc-docs.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -213,6 +214,52 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
   r.post('/bank-lines/:id/unmatch', (req, res) => {
     unmatchLine(db, parseId(req), ACTOR);
     res.status(204).end();
+  });
+
+  // ---------- parties, invoices, bills ----------
+  const nul = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
+  const partyInput = z.object({
+    kind: z.enum(['customer', 'vendor', 'both']),
+    name: z.string().trim().min(1).max(120),
+    gstin: z.string().trim().toUpperCase().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/, 'Check the GSTIN').nullish().or(z.literal('')).transform((v) => v || null),
+    pan: z.string().trim().toUpperCase().regex(/^[A-Z]{5}\d{4}[A-Z]$/, 'Check the PAN').nullish().or(z.literal('')).transform((v) => v || null),
+    phone: nul(20), email: nul(120), state_code: nul(2), tds_section: nul(10), notes: nul(500),
+  });
+  r.get('/parties', (_req, res) => res.json(listParties(db)));
+  r.post('/parties', (req, res) => res.status(201).json(saveParty(db, parse(partyInput, req.body), ACTOR)));
+  r.put('/parties/:id', (req, res) => res.json(saveParty(db, parse(partyInput, req.body), ACTOR, parseId(req))));
+
+  const docInput = z.object({
+    kind: z.enum(['invoice', 'bill']),
+    number: nul(40),
+    party_id: z.number().int().positive(),
+    date: day,
+    due_date: optDay,
+    notes: nul(500),
+    lines: z.array(z.object({
+      description: z.string().trim().min(1).max(200),
+      hsn: z.string().trim().regex(/^\d{4,8}$/, 'HSN is 4 to 8 digits').nullish().or(z.literal('')).transform((v) => v || null),
+      qty: z.number().positive(),
+      rate: paise,
+      gst_rate: z.number().min(0).max(28).optional(),
+      account_id: z.number().int().positive(),
+    })).min(1).max(100),
+  });
+  r.get('/docs', (req, res) => {
+    const q = parse(z.object({ kind: z.enum(['invoice', 'bill']).optional(), party_id: z.coerce.number().int().positive().optional(), open: z.enum(['1', '0']).optional(), from: optDay, to: optDay }), req.query);
+    res.json(listDocs(db, { ...q, open: q.open === '1' }));
+  });
+  r.get('/docs/:id', (req, res) => res.json(getDoc(db, parseId(req))));
+  r.post('/docs', (req, res) => res.status(201).json(createDoc(db, parse(docInput, req.body), ACTOR)));
+  r.post('/docs/:id/void', (req, res) => res.json(voidDoc(db, parseId(req), ACTOR, parse(z.object({ reason: nul(200) }), req.body ?? {}).reason ?? undefined)));
+  r.post('/docs/:id/payments', (req, res) => {
+    const b = parse(z.object({ date: day, amount: paise.positive(), tds: paise.optional(), tds_section: nul(10), account_id: z.number().int().positive(), reference: nul(80) }), req.body);
+    res.status(201).json(addPayment(db, parseId(req), b, ACTOR));
+  });
+  r.post('/payments/:id/void', (req, res) => (voidPayment(db, parseId(req), ACTOR), res.status(204).end()));
+  r.get('/ageing', (req, res) => {
+    const q = parse(z.object({ kind: z.enum(['invoice', 'bill']), as_of: day.default(new Date().toISOString().slice(0, 10)) }), req.query);
+    res.json(ageing(db, q.kind, q.as_of));
   });
 
   return r;

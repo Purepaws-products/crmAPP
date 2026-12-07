@@ -23,6 +23,8 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 5. Reconciliation: `server/acc-recon.ts` with the `acc_recon` link table (bank line ↔ ledger line; posted lines are linked automatically). Suggestions match amount and direction within ±7 days, with text overlap breaking ties. Auto-match only takes unique matches within 3 days. The reconciliation statement covers statement balance, bank-only lines, book-only entries and an unexplained difference that should be 0. Opening-balance and reversed journals are left out. Reconcile tab. Tests: `server/acc-recon.test.ts`.
 
+6a. Parties, invoices and bills: `server/acc-docs.ts`. Invoices are bills of supply (no GST, numbered `BOS/26-27/0001`). Supplier bills store GST per line but book it as cost (no ITC). HSN on lines. Payments carry TDS (customer deducted → 1400 TDS receivable; we deducted → 2110 TDS payable). Void reverses the document and its payments. Ageing buckets by due date (paid amounts are as of now). "Sales & bills" tab. Tests: `server/acc-docs.test.ts`.
+
 ## Next (in order)
 2. (done)
 3. (done)
