@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { SCHEMA_ACC } from './acc-schema.ts';
 
 export type Db = DatabaseSync;
 
@@ -519,6 +520,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_WA_USER_IDS);
   db.exec(SCHEMA_WA_CARTS);
   db.exec(SCHEMA_ADS);
+  db.exec(SCHEMA_ACC);
   // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
   db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
 }

@@ -35,6 +35,7 @@ import { zohoConfigFromEnv, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { queueLeadFollowup, waWebhook, type WaTransport } from './whatsapp.ts';
 import { whatsappRouter } from './whatsapp-routes.ts';
 import { marketingRouter } from './marketing-routes.ts';
+import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet } from './meta-ads.ts';
 import {
   SORT_COLUMNS,
@@ -391,6 +392,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   });
 
   api.use('/erp', erpRouter(db, opts.dbFile ?? null, uploadsDir));
+  api.use('/accounts', accountsRouter(db));
   api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv }));
 
   api.use((_req, _res) => {

@@ -1,0 +1,26 @@
+# Accounts module: progress
+
+In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). Lives at `/accounts`.
+
+## Decisions
+- One business; tables live in the existing `data/crm.db` (prefix `acc_`), so the existing backup covers them.
+- Stack follows the app: Express router `server/acc-routes.ts` → `/api/accounts`, logic in `server/accounts.ts`, schema in `server/acc-schema.ts` (called from `db.ts` migrate), types in `shared/accounts.ts`, hooks in `src/accounts-api.ts`, UI in `src/pages/AccountsPage.tsx` (tabs via `?tab=`).
+- Money is integer **paise** everywhere (API included). FY runs April–March.
+- Ledger is immutable: SQLite triggers block UPDATE/DELETE on journals, lines and audit. Corrections are reversals (each journal can be reversed once). The lock date (`settings.acc_lock_date`) is enforced by a trigger and in code.
+- Audit trail is hash-chained (`verifyAudit`). The actor is always 'owner' because sign-in is a single shared password.
+- GST composition: there is no ITC, so GST on purchases goes into cost and tax on turnover is an expense (5900) with the liability in 2100. Prep for CMP-08 (quarterly) and GSTR-4 (annual) replaces GSTR-1/3B.
+- Sales and purchase documents: auto-post from existing Woo orders, Zoho invoices and Purchases (`source`, `source_ref` on journals). Accounts makes invoices only for anything else.
+- Banks: HDFC parser first, plus a generic fallback. The live-bank adapter is an interface only (Account Aggregator via Setu/Finvu comes later).
+- No skill installed. finance-manager is a generic Python/pdfplumber script with no Indian bank parsers and no categorization logic.
+
+## Done
+1. Ledger core: chart of accounts (default chart for food manufacturing on composition), journals, reversal, trial balance, account ledger, opening balances, period lock, audit trail, and the UI. Tests: `server/accounts.test.ts`.
+
+## Next (in order)
+2. Statement import: bank accounts (subtype bank), upload CSV/PDF, HDFC parser plus generic, dedupe by hash, keep original files under uploads/statements, `BankFeed` adapter interface.
+3. Categorization: rules (match text/amount → account), learn from corrections, bulk recategorize, post to ledger.
+4. Reports: P&L, balance sheet, cash flow; weekly/monthly/quarterly/yearly.
+5. Reconciliation. 6. Auto-post Woo/Zoho/purchases; parties, invoices, bills, ageing, expenses with receipts, fixed assets with depreciation, budgets. 7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
+
+## Open questions
+- None yet.

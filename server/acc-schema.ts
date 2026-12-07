@@ -1,0 +1,88 @@
+// Accounts module tables. Ledger rows and the audit trail cannot be changed or deleted (enforced by
+// triggers); corrections are made with reversing journals. Posting on or before the lock date is refused.
+
+export const SCHEMA_ACC = `
+CREATE TABLE IF NOT EXISTS acc_accounts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  code        TEXT    NOT NULL UNIQUE,
+  name        TEXT    NOT NULL,
+  type        TEXT    NOT NULL CHECK (type IN ('asset','liability','equity','income','expense')),
+  subtype     TEXT    NOT NULL,
+  system_key  TEXT    UNIQUE,              -- stable handle used by automation, e.g. 'receivable'
+  archived    INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS acc_parties (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind        TEXT    NOT NULL CHECK (kind IN ('customer','vendor','both')),
+  name        TEXT    NOT NULL,
+  gstin       TEXT,
+  pan         TEXT,
+  phone       TEXT,
+  email       TEXT,
+  state_code  TEXT,                        -- GST state code, '32' = Kerala
+  tds_section TEXT,                        -- e.g. 194C, 194J
+  lead_id     INTEGER,
+  supplier_id INTEGER,
+  notes       TEXT,
+  created_at  TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS acc_journals (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  date        TEXT    NOT NULL,
+  narration   TEXT    NOT NULL,
+  source      TEXT    NOT NULL,            -- manual | opening | bank | woo | zoho | purchase | ...
+  source_ref  TEXT,
+  reverses_id INTEGER REFERENCES acc_journals(id),
+  created_at  TEXT    NOT NULL,
+  created_by  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_acc_journals_date ON acc_journals(date);
+CREATE INDEX IF NOT EXISTS idx_acc_journals_source ON acc_journals(source, source_ref);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_acc_journals_reverses ON acc_journals(reverses_id) WHERE reverses_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS acc_lines (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  journal_id  INTEGER NOT NULL REFERENCES acc_journals(id),
+  account_id  INTEGER NOT NULL REFERENCES acc_accounts(id),
+  debit       INTEGER NOT NULL DEFAULT 0 CHECK (debit >= 0),
+  credit      INTEGER NOT NULL DEFAULT 0 CHECK (credit >= 0),
+  party_id    INTEGER REFERENCES acc_parties(id),
+  memo        TEXT,
+  CHECK ((debit > 0) <> (credit > 0))
+);
+CREATE INDEX IF NOT EXISTS idx_acc_lines_journal ON acc_lines(journal_id);
+CREATE INDEX IF NOT EXISTS idx_acc_lines_account ON acc_lines(account_id);
+CREATE INDEX IF NOT EXISTS idx_acc_lines_party ON acc_lines(party_id);
+
+-- Append-only, hash-chained: each row's hash covers the previous row's hash.
+CREATE TABLE IF NOT EXISTS acc_audit (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  at          TEXT    NOT NULL,
+  actor       TEXT    NOT NULL,
+  action      TEXT    NOT NULL,
+  entity      TEXT    NOT NULL,
+  entity_id   INTEGER,
+  detail      TEXT    NOT NULL,
+  prev_hash   TEXT    NOT NULL,
+  hash        TEXT    NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS acc_journals_no_update BEFORE UPDATE ON acc_journals
+BEGIN SELECT RAISE(ABORT, 'Journals cannot be changed; post a reversal instead'); END;
+CREATE TRIGGER IF NOT EXISTS acc_journals_no_delete BEFORE DELETE ON acc_journals
+BEGIN SELECT RAISE(ABORT, 'Journals cannot be deleted; post a reversal instead'); END;
+CREATE TRIGGER IF NOT EXISTS acc_lines_no_update BEFORE UPDATE ON acc_lines
+BEGIN SELECT RAISE(ABORT, 'Journal lines cannot be changed'); END;
+CREATE TRIGGER IF NOT EXISTS acc_lines_no_delete BEFORE DELETE ON acc_lines
+BEGIN SELECT RAISE(ABORT, 'Journal lines cannot be deleted'); END;
+CREATE TRIGGER IF NOT EXISTS acc_audit_no_update BEFORE UPDATE ON acc_audit
+BEGIN SELECT RAISE(ABORT, 'Audit trail is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS acc_audit_no_delete BEFORE DELETE ON acc_audit
+BEGIN SELECT RAISE(ABORT, 'Audit trail is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS acc_journals_lock BEFORE INSERT ON acc_journals
+WHEN NEW.date <= COALESCE((SELECT value FROM settings WHERE key = 'acc_lock_date'), '')
+BEGIN SELECT RAISE(ABORT, 'That period is locked'); END;
+`;
