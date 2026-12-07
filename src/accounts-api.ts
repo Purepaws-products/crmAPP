@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -105,3 +105,18 @@ export const useAgeing = (kind: 'invoice' | 'bill') => useQuery({ queryKey: ['ac
 export const useAutopost = () => useAccMutation(() => request<AutopostResult>('/accounts/autopost', json('POST', {})));
 export const useAutopostFrom = () => useQuery({ queryKey: ['acc', 'autopost-from'], queryFn: () => request<{ from: string }>('/accounts/autopost/from') });
 export const useSetAutopostFrom = () => useAccMutation((from: string) => request<{ from: string }>('/accounts/autopost/from', json('PUT', { from })));
+
+// ---------- expenses and attachments ----------
+export const useExpenses = () => useQuery({ queryKey: ['acc', 'expenses'], queryFn: () => request<Expense[]>('/accounts/expenses') });
+export const useCreateExpense = () => useAccMutation((e: ExpenseInput) => request<Expense>('/accounts/expenses', json('POST', e)));
+export const useVoidExpense = () => useAccMutation((id: number) => request<Expense>(`/accounts/expenses/${id}/void`, json('POST', {})));
+export const useDocAttachments = (id: number | null) =>
+  useQuery({ queryKey: ['acc', 'doc-attachments', id], enabled: id != null, queryFn: () => request<Attachment[]>(`/accounts/docs/${id}/attachments`) });
+export const useUploadAttachment = () =>
+  useAccMutation(async (v: { entity: 'expenses' | 'docs'; id: number; file: File }) => {
+    const res = await fetch(`/api/accounts/${v.entity}/${v.id}/attachments?name=${encodeURIComponent(v.file.name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: v.file });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? res.statusText);
+    return body as Attachment;
+  });
+export const attachmentUrl = (id: number) => `/api/accounts/attachments/${id}/file`;

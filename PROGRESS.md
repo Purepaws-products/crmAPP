@@ -27,6 +27,8 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 6b. Auto-posting: `server/acc-autopost.ts`, idempotent via the `acc_autopost` fingerprint table (a change means reverse and re-book). It runs when the Accounts page opens and from the Sync button, starting at the "books start" date (`acc_autopost_from`, set in Opening & lock). Paid website/WhatsApp orders go to 1210 gateway clearing; COD goes to 1220. Zoho, offline, direct, credit and unpaid orders become bills of supply for the customer. Pending orders are skipped. Cancelled or refunded orders are reversed. Purchases become supplier bills by item category (meat/spice → 5000, pouch/label/box → 5010, gas → 5420, courier → 5100). Deleted purchases void their bill. Tests: `server/acc-autopost.test.ts`.
 
+6c. Expenses: `server/acc-expenses.ts`. Direct expenses (Dr category, Cr paid-from: bank, cash, card or owner capital) with GST noted. Receipt attachments (photo/PDF, sniffed by bytes, stored in `uploads/receipts`) on expenses and on invoices/bills. Void reverses. Tests: `server/acc-expenses.test.ts` (HTTP end-to-end).
+
 ## Next (in order)
 2. (done)
 3. (done)

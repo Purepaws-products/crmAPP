@@ -240,3 +240,34 @@ CREATE TABLE IF NOT EXISTS acc_autopost (
   PRIMARY KEY (source, source_id)
 );
 `;
+
+// Expenses paid directly (no supplier bill) and receipt/document attachments.
+export const SCHEMA_ACC_EXPENSES = `
+CREATE TABLE IF NOT EXISTS acc_expenses (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  date         TEXT    NOT NULL,
+  party_id     INTEGER REFERENCES acc_parties(id),
+  account_id   INTEGER NOT NULL REFERENCES acc_accounts(id),  -- what it was for
+  paid_from_id INTEGER NOT NULL REFERENCES acc_accounts(id),  -- bank, cash, card, or owner's capital
+  amount       INTEGER NOT NULL,                              -- total paid, GST included
+  tax          INTEGER NOT NULL DEFAULT 0,                    -- GST inside amount (cost; no input credit)
+  description  TEXT    NOT NULL,
+  reference    TEXT,
+  journal_id   INTEGER REFERENCES acc_journals(id),
+  void_journal_id INTEGER REFERENCES acc_journals(id),
+  created_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_acc_expenses_date ON acc_expenses(date);
+
+CREATE TABLE IF NOT EXISTS acc_attachments (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity        TEXT    NOT NULL,  -- expense | doc
+  entity_id     INTEGER NOT NULL,
+  stored_name   TEXT    NOT NULL,
+  original_name TEXT,
+  mime          TEXT    NOT NULL,
+  size          INTEGER NOT NULL,
+  created_at    TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_acc_attachments_entity ON acc_attachments(entity, entity_id);
+`;

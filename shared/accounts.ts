@@ -398,3 +398,35 @@ export interface AutopostResult {
   reversed: number;
   errors: string[];
 }
+
+// ---------- expenses ----------
+
+export interface ExpenseInput {
+  date: string;
+  party_id?: number | null;
+  account_id: number;
+  paid_from_id: number;
+  amount: number;
+  tax?: number;
+  description: string;
+  reference?: string | null;
+}
+
+export interface Attachment {
+  id: number;
+  original_name: string | null;
+  mime: string;
+  size: number;
+}
+
+export interface Expense extends Required<Omit<ExpenseInput, 'party_id' | 'reference'>> {
+  id: number;
+  party_id: number | null;
+  party_name: string | null;
+  account_name: string;
+  paid_from_name: string;
+  reference: string | null;
+  journal_id: number | null;
+  void: boolean;
+  attachments: Attachment[];
+}

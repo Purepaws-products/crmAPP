@@ -8,6 +8,7 @@ import { balanceSheet, cashFlow, profitAndLoss } from './acc-reports.ts';
 import { autoMatch, matchLine, reconSummary, suggestMatches, unmatchLine } from './acc-recon.ts';
 import { addPayment, ageing, createDoc, getDoc, listDocs, listParties, saveParty, voidDoc, voidPayment } from './acc-docs.ts';
 import { autopost, autopostFrom, setAutopostFrom } from './acc-autopost.ts';
+import { addAttachment, attachmentFile, createExpense, listAttachments, listExpenses, MAX_RECEIPT_BYTES, voidExpense } from './acc-expenses.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -269,6 +270,36 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
   r.put('/autopost/from', (req, res) => {
     setAutopostFrom(db, parse(z.object({ from: day }), req.body).from);
     res.json({ from: autopostFrom(db) });
+  });
+
+  // ---------- expenses and attachments ----------
+  r.get('/expenses', (req, res) => {
+    const q = parse(z.object({ from: optDay, to: optDay }), req.query);
+    res.json(listExpenses(db, q.from, q.to));
+  });
+  r.post('/expenses', (req, res) => {
+    const b = parse(z.object({
+      date: day, party_id: z.number().int().positive().nullish(), account_id: z.number().int().positive(), paid_from_id: z.number().int().positive(),
+      amount: paise.positive(), tax: paise.optional(), description: z.string().trim().min(1).max(200), reference: nul(80),
+    }), req.body);
+    res.status(201).json(createExpense(db, b, ACTOR));
+  });
+  r.post('/expenses/:id/void', (req, res) => res.json(voidExpense(db, parseId(req), ACTOR)));
+  const attach = (entity: 'expense' | 'doc') => [
+    express.raw({ type: () => true, limit: MAX_RECEIPT_BYTES + 1024 }),
+    (req: express.Request, res: express.Response) => {
+      if (!uploadsDir) throw new HttpError(503, 'File storage is not set up');
+      const name = typeof req.query.name === 'string' ? req.query.name : null;
+      res.status(201).json(addAttachment(db, uploadsDir, entity, parseId(req), Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), name, ACTOR));
+    },
+  ];
+  r.post('/expenses/:id/attachments', ...attach('expense'));
+  r.post('/docs/:id/attachments', ...attach('doc'));
+  r.get('/docs/:id/attachments', (req, res) => res.json(listAttachments(db, 'doc', parseId(req))));
+  r.get('/attachments/:id/file', (req, res) => {
+    if (!uploadsDir) throw new HttpError(503, 'File storage is not set up');
+    const f = attachmentFile(db, uploadsDir, parseId(req));
+    res.type(f.mime).attachment(f.name).sendFile(f.path);
   });
 
   return r;

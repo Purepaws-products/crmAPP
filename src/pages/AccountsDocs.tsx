@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { AGE_BUCKETS, toPaise, type Party, type PartyInput } from '../../shared/accounts.ts';
-import { useAccounts, useAddPayment, useAgeing, useCreateDoc, useDoc, useDocs, useParties, useSaveParty, useVoidDoc, useVoidPayment } from '../accounts-api.ts';
+import { Paperclip, Plus, Trash2 } from 'lucide-react';
+import { AGE_BUCKETS, toPaise, type Attachment, type Party, type PartyInput } from '../../shared/accounts.ts';
+import { attachmentUrl, useCreateExpense, useDocAttachments, useExpenses, useUploadAttachment, useVoidExpense, useAccounts, useAddPayment, useAgeing, useCreateDoc, useDoc, useDocs, useParties, useSaveParty, useVoidDoc, useVoidPayment } from '../accounts-api.ts';
 import { AccountSelect } from '../components/AccountSelect.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -11,7 +11,7 @@ const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR',
 const money = (p: number) => inr.format(p / 100);
 const today = () => new Date().toISOString().slice(0, 10);
 type Kind = 'invoice' | 'bill';
-const VIEWS = [['invoice', 'Invoices'], ['bill', 'Bills'], ['parties', 'Customers & vendors'], ['ageing', 'Ageing']] as const;
+const VIEWS = [['invoice', 'Invoices'], ['bill', 'Bills'], ['expenses', 'Expenses'], ['parties', 'Customers & vendors'], ['ageing', 'Ageing']] as const;
 
 export function DocsTab() {
   const [view, setView] = useState<(typeof VIEWS)[number][0]>('invoice');
@@ -21,6 +21,7 @@ export function DocsTab() {
         {VIEWS.map(([k, l]) => <button key={k} aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>)}
       </div>
       {(view === 'invoice' || view === 'bill') && <DocList key={view} kind={view} />}
+      {view === 'expenses' && <Expenses />}
       {view === 'parties' && <Parties />}
       {view === 'ageing' && <><Ageing kind="invoice" /><Ageing kind="bill" /></>}
     </>
@@ -123,6 +124,7 @@ function DocForm({ kind, onClose }: { kind: Kind; onClose: () => void }) {
 
 function DocView({ id, onClose }: { id: number; onClose: () => void }) {
   const d = useDoc(id).data;
+  const files = useDocAttachments(id).data ?? [];
   const accounts = (useAccounts().data ?? []).filter((a) => ['bank', 'cash', 'clearing'].includes(a.subtype));
   const pay = useAddPayment();
   const voidDoc = useVoidDoc();
@@ -139,6 +141,7 @@ function DocView({ id, onClose }: { id: number; onClose: () => void }) {
     <Modal title={`${d.kind === 'invoice' ? 'Invoice' : 'Bill'} ${d.number}`} onClose={onClose}
       footer={d.status === 'posted' ? <button className="btn btn-danger" onClick={() => window.confirm('Void this document? Its ledger entries are reversed.') && voidDoc.mutate({ id: d.id }, { onError: (e) => toast(e.message) })}>Void</button> : <span className="muted">Void</span>}>
       <p>{d.party_name} · {fmtDate(d.date)} · due {fmtDate(d.due_date)}{d.status === 'void' && ' · VOID'}</p>
+      <Attachments entity="docs" id={d.id} files={files} />
       <table className="table">
         <thead><tr><th>Item</th><th>HSN</th><th className="num">Qty</th><th className="num">Taxable</th>{d.kind === 'bill' && <th className="num">GST</th>}</tr></thead>
         <tbody>
@@ -232,6 +235,70 @@ function Ageing({ kind }: { kind: Kind }) {
           </tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+export function Attachments({ entity, id, files }: { entity: 'expenses' | 'docs'; id: number; files: Attachment[] }) {
+  const upload = useUploadAttachment();
+  const toast = useToast();
+  return (
+    <div className="note-line">
+      {files.map((f) => <a key={f.id} href={attachmentUrl(f.id)} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}><Paperclip aria-hidden size={14} /> {f.original_name ?? 'file'}</a>)}
+      <label className="link-btn" style={{ cursor: 'pointer' }}>
+        {upload.isPending ? 'Uploading…' : '+ Receipt'}
+        <input type="file" hidden accept="image/*,application/pdf" onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) upload.mutate({ entity, id, file }, { onError: (err) => toast(err.message) });
+        }} />
+      </label>
+    </div>
+  );
+}
+
+function Expenses() {
+  const list = useExpenses().data ?? [];
+  const accounts = useAccounts().data ?? [];
+  const parties = useParties().data ?? [];
+  const create = useCreateExpense();
+  const voidExp = useVoidExpense();
+  const toast = useToast();
+  const payFrom = accounts.filter((a) => ['bank', 'cash', 'credit_card', 'equity'].includes(a.subtype));
+  const [f, setF] = useState({ date: today(), description: '', amount: '', tax: '', account_id: '', paid_from_id: '', party_id: '', reference: '' });
+  const submit = () =>
+    create.mutate(
+      { date: f.date, description: f.description, amount: toPaise(Number(f.amount)), tax: toPaise(Number(f.tax) || 0), account_id: Number(f.account_id), paid_from_id: Number(f.paid_from_id), party_id: f.party_id ? Number(f.party_id) : null, reference: f.reference || null },
+      { onSuccess: () => (toast('Expense saved. Attach the receipt below.'), setF({ ...f, description: '', amount: '', tax: '', reference: '' })), onError: (e) => toast(e.message) },
+    );
+  return (
+    <div className="card">
+      <div className="card-header"><h2>Expenses</h2><span className="muted">Paid straight away, without a supplier bill. Paid personally? Choose Owner's capital.</span></div>
+      <div className="card-body form-grid">
+        <label className="field"><span className="field-label">Date</span><input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+        <label className="field"><span className="field-label">What for</span><input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
+        <label className="field"><span className="field-label">Amount ₹ (incl. GST)</span><input className="input num" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>
+        <label className="field"><span className="field-label">GST in it ₹</span><input className="input num" inputMode="decimal" value={f.tax} onChange={(e) => setF({ ...f, tax: e.target.value })} /></label>
+        <label className="field"><span className="field-label">Category</span><AccountSelect value={f.account_id} onChange={(v) => setF({ ...f, account_id: v })} accounts={accounts.filter((a) => a.type === 'expense' || a.subtype === 'fixed_asset')} /></label>
+        <label className="field"><span className="field-label">Paid from</span><AccountSelect value={f.paid_from_id} onChange={(v) => setF({ ...f, paid_from_id: v })} accounts={payFrom} /></label>
+        <label className="field"><span className="field-label">Vendor (optional)</span>
+          <select className="input" value={f.party_id} onChange={(e) => setF({ ...f, party_id: e.target.value })}><option value="">–</option>{parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label className="field"><span className="field-label">Reference</span><input className="input" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
+        <button className="btn btn-primary" disabled={!f.description || !f.amount || !f.account_id || !f.paid_from_id || create.isPending} onClick={submit}>Save expense</button>
+      </div>
+      <table className="table">
+        <thead><tr><th>Date</th><th>What for</th><th>Category</th><th>Paid from</th><th className="num">Amount</th><th>Receipts</th><th /></tr></thead>
+        <tbody>
+          {list.map((e) => (
+            <tr key={e.id} className={e.void ? 'row-muted' : undefined}>
+              <td className="nowrap">{fmtDate(e.date)}</td><td>{e.description}{e.party_name ? <div className="muted">{e.party_name}</div> : null}</td>
+              <td>{e.account_name}</td><td>{e.paid_from_name}</td><td className="num">{money(e.amount)}</td>
+              <td>{!e.void && <Attachments entity="expenses" id={e.id} files={e.attachments} />}</td>
+              <td>{e.void ? 'void' : <button className="link-btn" onClick={() => window.confirm('Void this expense?') && voidExp.mutate(e.id)}>Void</button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
