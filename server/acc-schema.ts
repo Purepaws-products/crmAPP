@@ -227,3 +227,16 @@ CREATE TABLE IF NOT EXISTS acc_payments (
 );
 CREATE INDEX IF NOT EXISTS idx_acc_payments_doc ON acc_payments(doc_id);
 `;
+
+// What auto-posting has already booked for each order or purchase, so a re-run only books changes.
+export const SCHEMA_ACC_AUTOPOST = `
+CREATE TABLE IF NOT EXISTS acc_autopost (
+  source      TEXT    NOT NULL,  -- order | purchase
+  source_id   INTEGER NOT NULL,
+  fingerprint TEXT    NOT NULL,  -- what was booked; a change means reverse and re-book
+  journal_id  INTEGER REFERENCES acc_journals(id),
+  doc_id      INTEGER REFERENCES acc_docs(id),
+  posted_at   TEXT    NOT NULL,
+  PRIMARY KEY (source, source_id)
+);
+`;

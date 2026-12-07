@@ -25,6 +25,8 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 6a. Parties, invoices and bills: `server/acc-docs.ts`. Invoices are bills of supply (no GST, numbered `BOS/26-27/0001`). Supplier bills store GST per line but book it as cost (no ITC). HSN on lines. Payments carry TDS (customer deducted → 1400 TDS receivable; we deducted → 2110 TDS payable). Void reverses the document and its payments. Ageing buckets by due date (paid amounts are as of now). "Sales & bills" tab. Tests: `server/acc-docs.test.ts`.
 
+6b. Auto-posting: `server/acc-autopost.ts`, idempotent via the `acc_autopost` fingerprint table (a change means reverse and re-book). It runs when the Accounts page opens and from the Sync button, starting at the "books start" date (`acc_autopost_from`, set in Opening & lock). Paid website/WhatsApp orders go to 1210 gateway clearing; COD goes to 1220. Zoho, offline, direct, credit and unpaid orders become bills of supply for the customer. Pending orders are skipped. Cancelled or refunded orders are reversed. Purchases become supplier bills by item category (meat/spice → 5000, pouch/label/box → 5010, gas → 5420, courier → 5100). Deleted purchases void their bill. Tests: `server/acc-autopost.test.ts`.
+
 ## Next (in order)
 2. (done)
 3. (done)
@@ -32,4 +34,6 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 6. Auto-post Woo/Zoho/purchases; parties, invoices, bills, ageing, expenses with receipts, fixed assets with depreciation, budgets. 7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
 
 ## Open questions
-- None yet.
+- Purchase prices are assumed to include GST (full cost). Confirm with the user.
+- Order totals include shipping; everything goes to Sales (there is no shipping split in the orders data).
+- Receipts for invoices: record them on the invoice and the bank line then matches in Reconcile. Not done yet: settling an invoice straight from a bank line.

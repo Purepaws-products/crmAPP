@@ -7,6 +7,7 @@ import { autoCategorize, ensureBuiltinRules, ignoreLines, listRules, postLines, 
 import { balanceSheet, cashFlow, profitAndLoss } from './acc-reports.ts';
 import { autoMatch, matchLine, reconSummary, suggestMatches, unmatchLine } from './acc-recon.ts';
 import { addPayment, ageing, createDoc, getDoc, listDocs, listParties, saveParty, voidDoc, voidPayment } from './acc-docs.ts';
+import { autopost, autopostFrom, setAutopostFrom } from './acc-autopost.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -260,6 +261,14 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
   r.get('/ageing', (req, res) => {
     const q = parse(z.object({ kind: z.enum(['invoice', 'bill']), as_of: day.default(new Date().toISOString().slice(0, 10)) }), req.query);
     res.json(ageing(db, q.kind, q.as_of));
+  });
+
+  // ---------- auto-posting from orders and purchases ----------
+  r.post('/autopost', (_req, res) => res.json(autopost(db)));
+  r.get('/autopost/from', (_req, res) => res.json({ from: autopostFrom(db) }));
+  r.put('/autopost/from', (req, res) => {
+    setAutopostFrom(db, parse(z.object({ from: day }), req.body).from);
+    res.json({ from: autopostFrom(db) });
   });
 
   return r;

@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -100,3 +100,8 @@ export const useVoidDoc = () => useAccMutation((v: { id: number; reason?: string
 export const useAddPayment = () => useAccMutation(({ docId, ...p }: PaymentInput & { docId: number }) => request<Doc>(`/accounts/docs/${docId}/payments`, json('POST', p)));
 export const useVoidPayment = () => useAccMutation((id: number) => request<void>(`/accounts/payments/${id}/void`, json('POST', {})));
 export const useAgeing = (kind: 'invoice' | 'bill') => useQuery({ queryKey: ['acc', 'ageing', kind], queryFn: () => request<AgeingRow[]>(`/accounts/ageing${qs({ kind })}`) });
+
+// ---------- auto-posting ----------
+export const useAutopost = () => useAccMutation(() => request<AutopostResult>('/accounts/autopost', json('POST', {})));
+export const useAutopostFrom = () => useQuery({ queryKey: ['acc', 'autopost-from'], queryFn: () => request<{ from: string }>('/accounts/autopost/from') });
+export const useSetAutopostFrom = () => useAccMutation((from: string) => request<{ from: string }>('/accounts/autopost/from', json('PUT', { from })));

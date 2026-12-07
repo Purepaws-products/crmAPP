@@ -390,3 +390,11 @@ export interface AgeingRow {
   buckets: number[]; // one per AGE_BUCKETS
   total: number;
 }
+
+export interface AutopostResult {
+  from: string;
+  orders: number;
+  purchases: number;
+  reversed: number;
+  errors: string[];
+}

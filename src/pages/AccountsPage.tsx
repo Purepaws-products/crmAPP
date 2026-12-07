@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, RotateCcw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { Plus, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import { ACCOUNT_SUBTYPES, ACCOUNT_TYPES, financialYear, toPaise, type AccountSubtype, type AccountType } from '../../shared/accounts.ts';
 import {
   useAccounts,
+  useAutopost,
+  useAutopostFrom,
+  useSetAutopostFrom,
   useAccSettings,
   useAudit,
   useCreateAccount,
@@ -45,9 +48,18 @@ const TABS = [
 ] as const;
 
 export function AccountsPage() {
+  const settings = useAccSettings().data;
+  const sync = useAutopost();
+  const toast = useToast();
+  const runSync = (quiet: boolean) =>
+    sync.mutate(undefined, {
+      onSuccess: (r) => (!quiet || r.orders || r.purchases || r.errors.length) && toast(r.errors.length ? `Booked ${r.orders} orders, ${r.purchases} purchases; ${r.errors.length} problems: ${r.errors[0]}` : `Booked ${r.orders} orders and ${r.purchases} purchases${r.reversed ? `, updated ${r.reversed}` : ''}`),
+      onError: (e) => toast(e.message),
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => runSync(true), []);
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') ?? 'reports';
-  const settings = useAccSettings().data;
   return (
     <>
       <div className="page-header">
@@ -59,6 +71,7 @@ export function AccountsPage() {
           </p>
         </div>
         <div className="header-actions">
+          <button className="btn btn-sm" disabled={sync.isPending} onClick={() => runSync(false)} title="Book new orders and purchases"><RefreshCw aria-hidden /> {sync.isPending ? 'Syncing…' : 'Sync orders & purchases'}</button>
           <div className="seg" role="group" aria-label="Section">
             {TABS.map(([k, label]) => (
               <button key={k} aria-pressed={tab === k} onClick={() => setParams({ tab: k })}>{label}</button>
@@ -318,6 +331,9 @@ function SetupTab() {
   const setOpening = useSetOpening();
   const toast = useToast();
   const [lock, setLockInput] = useState('');
+  const apFrom = useAutopostFrom().data?.from;
+  const setApFrom = useSetAutopostFrom();
+  const [apInput, setApInput] = useState('');
   const [date, setDate] = useState(`${financialYear(today()).from.slice(0, 4)}-03-31`);
   const [vals, setVals] = useState<Record<number, string>>({});
   const balanceSheet = useMemo(() => accounts.filter((a) => ['asset', 'liability', 'equity'].includes(a.type) && a.subtype !== 'opening' && !a.archived), [accounts]);
@@ -357,6 +373,11 @@ function SetupTab() {
       <div className="card">
         <div className="card-header"><h2>Period lock</h2></div>
         <div className="card-body">
+          <p className="muted">Website, WhatsApp and Zoho orders and Purchases are booked automatically from <strong>{apFrom ? fmtDate(apFrom) : '…'}</strong>. Set this to the day your books start, the day after your opening balances.</p>
+          <div className="header-actions" style={{ marginBottom: 16 }}>
+            <input className="input" type="date" value={apInput} onChange={(e) => setApInput(e.target.value)} />
+            <button className="btn btn-sm" disabled={!apInput} onClick={() => setApFrom.mutate(apInput, { onSuccess: () => toast('Saved. Use Sync to book from the new date.') })}>Set start date</button>
+          </div>
           <p className="muted">
             Nothing can be posted on or before the lock date. Lock each month once it has been reconciled, and lock the year once your CA has filed.
             {settings?.lock_date ? ` Currently locked up to ${fmtDate(settings.lock_date)}.` : ' Nothing is locked.'}
