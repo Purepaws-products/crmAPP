@@ -18,6 +18,7 @@ import {
 } from '../accounts-api.ts';
 import { Modal } from '../components/Modal.tsx';
 import { BankTab, RulesTab } from './AccountsBank.tsx';
+import { ReportsTab } from './AccountsReports.tsx';
 import { AccountSelect } from '../components/AccountSelect.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { fmtDate } from '../format.ts';
@@ -30,6 +31,7 @@ const TYPE_LABEL: Record<AccountType, string> = { asset: 'Assets', liability: 'L
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
 const TABS = [
+  ['reports', 'Reports'],
   ['tb', 'Trial balance'],
   ['bank', 'Bank'],
   ['rules', 'Rules'],
@@ -41,7 +43,7 @@ const TABS = [
 
 export function AccountsPage() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') ?? 'tb';
+  const tab = params.get('tab') ?? 'reports';
   const settings = useAccSettings().data;
   return (
     <>
@@ -61,6 +63,7 @@ export function AccountsPage() {
           </div>
         </div>
       </div>
+      {tab === 'reports' && <ReportsTab />}
       {tab === 'tb' && <TrialBalanceTab />}
       {tab === 'bank' && <BankTab />}
       {tab === 'rules' && <RulesTab />}

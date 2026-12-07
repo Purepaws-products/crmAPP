@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Db } from './db.ts';
 import { HttpError, parse, parseId } from './http.ts';
 import { autoCategorize, ensureBuiltinRules, ignoreLines, listRules, postLines, saveRule, setCategory, unpostLine } from './acc-rules.ts';
+import { balanceSheet, cashFlow, profitAndLoss } from './acc-reports.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -176,6 +177,25 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
   r.get('/rules', (_req, res) => res.json(listRules(db)));
   r.post('/rules', (req, res) => (saveRule(db, parse(ruleInput, req.body), ACTOR), res.status(201).json(listRules(db))));
   r.put('/rules/:id', (req, res) => (saveRule(db, { ...parse(ruleInput, req.body), id: parseId(req) }, ACTOR), res.json(listRules(db))));
+
+  // ---------- reports ----------
+  const grain = z.enum(['week', 'month', 'quarter', 'year', 'total']).default('total');
+  const range = () => {
+    const fy = financialYear(new Date().toISOString().slice(0, 10));
+    return z.object({ from: day.default(fy.from), to: day.default(fy.to), grain });
+  };
+  r.get('/reports/pl', (req, res) => {
+    const q = parse(range(), req.query);
+    res.json(profitAndLoss(db, q.from, q.to, q.grain));
+  });
+  r.get('/reports/bs', (req, res) => {
+    const q = parse(range(), req.query);
+    res.json(balanceSheet(db, q.to, q.grain, q.from));
+  });
+  r.get('/reports/cf', (req, res) => {
+    const q = parse(range(), req.query);
+    res.json(cashFlow(db, q.from, q.to, q.grain));
+  });
 
   return r;
 }

@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -71,3 +71,7 @@ export const useRules = () => useQuery({ queryKey: ['acc', 'rules'], queryFn: ()
 export const useSaveRule = () =>
   useAccMutation(({ id, ...r }: { id?: number; pattern: string; direction: Rule['direction']; account_id: number; active?: boolean }) =>
     request<Rule[]>(id ? `/accounts/rules/${id}` : '/accounts/rules', json(id ? 'PUT' : 'POST', r)));
+
+// ---------- reports ----------
+export const useReport = (kind: 'pl' | 'bs' | 'cf', from: string, to: string, grain: string) =>
+  useQuery({ queryKey: ['acc', 'report', kind, from, to, grain], queryFn: () => request<Report>(`/accounts/reports/${kind}${qs({ from, to, grain })}`) });

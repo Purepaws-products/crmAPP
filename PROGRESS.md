@@ -19,10 +19,12 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 3. Categorisation: `server/acc-rules.ts`. Built-in rules for common Indian narrations (Razorpay, couriers, Meta/Google ads, KSEB, bank charges, GST/TDS payments). Learned rules come from corrections via `counterparty()`, which extracts the name from UPI/NEFT/POS narrations; a correction re-applies to similar unposted lines. Bulk set/ignore/post. Posting is one journal per line (`source=bank`, `source_ref=line:<id>`). Undo reverses the journal on the original date, or today if that date is locked. Rules tab in the UI. Tests: `server/acc-rules.test.ts`.
 
+4. Reports: `server/acc-reports.ts`. P&L (sales, COGS, gross profit, other income, opex, net), balance sheet (no closing entries; earlier-year profit shown as "P&L b/f"), direct-method cash flow (split by the counter-lines of cash/bank journals; operating/investing/financing), with columns by week/month/FY quarter/FY year (`splitPeriods` in shared). Each report carries self-checks (BS balances, cash ties to the ledger). Reports tab is the default. Tests: `server/acc-reports.test.ts`.
+
 ## Next (in order)
 2. (done)
 3. (done)
-4. Reports: P&L, balance sheet, cash flow; weekly/monthly/quarterly/yearly.
+4. (done)
 5. Reconciliation. 6. Auto-post Woo/Zoho/purchases; parties, invoices, bills, ageing, expenses with receipts, fixed assets with depreciation, budgets. 7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
 
 ## Open questions

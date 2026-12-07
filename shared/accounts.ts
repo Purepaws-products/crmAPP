@@ -198,3 +198,81 @@ export interface Rule {
   active: boolean;
   hits: number;
 }
+
+// ---------- reports ----------
+
+export const GRAINS = ['week', 'month', 'quarter', 'year'] as const;
+export type Grain = (typeof GRAINS)[number] | 'total';
+
+export interface ReportColumn {
+  key: string;
+  label: string;
+  from: string;
+  to: string;
+}
+
+export interface ReportRow {
+  kind: 'heading' | 'account' | 'subtotal' | 'total';
+  label: string;
+  account_id?: number;
+  code?: string;
+  /** One value per column (paise), then `total`. Signs are already "natural" (income and expenses positive). */
+  values: number[];
+  total: number;
+}
+
+export interface Report {
+  title: string;
+  subtitle: string;
+  columns: ReportColumn[];
+  rows: ReportRow[];
+  /** e.g. "Balance sheet balances" or a warning when it doesn't. */
+  checks: { ok: boolean; message: string }[];
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const iso = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Splits from..to into weeks (Mon–Sun), months, Indian FY quarters (Q1 = Apr–Jun) or financial years. */
+export function splitPeriods(from: string, to: string, grain: Grain): ReportColumn[] {
+  if (grain === 'total') return [{ key: 'total', label: 'Total', from, to }];
+  const out: ReportColumn[] = [];
+  let d = new Date(`${from}T00:00:00Z`);
+  const end = new Date(`${to}T00:00:00Z`);
+  while (d <= end) {
+    let s: Date;
+    let e: Date;
+    let label: string;
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth();
+    if (grain === 'week') {
+      s = new Date(d);
+      s.setUTCDate(s.getUTCDate() - ((s.getUTCDay() + 6) % 7));
+      e = new Date(s);
+      e.setUTCDate(e.getUTCDate() + 6);
+      label = `${s.getUTCDate()} ${MON[s.getUTCMonth()]}`;
+    } else if (grain === 'month') {
+      s = new Date(Date.UTC(y, m, 1));
+      e = new Date(Date.UTC(y, m + 1, 0));
+      label = `${MON[m]} ${String(y).slice(2)}`;
+    } else if (grain === 'quarter') {
+      const fq = Math.floor(((m + 9) % 12) / 3); // 0 = Apr–Jun … 3 = Jan–Mar
+      const fyStart = m >= 3 ? y : y - 1;
+      s = new Date(Date.UTC(fq === 3 ? fyStart + 1 : fyStart, (fq * 3 + 3) % 12, 1));
+      e = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + 3, 0));
+      label = `Q${fq + 1} ${String(fyStart).slice(2)}-${String(fyStart + 1).slice(2)}`;
+    } else {
+      const fy = m >= 3 ? y : y - 1;
+      s = new Date(Date.UTC(fy, 3, 1));
+      e = new Date(Date.UTC(fy + 1, 2, 31));
+      label = `FY ${fy}-${String(fy + 1).slice(2)}`;
+    }
+    const cs = iso(s) < from ? from : iso(s);
+    const ce = iso(e) > to ? to : iso(e);
+    out.push({ key: cs, label, from: cs, to: ce });
+    d = new Date(e);
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out;
+}
