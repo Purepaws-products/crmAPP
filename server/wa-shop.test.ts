@@ -352,15 +352,16 @@ describe('WhatsApp shop: catalog filled by the Facebook for WooCommerce plugin',
   test('product ids like FHB_123 and wc_post_id_55 find the right item and are sent back as they came', async () => {
     const db = await shop();
     rememberStoreIds(db, [{ id: 55, sku: 'OGB', image: null, link: null, description: '' }]);
-    deliver(db, hook([cartMsg([['FHB_123', 1], ['wc_post_id_55', 2], ['wc_post_id_999', 1]])]));
+    rememberStoreIds(db, [{ id: 55, sku: 'OGB', image: null, link: null, description: '' }, { id: 77, sku: 'GJB', image: null, link: null, description: '' }]);
+    deliver(db, hook([cartMsg([['FHB_123', 1], ['wc_post_id_55', 2], ['77', 1], ['wc_post_id_999', 1]])]));
     const c = cart(db);
-    assert.equal(c.subtotal, 900);
+    assert.equal(c.subtotal, 1099);
     assert.match(c.problem, /wc_post_id_999/, 'a T-shirt or anything not in the app is left for the team');
     deliver(db, hook([addressMsg(KOCHI)]));
     const items = sent(db, 'shop_pay')[0].interactive.action.parameters.order.items;
     assert.deepEqual(
       items.map((i: any) => [i.retailer_id, i.quantity]),
-      [['FHB_123', 1], ['wc_post_id_55', 2]],
+      [['FHB_123', 1], ['wc_post_id_55', 2], ['77', 1]],
     );
   });
 });

@@ -172,12 +172,13 @@ export function rememberStoreIds(db: Db, store: StoreProduct[]) {
 /**
  * The item behind a catalog product id. Catalogs filled by the app use the SKU ("FHB"); the
  * Facebook for WooCommerce plugin uses "SKU_<product id>" ("FHB_123"), or "wc_post_id_<id>" when
- * the product has no SKU.
+ * the product has no SKU. Catalogs built from the website pixel use the plain product id ("11929").
  */
 export function itemForRetailerId(db: Db, retailerId: string) {
   const direct = getItemBySku(db, retailerId);
   if (direct) return direct;
   const ids = JSON.parse(getSetting(db, 'wa_woo_ids') || '{}') as Record<string, string>;
+  if (/^\d+$/.test(retailerId)) return ids[retailerId] ? getItemBySku(db, ids[retailerId]) : null;
   const post = /^wc_post_id_(\d+)$/.exec(retailerId);
   if (post) return ids[post[1]] ? getItemBySku(db, ids[post[1]]) : null;
   const m = /^(.+)_(\d+)$/.exec(retailerId);
