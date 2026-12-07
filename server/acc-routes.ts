@@ -11,6 +11,7 @@ import { autopost, autopostFrom, setAutopostFrom } from './acc-autopost.ts';
 import { addAttachment, attachmentFile, createExpense, listAttachments, listExpenses, MAX_RECEIPT_BYTES, voidExpense } from './acc-expenses.ts';
 import { createAsset, depreciationSchedule, listAssets, postDepreciation } from './acc-assets.ts';
 import { budgetFromLastYear, budgetVsActual, setBudgets } from './acc-budgets.ts';
+import { bookCompositionTax, compositionRate, gstr4, setCompositionRate, tdsSummary } from './acc-tax.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -331,6 +332,14 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
     const b = parse(z.object({ fy: day, uplift: z.number().min(-100).max(500).default(0) }), req.body);
     res.json({ rows: budgetFromLastYear(db, b.fy, b.uplift, ACTOR) });
   });
+
+  // ---------- GST (composition) and TDS prep ----------
+  const fyQ = z.object({ fy: day.default(new Date().toISOString().slice(0, 10)) });
+  r.get('/gst', (req, res) => res.json(gstr4(db, parse(fyQ, req.query).fy)));
+  r.get('/gst/rate', (_req, res) => res.json({ rate: compositionRate(db) }));
+  r.put('/gst/rate', (req, res) => (setCompositionRate(db, parse(z.object({ rate: z.number() }), req.body).rate), res.json({ rate: compositionRate(db) })));
+  r.post('/gst/book', (req, res) => res.status(201).json(bookCompositionTax(db, parse(z.object({ quarter_from: day }), req.body).quarter_from, ACTOR)));
+  r.get('/tds', (req, res) => res.json(tdsSummary(db, parse(fyQ, req.query).fy)));
 
   return r;
 }

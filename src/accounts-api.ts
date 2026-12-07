@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Asset, AssetInput, BudgetRow, DepreciationLine, Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { Gstr4, TdsSummary, Asset, AssetInput, BudgetRow, DepreciationLine, Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -129,3 +129,10 @@ export const usePostDepreciation = () => useAccMutation((fy: string) => request<
 export const useBudgets = (fy: string) => useQuery({ queryKey: ['acc', 'budgets', fy], queryFn: () => request<BudgetRow[]>(`/accounts/budgets${qs({ fy })}`) });
 export const useSetBudgets = () => useAccMutation((rows: { account_id: number; month: string; amount: number }[]) => request<void>('/accounts/budgets', json('PUT', rows)));
 export const useBudgetFromLastYear = () => useAccMutation((v: { fy: string; uplift: number }) => request<{ rows: number }>('/accounts/budgets/from-last-year', json('POST', v)));
+
+// ---------- GST and TDS prep ----------
+export const useGst = (fy: string) => useQuery({ queryKey: ['acc', 'gst', fy], queryFn: () => request<Gstr4>(`/accounts/gst${qs({ fy })}`) });
+export const useTds = (fy: string) => useQuery({ queryKey: ['acc', 'tds', fy], queryFn: () => request<TdsSummary>(`/accounts/tds${qs({ fy })}`) });
+export const useCompRate = () => useQuery({ queryKey: ['acc', 'comp-rate'], queryFn: () => request<{ rate: number }>('/accounts/gst/rate') });
+export const useSetCompRate = () => useAccMutation((rate: number) => request<{ rate: number }>('/accounts/gst/rate', json('PUT', { rate })));
+export const useBookGst = () => useAccMutation((quarter_from: string) => request<Journal>('/accounts/gst/book', json('POST', { quarter_from })));

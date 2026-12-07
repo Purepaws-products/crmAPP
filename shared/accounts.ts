@@ -487,3 +487,65 @@ export interface BudgetRow {
   budget: number[];
   actual: number[];
 }
+
+// ---------- GST (composition) and TDS: preparation figures for the CA, not filings ----------
+
+export interface Cmp08 {
+  label: string; // Q1 26-27
+  from: string;
+  to: string;
+  turnover: number; // outward supplies (sales accounts, net of reversals)
+  rate: number; // percent, e.g. 1 for manufacturers
+  cgst: number;
+  sgst: number;
+  total: number;
+  booked: boolean; // tax entry posted to the ledger
+  out_of_state: { count: number; value: number }; // orders shipped outside Kerala: not allowed for composition dealers
+  due: string; // 18th of the month after the quarter
+}
+
+export interface InwardSupplier {
+  gstin: string;
+  name: string;
+  inter_state: boolean;
+  bills: number;
+  taxable: number;
+  igst: number;
+  cgst: number;
+  sgst: number;
+}
+
+export interface HsnRow { hsn: string; description: string; qty: number; taxable: number; tax: number }
+
+export interface Gstr4 {
+  fy: string;
+  quarters: Cmp08[];
+  turnover: number;
+  limit: number; // ₹1.5 crore
+  inward_registered: InwardSupplier[];
+  inward_unregistered: { bills: number; taxable: number; tax: number };
+  hsn_outward: HsnRow[];
+  hsn_inward: HsnRow[];
+  warnings: string[];
+}
+
+export interface TdsDeducted {
+  month: string; // YYYY-MM
+  section: string;
+  payments: number;
+  paid: number; // gross amount paid/credited
+  tds: number;
+  due: string; // 7th of next month (30 April for March)
+}
+
+export interface TdsDeductee { party: string; pan: string | null; section: string; date: string; paid: number; tds: number; quarter: string }
+
+export interface TdsSummary {
+  fy: string;
+  deducted: TdsDeducted[];
+  deposited: number; // debits to TDS payable in the year
+  payable_balance: number;
+  deductees: TdsDeductee[];
+  received: { party: string; pan: string | null; section: string; quarter: string; amount: number; tds: number }[];
+  warnings: string[];
+}

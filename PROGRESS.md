@@ -32,11 +32,13 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 6d. Fixed assets: `server/acc-assets.ts`. Register, WDV (IT Act block rates in `WDV_RATES`) or SLM, half-year rule (<180 days), posted per asset per FY on 31 Mar (`acc_depreciation`); can book the purchase too.
 6e. Budgets: `server/acc-budgets.ts`. Monthly budget per income/expense account, budget vs actual grid, fill from last year +x%. "Assets & budgets" tab. Tests in `server/acc-assets.test.ts`. Not done: asset disposal.
 
+7. GST & TDS prep: `server/acc-tax.ts`. CMP-08 per quarter: turnover from sales accounts × composition rate (setting `acc_comp_rate`, default 1% for manufacturers), CGST/SGST split, due on the 18th. A "Book tax" button posts Dr 5900 / Cr 2100. Out-of-Kerala order check (orders.state). GSTR-4: quarters, inward supplies by supplier GSTIN (IGST if the state code is not 32), unregistered totals, HSN summaries, ₹1.5 cr limit warning. TDS: deducted by month/section with due dates, deductee list for 26Q, deposited vs payable, threshold and missing-PAN warnings; TDS received for 26AS. The UI banner says these are prep figures for the CA, not filings. Tests: `server/acc-tax.test.ts`.
+
 ## Next (in order)
 2. (done)
 3. (done)
 4. (done)
-7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
+8. Insights, XLSX/PDF exports, CA year-end packet.
 
 ## Open questions
 - Purchase prices are assumed to include GST (full cost). Confirm with the user.
