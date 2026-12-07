@@ -9,6 +9,8 @@ import { autoMatch, matchLine, reconSummary, suggestMatches, unmatchLine } from 
 import { addPayment, ageing, createDoc, getDoc, listDocs, listParties, saveParty, voidDoc, voidPayment } from './acc-docs.ts';
 import { autopost, autopostFrom, setAutopostFrom } from './acc-autopost.ts';
 import { addAttachment, attachmentFile, createExpense, listAttachments, listExpenses, MAX_RECEIPT_BYTES, voidExpense } from './acc-expenses.ts';
+import { createAsset, depreciationSchedule, listAssets, postDepreciation } from './acc-assets.ts';
+import { budgetFromLastYear, budgetVsActual, setBudgets } from './acc-budgets.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -300,6 +302,34 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
     if (!uploadsDir) throw new HttpError(503, 'File storage is not set up');
     const f = attachmentFile(db, uploadsDir, parseId(req));
     res.type(f.mime).attachment(f.name).sendFile(f.path);
+  });
+
+  // ---------- fixed assets ----------
+  r.get('/assets', (_req, res) => res.json(listAssets(db)));
+  r.post('/assets', (req, res) => {
+    const b = parse(z.object({
+      name: z.string().trim().min(1).max(120), account_id: z.number().int().positive(), purchase_date: day, put_to_use: optDay,
+      cost: paise.positive(), salvage: paise.optional(), method: z.enum(['wdv', 'slm']), rate: z.number().positive().max(100),
+      paid_from_id: z.number().int().positive().nullish(), notes: nul(300),
+    }), req.body);
+    res.status(201).json(createAsset(db, b, ACTOR));
+  });
+  r.get('/depreciation', (req, res) => {
+    const q = parse(z.object({ fy: day.default(new Date().toISOString().slice(0, 10)) }), req.query);
+    res.json(depreciationSchedule(db, q.fy));
+  });
+  r.post('/depreciation', (req, res) => res.json({ posted: postDepreciation(db, parse(z.object({ fy: day }), req.body).fy, ACTOR) }));
+
+  // ---------- budgets ----------
+  r.get('/budgets', (req, res) => res.json(budgetVsActual(db, parse(z.object({ fy: day.default(new Date().toISOString().slice(0, 10)) }), req.query).fy)));
+  r.put('/budgets', (req, res) => {
+    const rows = parse(z.array(z.object({ account_id: z.number().int().positive(), month: z.string().regex(/^\d{4}-\d{2}$/), amount: paise })).max(5000), req.body);
+    setBudgets(db, rows, ACTOR);
+    res.status(204).end();
+  });
+  r.post('/budgets/from-last-year', (req, res) => {
+    const b = parse(z.object({ fy: day, uplift: z.number().min(-100).max(500).default(0) }), req.body);
+    res.json({ rows: budgetFromLastYear(db, b.fy, b.uplift, ACTOR) });
   });
 
   return r;

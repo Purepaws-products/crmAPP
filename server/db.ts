@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SCHEMA_ACC, SCHEMA_ACC_BANK, SCHEMA_ACC_AUTOPOST, SCHEMA_ACC_DOCS, SCHEMA_ACC_EXPENSES, SCHEMA_ACC_RECON, SCHEMA_ACC_RULES } from './acc-schema.ts';
+import { SCHEMA_ACC, SCHEMA_ACC_BANK, SCHEMA_ACC_ASSETS, SCHEMA_ACC_AUTOPOST, SCHEMA_ACC_BUDGETS, SCHEMA_ACC_DOCS, SCHEMA_ACC_EXPENSES, SCHEMA_ACC_RECON, SCHEMA_ACC_RULES } from './acc-schema.ts';
 
 export type Db = DatabaseSync;
 
@@ -527,6 +527,8 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_ACC_DOCS);
   db.exec(SCHEMA_ACC_AUTOPOST);
   db.exec(SCHEMA_ACC_EXPENSES);
+  db.exec(SCHEMA_ACC_ASSETS);
+  db.exec(SCHEMA_ACC_BUDGETS);
   // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
   db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
 }

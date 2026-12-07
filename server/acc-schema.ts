@@ -271,3 +271,38 @@ CREATE TABLE IF NOT EXISTS acc_attachments (
 );
 CREATE INDEX IF NOT EXISTS idx_acc_attachments_entity ON acc_attachments(entity, entity_id);
 `;
+
+// Fixed asset register and yearly depreciation postings.
+export const SCHEMA_ACC_ASSETS = `
+CREATE TABLE IF NOT EXISTS acc_assets (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  name           TEXT    NOT NULL,
+  account_id     INTEGER NOT NULL REFERENCES acc_accounts(id), -- the fixed asset account (1510…)
+  purchase_date  TEXT    NOT NULL,
+  put_to_use     TEXT    NOT NULL,
+  cost           INTEGER NOT NULL,
+  salvage        INTEGER NOT NULL DEFAULT 0,
+  method         TEXT    NOT NULL CHECK (method IN ('wdv','slm')),
+  rate           REAL    NOT NULL,          -- wdv: % a year; slm: useful life in years
+  journal_id     INTEGER REFERENCES acc_journals(id), -- purchase entry, when made here
+  disposed_on    TEXT,
+  notes          TEXT,
+  created_at     TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS acc_depreciation (
+  asset_id    INTEGER NOT NULL REFERENCES acc_assets(id),
+  fy_start    TEXT    NOT NULL,
+  amount      INTEGER NOT NULL,
+  journal_id  INTEGER NOT NULL REFERENCES acc_journals(id),
+  PRIMARY KEY (asset_id, fy_start)
+);
+`;
+
+export const SCHEMA_ACC_BUDGETS = `
+CREATE TABLE IF NOT EXISTS acc_budgets (
+  account_id INTEGER NOT NULL REFERENCES acc_accounts(id),
+  month      TEXT    NOT NULL,  -- YYYY-MM
+  amount     INTEGER NOT NULL,  -- paise; income and expense both positive
+  PRIMARY KEY (account_id, month)
+);
+`;

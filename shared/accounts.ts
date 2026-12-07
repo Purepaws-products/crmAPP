@@ -430,3 +430,60 @@ export interface Expense extends Required<Omit<ExpenseInput, 'party_id' | 'refer
   void: boolean;
   attachments: Attachment[];
 }
+
+// ---------- fixed assets ----------
+
+/** Income-tax Act WDV rates by block (percent a year). Half rate when put to use for under 180 days in the year. */
+export const WDV_RATES: Record<string, number> = { '1510': 15, '1520': 10, '1530': 40, '1540': 15 };
+
+export interface AssetInput {
+  name: string;
+  account_id: number;
+  purchase_date: string;
+  put_to_use?: string | null;
+  cost: number;
+  salvage?: number;
+  method: 'wdv' | 'slm';
+  rate: number;
+  /** Post the purchase now from this account (bank/cash/payable). Leave out when it's already in the books. */
+  paid_from_id?: number | null;
+  notes?: string | null;
+}
+
+export interface Asset {
+  id: number;
+  name: string;
+  account_id: number;
+  account_name: string;
+  purchase_date: string;
+  put_to_use: string;
+  cost: number;
+  salvage: number;
+  method: 'wdv' | 'slm';
+  rate: number;
+  accumulated: number;
+  book_value: number;
+  disposed_on: string | null;
+  notes: string | null;
+}
+
+export interface DepreciationLine {
+  asset_id: number;
+  name: string;
+  opening: number;
+  amount: number;
+  half_year: boolean;
+  posted: boolean;
+}
+
+// ---------- budgets ----------
+
+export interface BudgetRow {
+  account_id: number;
+  code: string;
+  name: string;
+  type: 'income' | 'expense';
+  months: string[]; // YYYY-MM, April → March
+  budget: number[];
+  actual: number[];
+}

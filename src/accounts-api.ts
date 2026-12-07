@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { Asset, AssetInput, BudgetRow, DepreciationLine, Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -120,3 +120,12 @@ export const useUploadAttachment = () =>
     return body as Attachment;
   });
 export const attachmentUrl = (id: number) => `/api/accounts/attachments/${id}/file`;
+
+// ---------- fixed assets, budgets ----------
+export const useAssets = () => useQuery({ queryKey: ['acc', 'assets'], queryFn: () => request<Asset[]>('/accounts/assets') });
+export const useCreateAsset = () => useAccMutation((a: AssetInput) => request<Asset>('/accounts/assets', json('POST', a)));
+export const useDepreciation = (fy: string) => useQuery({ queryKey: ['acc', 'dep', fy], queryFn: () => request<DepreciationLine[]>(`/accounts/depreciation${qs({ fy })}`) });
+export const usePostDepreciation = () => useAccMutation((fy: string) => request<{ posted: number }>('/accounts/depreciation', json('POST', { fy })));
+export const useBudgets = (fy: string) => useQuery({ queryKey: ['acc', 'budgets', fy], queryFn: () => request<BudgetRow[]>(`/accounts/budgets${qs({ fy })}`) });
+export const useSetBudgets = () => useAccMutation((rows: { account_id: number; month: string; amount: number }[]) => request<void>('/accounts/budgets', json('PUT', rows)));
+export const useBudgetFromLastYear = () => useAccMutation((v: { fy: string; uplift: number }) => request<{ rows: number }>('/accounts/budgets/from-last-year', json('POST', v)));

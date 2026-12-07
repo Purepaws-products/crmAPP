@@ -29,11 +29,14 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 6c. Expenses: `server/acc-expenses.ts`. Direct expenses (Dr category, Cr paid-from: bank, cash, card or owner capital) with GST noted. Receipt attachments (photo/PDF, sniffed by bytes, stored in `uploads/receipts`) on expenses and on invoices/bills. Void reverses. Tests: `server/acc-expenses.test.ts` (HTTP end-to-end).
 
+6d. Fixed assets: `server/acc-assets.ts`. Register, WDV (IT Act block rates in `WDV_RATES`) or SLM, half-year rule (<180 days), posted per asset per FY on 31 Mar (`acc_depreciation`); can book the purchase too.
+6e. Budgets: `server/acc-budgets.ts`. Monthly budget per income/expense account, budget vs actual grid, fill from last year +x%. "Assets & budgets" tab. Tests in `server/acc-assets.test.ts`. Not done: asset disposal.
+
 ## Next (in order)
 2. (done)
 3. (done)
 4. (done)
-6. Auto-post Woo/Zoho/purchases; parties, invoices, bills, ageing, expenses with receipts, fixed assets with depreciation, budgets. 7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
+7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
 
 ## Open questions
 - Purchase prices are assumed to include GST (full cost). Confirm with the user.
