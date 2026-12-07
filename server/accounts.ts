@@ -43,11 +43,11 @@ const DEFAULT_CHART: Seed[] = [
   ['2100', 'GST payable (composition)', 'liability', 'tax', 'gst_payable'],
   ['2110', 'TDS payable', 'liability', 'tax', 'tds_payable'],
   ['2200', 'Loans', 'liability', 'loan'],
+  ['2210', "Director's loan account", 'liability', 'loan', 'director_loan'],
   ['2300', 'Credit card', 'liability', 'credit_card'],
   ['2400', 'Accrued expenses', 'liability', 'current_liability'],
   ['2900', 'Suspense (to be classified)', 'liability', 'suspense', 'suspense'],
-  ['3000', "Owner's capital", 'equity', 'equity', 'capital'],
-  ['3100', 'Drawings', 'equity', 'equity', 'drawings'],
+  ['3000', 'Share capital', 'equity', 'equity', 'capital'],
   ['3200', 'Retained earnings', 'equity', 'retained', 'retained'],
   ['3900', 'Opening balance equity', 'equity', 'opening', 'opening_equity'],
   ['4000', 'Sales – online store', 'income', 'sales', 'sales_online'],
@@ -85,12 +85,24 @@ const DEFAULT_CHART: Seed[] = [
 /** Inserts the default chart once (only when the chart is empty). */
 export function ensureChart(db: Db) {
   const n = (db.prepare('SELECT COUNT(*) AS n FROM acc_accounts').get() as { n: number }).n;
-  if (n > 0) return;
+  if (n > 0) return companyChart(db);
   transaction(db, () => {
     const ins = db.prepare('INSERT INTO acc_accounts (code, name, type, subtype, system_key, created_at) VALUES (?, ?, ?, ?, ?, ?)');
     const at = now();
     for (const [code, name, type, subtype, key] of DEFAULT_CHART) ins.run(code, name, type, subtype, key ?? null, at);
     audit(db, 'system', 'seed', 'chart', null, { accounts: DEFAULT_CHART.length });
+  });
+}
+
+/** Older charts were set up for a proprietor: rename capital, add the director's loan account, archive unused Drawings. */
+function companyChart(db: Db) {
+  if (db.prepare("SELECT 1 FROM acc_accounts WHERE system_key = 'director_loan'").get()) return;
+  transaction(db, () => {
+    db.prepare("UPDATE acc_accounts SET name = 'Share capital' WHERE system_key = 'capital' AND name = ?").run("Owner's capital");
+    if (!db.prepare("SELECT 1 FROM acc_accounts WHERE code = '2210'").get())
+      db.prepare("INSERT INTO acc_accounts (code, name, type, subtype, system_key, created_at) VALUES ('2210', ?, 'liability', 'loan', 'director_loan', ?)").run("Director's loan account", now());
+    db.prepare("UPDATE acc_accounts SET archived = 1 WHERE system_key = 'drawings' AND id NOT IN (SELECT account_id FROM acc_lines)").run();
+    audit(db, 'system', 'migrate', 'chart', null, { company: true });
   });
 }
 

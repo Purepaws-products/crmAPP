@@ -264,7 +264,7 @@ function Expenses() {
   const create = useCreateExpense();
   const voidExp = useVoidExpense();
   const toast = useToast();
-  const payFrom = accounts.filter((a) => ['bank', 'cash', 'credit_card', 'equity'].includes(a.subtype));
+  const payFrom = accounts.filter((a) => (['bank', 'cash', 'credit_card'].includes(a.subtype) || a.system_key === 'director_loan'));
   const [f, setF] = useState({ date: today(), description: '', amount: '', tax: '', account_id: '', paid_from_id: '', party_id: '', reference: '' });
   const submit = () =>
     create.mutate(
@@ -273,7 +273,7 @@ function Expenses() {
     );
   return (
     <div className="card">
-      <div className="card-header"><h2>Expenses</h2><span className="muted">Paid straight away, without a supplier bill. Paid personally? Choose Owner's capital.</span></div>
+      <div className="card-header"><h2>Expenses</h2><span className="muted">Paid straight away, without a supplier bill. Paid by the director personally? Choose Director's loan account.</span></div>
       <div className="card-body form-grid">
         <label className="field"><span className="field-label">Date</span><input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
         <label className="field"><span className="field-label">What for</span><input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>

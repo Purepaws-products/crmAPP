@@ -7,6 +7,7 @@ import path from 'node:path';
 import { openDb } from './db.ts';
 import { ensureChart } from './accounts.ts';
 import { createBankAccount, importStatement, listBankLines } from './acc-bank.ts';
+import { setAutopostFrom } from './acc-autopost.ts';
 import { parseAmount, parseDate, parseStatementText, pdfToLines } from './acc-parsers.ts';
 
 const HDFC_CSV = ` Date     ,Narration                                    ,Value Dat,Debit Amount       ,Credit Amount      ,Chq/Ref Number   ,Closing Balance
@@ -104,6 +105,18 @@ describe('statement import', () => {
     const pdf = await importStatement(db, dir, bank.id, makePdf(PDF_TEXT), 'nov.pdf');
     assert.equal(pdf.duplicates, 2);
     assert.equal(listBankLines(db, { bank_account_id: bank.id }).total, 5);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('lines before the books start are kept as ignored history', async () => {
+    const db = openDb(':memory:');
+    ensureChart(db);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-'));
+    const bank = createBankAccount(db, { name: 'HDFC Current', bank: 'hdfc', number_last4: '1234' }, 'test');
+    await importStatement(db, dir, bank.id, Buffer.from(HDFC_CSV), 'nov.csv');
+    setAutopostFrom(db, '2026-11-03');
+    const st = listBankLines(db, { bank_account_id: bank.id }).lines.map((l) => l.status).sort();
+    assert.deepEqual(st, ['ignored', 'ignored', 'new', 'new']);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

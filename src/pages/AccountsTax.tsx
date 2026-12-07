@@ -99,7 +99,7 @@ function Tds({ fy }: { fy: string }) {
     <div className="card">
       <div className="card-header"><h2>TDS · {t.fy}</h2><span className="muted">Deducted {m(t.deducted.reduce((s, d) => s + d.tds, 0))} · deposited {m(t.deposited)} · balance payable {m(t.payable_balance)}</span></div>
       <Warnings list={t.warnings} />
-      <div className="card-body muted" style={{ paddingTop: 0 }}>TDS applies to a proprietor only if last year's turnover was over ₹1 crore (business). Record TDS on supplier payments; deposit it with challan 281 by the 7th of the next month (30 April for March).</div>
+      <div className="card-body muted" style={{ paddingTop: 0 }}>As a company you must deduct TDS whenever a payment crosses the section threshold (e.g. 194C contractors, 194J professional fees, 194I rent). Record TDS on supplier payments; deposit it with challan 281 by the 7th of the next month (30 April for March).</div>
       <h3 className="field-label" style={{ padding: '0 16px' }}>TDS we deducted (for 26Q)</h3>
       <table className="table">
         <thead><tr><th>Month</th><th>Section</th><th className="num">Payments</th><th className="num">Amount paid</th><th className="num">TDS</th><th>Deposit by</th></tr></thead>

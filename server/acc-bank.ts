@@ -103,7 +103,14 @@ export function ingestLines(db: Db, bankAccountId: number, statementId: number |
     const r = ins.run(bankAccountId, statementId, l.date, l.value_date, l.description.slice(0, 500), l.ref, l.debit, l.credit, l.balance, fps[i], at);
     added += Number(r.changes);
   });
+  ignoreBeforeStart(db);
   return { total: lines.length, added };
+}
+
+/** Lines dated before the books start (setting acc_autopost_from) are history: the opening balance covers them. */
+export function ignoreBeforeStart(db: Db) {
+  const from = (db.prepare("SELECT value FROM settings WHERE key = 'acc_autopost_from'").get() as { value: string } | undefined)?.value;
+  if (from) db.prepare("UPDATE acc_bank_lines SET status = 'ignored' WHERE status IN ('new','categorized') AND date < ?").run(from);
 }
 
 export async function importStatement(

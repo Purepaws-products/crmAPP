@@ -36,6 +36,8 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 8. Insights and exports: `server/acc-insights.ts` covers the plain-language summary, MoM/YoY/FY-to-date, a 12-month trend, top categories and vendors (90 days vs the 90 before), recurring payments (3 or more, regular gap, similar amount), anomalies (more than 4× the category median), possible duplicates (bank and bills) and cash runway. `server/file-writers.ts` has dependency-free ZIP, XLSX and PDF writers (PDFs use Helvetica, so ₹ prints as "Rs."). `server/acc-exports.ts` exports any report as XLSX or PDF, plus the CA year-end packet: a ZIP with a 21-sheet workbook, statement PDFs, original bank statements and receipts. The Insights tab is the default. Tests: `server/acc-insights.test.ts`.
 
+9. Company books (7 Dec 2026): the business is an OPC private limited company. The chart uses 3000 Share capital and 2210 Director's loan account (liability, key `director_loan`). Older charts are migrated in `ensureChart`: capital is renamed, 2210 is added, and Drawings is archived if unused. The TDS note is written for a company. Bank lines dated before the books start (1 Apr 2026) are imported as `ignored` history, because the opening balance covers them (`ignoreBeforeStart` in `server/acc-bank.ts`, also run when the start date is set).
+
 ## Next (ideas, not started)
 - Settle an invoice or bill straight from a bank line (today: record the payment on the document, then match the line in Reconcile).
 - Asset disposal; RCM inward supplies in CMP-08; Excel (.xls/.xlsx) statement import; more bank-specific parsers (SBI/ICICI/Axis/Federal use the generic reader today).

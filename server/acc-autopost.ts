@@ -10,6 +10,7 @@
 //   Cr Sales – online / WhatsApp / B2B by channel.
 // Purchases → a supplier bill (Dr raw materials / packaging / … by item category, Cr Accounts payable).
 // Purchase prices are taken as the full cost paid (GST included), as on the composition scheme.
+import { ignoreBeforeStart } from './acc-bank.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { accountByKey, lockDate, postJournal, reverseJournal } from './accounts.ts';
@@ -29,6 +30,7 @@ export function autopostFrom(db: Db): string | null {
 export function setAutopostFrom(db: Db, date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, 'Date must look like 2026-04-01');
   setSetting(db, FROM_KEY, date);
+  ignoreBeforeStart(db);
 }
 
 interface Booked { fingerprint: string; journal_id: number | null; doc_id: number | null }

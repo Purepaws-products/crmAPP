@@ -69,3 +69,16 @@ describe('ledger', () => {
     assert.equal(verifyAudit(db), true);
   });
 });
+
+test('an older proprietor chart is moved to company accounts', () => {
+  const db = openDb(':memory:');
+  ensureChart(db);
+  db.prepare("DELETE FROM acc_accounts WHERE system_key = 'director_loan'").run();
+  db.prepare("UPDATE acc_accounts SET name = 'Owner''s capital' WHERE system_key = 'capital'").run();
+  db.prepare("INSERT INTO acc_accounts (code, name, type, subtype, system_key, created_at) VALUES ('3100', 'Drawings', 'equity', 'equity', 'drawings', '2026-01-01')").run();
+  ensureChart(db);
+  const byKey = (k: string) => db.prepare('SELECT name, archived FROM acc_accounts WHERE system_key = ?').get(k) as { name: string; archived: number };
+  assert.equal(byKey('capital').name, 'Share capital');
+  assert.equal(byKey('director_loan').name, "Director's loan account");
+  assert.equal(byKey('drawings').archived, 1);
+});
