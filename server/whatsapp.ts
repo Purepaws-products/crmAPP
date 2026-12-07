@@ -685,14 +685,26 @@ export function handleWebhook(db: Db, body: any) {
         }
       }
       const names = new Map<string, string>();
-      for (const c of Array.isArray(v.contacts) ? v.contacts : []) if (c?.wa_id && c.profile?.name) names.set(String(c.wa_id), String(c.profile.name));
+      for (const c of Array.isArray(v.contacts) ? v.contacts : []) {
+        if (c?.wa_id && c.profile?.name) names.set(String(c.wa_id), String(c.profile.name));
+        if (c?.user_id && c.profile?.name) names.set(String(c.user_id), String(c.profile.name));
+        const p = c?.wa_id ? normalizeIndianPhone(String(c.wa_id)) : null;
+        if (p && c?.user_id) rememberUserId(db, String(c.user_id), p);
+      }
       for (const msg of Array.isArray(v.messages) ? v.messages : []) {
-        const phone = normalizeIndianPhone(String(msg.from ?? ''));
-        if (!phone) continue;
+        const userId = msg.from_user_id ? String(msg.from_user_id) : null;
+        let phone = msg.from ? normalizeIndianPhone(String(msg.from)) : null;
+        if (phone && userId) rememberUserId(db, userId, phone);
+        if (!phone && userId) phone = (db.prepare('SELECT phone FROM wa_user_ids WHERE user_id = ?').get(userId) as { phone: string } | undefined)?.phone ?? null;
+        if (!phone) {
+          // A username-only customer we've never seen with a number: counted so it isn't lost silently.
+          setSetting(db, 'wa_unidentified_inbound', String(Number(getSetting(db, 'wa_unidentified_inbound') ?? 0) + 1));
+          continue;
+        }
         out.messages++;
         const at = msg.timestamp ? iso(new Date(Number(msg.timestamp) * 1000)) : iso();
         const existing = getContact(db, phone)!;
-        upsertContact(db, phone, { last_inbound_at: at, name: existing.name ?? names.get(String(msg.from)) ?? null });
+        upsertContact(db, phone, { last_inbound_at: at, name: existing.name ?? names.get(String(msg.from ?? '')) ?? (userId ? names.get(userId) : undefined) ?? null });
         storeInbound(db, phone, msg, at);
         const text = String(msg.text?.body ?? msg.button?.text ?? msg.interactive?.button_reply?.title ?? '');
         const key = `${phone}:${msg.id ?? at}`;
@@ -727,6 +739,10 @@ export function handleWebhook(db: Db, body: any) {
     }
   }
   return out;
+}
+
+function rememberUserId(db: Db, userId: string, phone: string) {
+  db.prepare('INSERT INTO wa_user_ids (user_id, phone, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET phone = excluded.phone, updated_at = excluded.updated_at').run(userId, phone, iso());
 }
 
 /** Answers a question about an order with its status and tracking, at most once every 6 hours per customer. */

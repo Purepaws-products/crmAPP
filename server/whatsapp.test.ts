@@ -423,3 +423,32 @@ describe('whatsapp', () => {
     assert.equal(tpl.components[1].buttons[0].text, 'Stop promotions');
   });
 });
+
+describe('customers with a WhatsApp username', () => {
+  // Made-up numbers and ids.
+  const msg = (from: string | null, userId: string, text: string, id: string) => ({
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'messages', value: {
+      contacts: [{ profile: { name: 'Anu Test' }, ...(from ? { wa_id: from } : {}), user_id: userId }],
+      messages: [{ ...(from ? { from } : {}), from_user_id: userId, id, timestamp: '1765100000', type: 'text', text: { body: text } }],
+    } }] }],
+  });
+
+  test('a message without a phone number joins the chat of the same user id', () => {
+    const db = openDb(':memory:');
+    handleWebhook(db, msg('919847012399', 'IN.111', 'Hi, is the beef jerky spicy?', 'wamid.1'));
+    const out = handleWebhook(db, msg(null, 'IN.111', 'And the price?', 'wamid.2'));
+    assert.equal(out.messages, 1);
+    const chats = listChats(db);
+    assert.equal(chats.length, 1);
+    assert.equal(chats[0].phone, '+919847012399');
+    assert.equal(getThread(db, '+919847012399')!.messages.filter((m) => m.direction === 'in').length, 2);
+  });
+
+  test('an unknown username-only message is counted, not lost silently', () => {
+    const db = openDb(':memory:');
+    const out = handleWebhook(db, msg(null, 'IN.222', 'Hello', 'wamid.3'));
+    assert.equal(out.messages, 0);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'wa_unidentified_inbound'").get()?.value, '1');
+  });
+});

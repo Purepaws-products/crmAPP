@@ -516,6 +516,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_WA_INDEXES);
   db.exec(SCHEMA_ORDER_EMAILS);
   db.exec(SCHEMA_STOCK_ENTRIES);
+  db.exec(SCHEMA_WA_USER_IDS);
   db.exec(SCHEMA_ADS);
   // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
   db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
@@ -563,6 +564,16 @@ CREATE INDEX IF NOT EXISTS idx_ad_daily_date ON ad_daily(platform, date);
 
 // Stock entered by staff from the stock app: one row per add, remove or count, with who did it.
 // The stock itself changes through lots and movements like everything else (ref_type 'stock_entry').
+// WhatsApp's business-scoped user ids, remembered with the customer's number. Customers who adopt a
+// WhatsApp username can arrive without a phone number; the id finds their chat.
+const SCHEMA_WA_USER_IDS = `
+CREATE TABLE IF NOT EXISTS wa_user_ids (
+  user_id    TEXT PRIMARY KEY,
+  phone      TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`;
+
 const SCHEMA_STOCK_ENTRIES = `
 CREATE TABLE IF NOT EXISTS stock_entries (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
