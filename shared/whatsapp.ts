@@ -128,6 +128,11 @@ export const WA_EVENT_LABELS: Record<string, string> = {
   reply: 'Reply',
   opt_out_reply: 'Opt-out confirmation',
   tracking_reply: 'Tracking reply',
+  shop_catalog: 'Shop link',
+  shop_address: 'Address request',
+  shop_pay: 'Payment request',
+  shop_paid: 'Payment received',
+  shop_text: 'Shop message',
 };
 
 export type WaMessageStatus = 'logged' | 'queued' | 'skipped' | 'sent' | 'delivered' | 'read' | 'failed';
@@ -267,4 +272,66 @@ export interface WaThread {
   orders: { id: number; number: string; stage: string; total: number; placed_at: string }[];
   lead_id: number | null;
   messages: WaChatMessage[];
+  /** The customer's latest WhatsApp shop cart, if any. */
+  cart: WaCart | null;
+  /** The shop is on, so the team can send the shop link. */
+  shop_on: boolean;
+}
+
+// ---------- WhatsApp shop: catalog, cart and payment in the chat ----------
+
+export type WaCartStatus = 'awaiting_address' | 'awaiting_payment' | 'paid' | 'needs_help' | 'expired' | 'replaced';
+
+export const WA_CART_LABELS: Record<WaCartStatus, string> = {
+  awaiting_address: 'Waiting for address',
+  awaiting_payment: 'Waiting for payment',
+  paid: 'Paid',
+  needs_help: 'Needs the team',
+  expired: 'Expired',
+  replaced: 'Replaced by a newer cart',
+};
+
+export interface WaCartLine {
+  item_id: number;
+  sku: string;
+  name: string;
+  quantity: number;
+  unit_price: number;
+}
+
+export interface WaCart {
+  id: number;
+  phone: string;
+  name: string;
+  status: WaCartStatus;
+  lines: WaCartLine[];
+  subtotal: number;
+  shipping: number | null;
+  total: number | null;
+  /** Why the team needs to step in (needs_help). */
+  problem: string | null;
+  order_id: number | null;
+  order_number: string | null;
+  created_at: string;
+  paid_at: string | null;
+}
+
+export interface WaShopSyncResult {
+  at: string;
+  products: number;
+  errors: string[];
+}
+
+export interface WaShopStatus {
+  on: boolean;
+  catalog_id: string | null;
+  pay_config: string | null;
+  /** What is missing before the shop can be switched on. */
+  missing: string[];
+  last_sync: WaShopSyncResult | null;
+  /** Products the shop sells: finished items with a SKU and a price. */
+  products: { sku: string; name: string; price: number }[];
+  /** Delivery charges read from the online store. */
+  shipping: { checked_at: string | null; zones: number; error: string | null };
+  carts: WaCart[];
 }

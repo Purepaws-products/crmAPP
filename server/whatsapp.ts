@@ -31,6 +31,7 @@ import {
   type WaChat,
   type WaChatMessage,
   type WaThread,
+  type WaCart,
   REPLY_WINDOW_HOURS,
   WA_EVENT_LABELS,
 } from '../shared/whatsapp.ts';
@@ -510,7 +511,7 @@ interface QueuedRow {
 function staleReason(db: Db, m: QueuedRow, now: Date): string | null {
   if (now.getTime() - new Date(m.created_at).getTime() > MAX_AGE_HOURS * HOUR) return 'Too old to send';
   if (!m.phone) return 'No valid Indian mobile number';
-  if (m.event !== 'opt_out_reply' && m.event !== 'reply') {
+  if (m.event !== 'opt_out_reply' && m.event !== 'reply' && !m.event.startsWith('shop_')) {
     const block = blockReason(db, m.phone, m.category);
     if (block) return block;
   }
@@ -759,7 +760,7 @@ function queueTrackingReply(db: Db, phone: string, key: string, now = new Date()
 export const waWebhookToken =(secret: string) => crypto.createHmac('sha256', secret).update('whatsapp-webhook').digest('base64url').slice(0, 32);
 
 /** Mount before the app-wide JSON parser: it needs the raw body to check Meta's signature. */
-export function waWebhook(db: Db, secret: string, appSecret = process.env.WHATSAPP_APP_SECRET?.trim()) {
+export function waWebhook(db: Db, secret: string, appSecret = process.env.WHATSAPP_APP_SECRET?.trim(), after?: (body: any) => void) {
   const r = express.Router();
   const expected = Buffer.from(waWebhookToken(secret));
   const tokenOk = (t: unknown) => {
@@ -791,7 +792,9 @@ export function waWebhook(db: Db, secret: string, appSecret = process.env.WHATSA
         }
       }
       try {
-        res.json({ ok: true, ...handleWebhook(db, req.body) });
+        const out = handleWebhook(db, req.body);
+        after?.(req.body); // the WhatsApp shop: carts, addresses and payments
+        res.json({ ok: true, ...out });
       } catch (err) {
         console.error('WhatsApp webhook failed:', err instanceof Error ? err.message : err);
         res.json({ ok: false }); // answer 200 so the provider doesn't retry a payload we can't read
@@ -871,7 +874,14 @@ function storeInbound(db: Db, phone: string, msg: any, at: string) {
   let media: { id?: string; mime_type?: string; filename?: string; caption?: string } | null = null;
   if (type === 'text') text = msg.text?.body ?? '';
   else if (type === 'button') text = msg.button?.text ?? '';
+  else if (type === 'interactive' && msg.interactive?.type === 'nfm_reply')
+    text = `Delivery address: ${String(msg.interactive.nfm_reply?.body ?? '').replace(/\s*\n\s*/g, ', ')}`;
   else if (type === 'interactive') text = msg.interactive?.button_reply?.title ?? msg.interactive?.list_reply?.title ?? '';
+  else if (type === 'order') {
+    const items = Array.isArray(msg.order?.product_items) ? msg.order.product_items : [];
+    const list = items.map((i: any) => `${Number(i.quantity) || 1}× ${String(i.product_retailer_id ?? '?')}`).join(', ');
+    text = `Sent a cart: ${list || 'empty'}${msg.order?.text ? ` · "${String(msg.order.text)}"` : ''}`;
+  }
   else if (type === 'reaction') text = msg.reaction?.emoji ? `Reacted ${msg.reaction.emoji}` : 'Removed a reaction';
   else if (type === 'location') {
     const l = msg.location ?? {};
@@ -897,6 +907,7 @@ export function renderPayload(db: Db, raw: string): string {
     return '';
   }
   if (p?.type === 'text') return String(p.text?.body ?? '');
+  if (p?.type === 'interactive') return String(p.interactive?.body?.text ?? '');
   if (p?.type !== 'template') return '';
   const name = String(p.template?.name ?? '');
   const params: string[] = (p.template?.components ?? []).find((c: any) => c.type === 'body')?.parameters?.map((x: any) => String(x.text ?? '')) ?? [];
@@ -1008,7 +1019,20 @@ export function getThread(db: Db, phoneRaw: string): WaThread | null {
       .all(phone) as WaThread['orders'],
     lead_id: who.lead_id,
     messages,
+    cart: readCarts(db, 'WHERE c.phone = ?', [phone], 1)[0] ?? null,
+    shop_on: getSetting(db, 'wa_shop_on') === '1',
   };
+}
+
+/** WhatsApp shop carts, newest first. */
+export function readCarts(db: Db, where = '', params: (string | number)[] = [], limit = 50): WaCart[] {
+  const rows = db
+    .prepare(
+      `SELECT c.id, c.phone, c.status, c.lines, c.subtotal, c.shipping, c.total, c.problem, c.order_id, o.number AS order_number, c.created_at, c.paid_at
+       FROM wa_carts c LEFT JOIN orders o ON o.id = c.order_id ${where} ORDER BY c.id DESC LIMIT ?`,
+    )
+    .all(...params, limit) as unknown as (Omit<WaCart, 'lines' | 'name'> & { lines: string })[];
+  return rows.map((r) => ({ ...r, name: nameFor(db, r.phone).name, lines: JSON.parse(r.lines) as WaCart['lines'] }));
 }
 
 export function markChatRead(db: Db, phoneRaw: string) {

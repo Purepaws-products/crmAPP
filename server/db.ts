@@ -517,6 +517,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_ORDER_EMAILS);
   db.exec(SCHEMA_STOCK_ENTRIES);
   db.exec(SCHEMA_WA_USER_IDS);
+  db.exec(SCHEMA_WA_CARTS);
   db.exec(SCHEMA_ADS);
   // Zoho invoice ids were first stored as integers, which are too big to read back. Keep them as text.
   db.exec("UPDATE orders SET external_id = 'zb_' || external_id WHERE external_source = 'zoho_invoice' AND typeof(external_id) = 'integer'");
@@ -572,6 +573,33 @@ CREATE TABLE IF NOT EXISTS wa_user_ids (
   phone      TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+`;
+
+// Carts customers send from the WhatsApp shop. Each becomes an order once they give an address,
+// and is paid inside WhatsApp (reference_id ties the payment to it).
+const SCHEMA_WA_CARTS = `
+CREATE TABLE IF NOT EXISTS wa_carts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone         TEXT    NOT NULL,
+  wa_message_id TEXT    UNIQUE,
+  lines         TEXT    NOT NULL,   -- JSON [{item_id, sku, name, quantity, unit_price}]
+  note          TEXT,
+  status        TEXT    NOT NULL,   -- awaiting_address | awaiting_payment | paid | needs_help | expired | replaced
+  problem       TEXT,
+  address       TEXT,               -- JSON from WhatsApp's address form
+  subtotal      REAL    NOT NULL,
+  shipping      REAL,
+  total         REAL,
+  order_id      INTEGER REFERENCES orders(id),
+  reference_id  TEXT    UNIQUE,
+  pay_sends     INTEGER NOT NULL DEFAULT 0,
+  checked_at    TEXT,
+  created_at    TEXT    NOT NULL,
+  updated_at    TEXT    NOT NULL,
+  paid_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_wa_carts_phone ON wa_carts(phone, created_at);
+CREATE INDEX IF NOT EXISTS idx_wa_carts_status ON wa_carts(status);
 `;
 
 const SCHEMA_STOCK_ENTRIES = `

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, FileText, Mic, Phone, Search, Send } from 'lucide-react';
-import { useWaChats, useWaMarkRead, useWaReply, useWaStatus, useWaThread } from '../api.ts';
+import { ArrowLeft, FileText, Mic, Phone, Search, Send, ShoppingBag } from 'lucide-react';
+import { useWaChats, useWaMarkRead, useWaReply, useWaSendShop, useWaStatus, useWaThread } from '../api.ts';
 import { fmtCurrency, fmtRelative } from '../format.ts';
 import { useToast } from '../components/Toast.tsx';
-import { WA_STATUS_LABELS, type WaChatMessage, type WaThread } from '../../shared/whatsapp.ts';
+import { WA_CART_LABELS, WA_STATUS_LABELS, type WaChatMessage, type WaThread } from '../../shared/whatsapp.ts';
 import { ORDER_STAGE_LABELS, type OrderStage } from '../../shared/orders.ts';
 
 /** Inbox / Settings switch shown at the top of both WhatsApp screens. */
@@ -144,6 +144,23 @@ function Thread({ phone, onBack }: { phone: string; onBack: () => void }) {
           ))}
         </div>
       )}
+      {t.cart && ['awaiting_address', 'awaiting_payment', 'needs_help'].includes(t.cart.status) && (
+        <div className="wa-cart">
+          <div>
+            <strong>Shop cart · {WA_CART_LABELS[t.cart.status]}</strong>
+            <div className="subtle">
+              {t.cart.lines.map((l) => `${l.quantity}× ${l.name}`).join(', ')} · {fmtCurrency(t.cart.total ?? t.cart.subtotal)}
+              {t.cart.shipping != null ? ` incl. ${t.cart.shipping ? fmtCurrency(t.cart.shipping) : 'free'} delivery` : ''}
+            </div>
+            {t.cart.problem && <div className="wa-error">{t.cart.problem}</div>}
+          </div>
+          {t.cart.order_id && (
+            <Link to={`/orders?order=${t.cart.order_id}`} className="ticket">
+              {t.cart.order_number}
+            </Link>
+          )}
+        </div>
+      )}
       <div className="wa-messages">
         {t.messages.map((m) => {
           const day = dayLabel(m.at);
@@ -194,6 +211,7 @@ function Bubble({ m }: { m: WaChatMessage }) {
 function Composer({ t }: { t: WaThread }) {
   const [text, setText] = useState('');
   const reply = useWaReply();
+  const shop = useWaSendShop();
   const toast = useToast();
   const until = t.window_until ? new Date(t.window_until) : null;
   const open = !!until && until.getTime() > Date.now();
@@ -234,6 +252,16 @@ function Composer({ t }: { t: WaThread }) {
       />
       <div className="wa-composer-foot">
         <span className="subtle">You can reply for {hours} more hour{hours === 1 ? '' : 's'}</span>
+        {t.shop_on && (
+          <button
+            type="button"
+            className="btn"
+            disabled={shop.isPending}
+            onClick={() => shop.mutate(t.phone, { onSuccess: () => toast('Menu sent'), onError: (e) => toast(e.message) })}
+          >
+            <ShoppingBag size={16} aria-hidden /> Send menu
+          </button>
+        )}
         <button className="btn btn-primary" disabled={!text.trim() || reply.isPending}>
           <Send size={16} aria-hidden /> Send
         </button>

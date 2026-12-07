@@ -65,6 +65,7 @@ import type {
   WaThread,
   WaMessage,
   WaSettings,
+  WaShopStatus,
   WaStatus,
 } from '../shared/whatsapp.ts';
 
@@ -849,6 +850,38 @@ export function useWaReply() {
       qc.invalidateQueries({ queryKey: ['wa', 'chats'] });
       qc.invalidateQueries({ queryKey: ['home'] });
     },
+  });
+}
+
+// ---------- WhatsApp shop ----------
+
+export const useWaShop = () => useQuery({ queryKey: ['wa', 'shop'], queryFn: () => request<WaShopStatus>('/whatsapp/shop'), refetchInterval: 60_000 });
+
+function useShopMutation<I>(fn: (input: I) => Promise<WaShopStatus>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (data) => {
+      qc.setQueryData(['wa', 'shop'], data);
+      qc.invalidateQueries({ queryKey: ['orders'] });
+    },
+  });
+}
+
+export const useWaShopSave = () =>
+  useShopMutation((b: { catalog_id?: string | null; pay_config?: string | null; on?: boolean }) =>
+    request<WaShopStatus>('/whatsapp/shop', { method: 'PUT', body: JSON.stringify(b) }),
+  );
+export const useWaShopSync = () => useShopMutation(() => request<WaShopStatus>('/whatsapp/shop/sync', { method: 'POST' }));
+export const useWaShopShipping = () => useShopMutation(() => request<WaShopStatus>('/whatsapp/shop/shipping', { method: 'POST' }));
+export const useWaShopShow = () => useMutation({ mutationFn: () => request<{ ok: true }>('/whatsapp/shop/show', { method: 'POST' }) });
+export const useWaCartPay = () => useShopMutation((id: number) => request<WaShopStatus>(`/whatsapp/carts/${id}/pay`, { method: 'POST' }));
+
+export function useWaSendShop() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (phone: string) => request<WaThread>(`/whatsapp/chats/${encodeURIComponent(phone)}/shop`, { method: 'POST' }),
+    onSuccess: (t) => qc.setQueryData(['wa', 'thread', t.phone], t),
   });
 }
 

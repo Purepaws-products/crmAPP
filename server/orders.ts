@@ -629,7 +629,7 @@ export function moveOrder(db: Db, id: number, target: 'new' | 'shipped' | 'deliv
 
 const PREFIX: Record<Exclude<OrderChannel, 'website'>, string> = { whatsapp: 'WA', offline_retail: 'B2B', direct: 'DIR' };
 
-function nextNumber(db: Db, channel: Exclude<OrderChannel, 'website'>) {
+export function nextNumber(db: Db, channel: Exclude<OrderChannel, 'website'>) {
   const prefix = PREFIX[channel];
   const rows = db.prepare('SELECT number FROM orders WHERE channel = ?').all(channel) as { number: string }[];
   const max = rows.reduce((m, r) => Math.max(m, Number(/-(\d+)$/.exec(r.number)?.[1] ?? 0)), 0);

@@ -27,7 +27,22 @@ import {
   WaError,
   type WaTransport,
 } from './whatsapp.ts';
-import { WA_AUDIENCES, WA_AUTOMATIONS, WA_TEMPLATES } from '../shared/whatsapp.ts';
+import { REPLY_WINDOW_HOURS, WA_AUDIENCES, WA_AUTOMATIONS, WA_TEMPLATES } from '../shared/whatsapp.ts';
+import { normalizeIndianPhone } from '../shared/orders.ts';
+import type { Fetcher } from './woocommerce.ts';
+import {
+  fetchStoreProducts,
+  httpShopApi,
+  refreshShipping,
+  requestPayment,
+  saveShopSettings,
+  sendCatalog,
+  shopOn,
+  shopStatus,
+  syncCatalog,
+  type ShopApi,
+  type StoreProduct,
+} from './wa-shop.ts';
 
 export interface WaRouteOptions {
   publicUrl?: string | null;
@@ -36,6 +51,10 @@ export interface WaRouteOptions {
   blocked: string | null;
   /** For tests. */
   transport?: WaTransport;
+  shopApi?: ShopApi;
+  storeProducts?: () => Promise<StoreProduct[]>;
+  /** WooCommerce (read-only) for the store's delivery charges. */
+  wooFetcher?: Fetcher | null;
 }
 
 export function whatsappRouter(db: Db, opts: WaRouteOptions) {
@@ -46,8 +65,80 @@ export function whatsappRouter(db: Db, opts: WaRouteOptions) {
     if (!cfg) throw new HttpError(400, `Connect WhatsApp first. Missing on the server: ${missing.join(', ')}.`);
     return httpTransport(cfg);
   };
+  const shopApi = () => {
+    if (opts.shopApi) return opts.shopApi;
+    const { cfg, missing } = waConfigFromEnv();
+    if (!cfg) throw new HttpError(400, `Connect WhatsApp first. Missing on the server: ${missing.join(', ')}.`);
+    return httpShopApi(cfg);
+  };
   const status = () => waStatus(db, opts);
   const asHttp = (err: unknown) => (err instanceof WaError ? new HttpError(502, err.message) : err);
+
+  // ---------- the WhatsApp shop ----------
+
+  r.get('/shop', (_req, res) => {
+    res.json(shopStatus(db));
+  });
+
+  r.put('/shop', (req, res) => {
+    const b = parse(
+      z.object({
+        catalog_id: z.string().trim().regex(/^\d{5,30}$/, 'The catalog ID is a long number from Commerce Manager').nullish(),
+        pay_config: z.string().trim().max(60).nullish(),
+        on: z.boolean().optional(),
+      }),
+      req.body,
+    );
+    saveShopSettings(db, b);
+    res.json(shopStatus(db));
+  });
+
+  r.post('/shop/sync', async (_req, res) => {
+    const storeUrl = process.env.WOO_URL?.trim();
+    if (!opts.storeProducts && !storeUrl) throw new HttpError(400, 'Set WOO_URL on the server so product photos can be read from the website.');
+    try {
+      const products = await (opts.storeProducts ? opts.storeProducts() : fetchStoreProducts(storeUrl!));
+      await syncCatalog(db, shopApi(), products);
+    } catch (err) {
+      throw asHttp(err);
+    }
+    res.json(shopStatus(db));
+  });
+
+  r.post('/shop/shipping', async (_req, res) => {
+    if (!opts.wooFetcher) throw new HttpError(400, 'Connect the online store first (WOO_URL and its key).');
+    const rules = await refreshShipping(db, opts.wooFetcher);
+    if (rules.error) throw new HttpError(502, rules.error);
+    res.json(shopStatus(db));
+  });
+
+  r.post('/shop/show', async (_req, res) => {
+    try {
+      await shopApi().showShop();
+    } catch (err) {
+      throw asHttp(err);
+    }
+    res.json({ ok: true });
+  });
+
+  r.post('/chats/:phone/shop', async (req, res) => {
+    const phone = normalizeIndianPhone(String(req.params.phone));
+    if (!phone) throw new HttpError(400, 'That is not a valid Indian mobile number.');
+    if (!shopOn(db)) throw new HttpError(400, 'Switch the WhatsApp shop on first, in WhatsApp settings.');
+    const last = getContact(db, phone)?.last_inbound_at;
+    if (!last || Date.now() - new Date(last).getTime() > REPLY_WINDOW_HOURS * 3_600_000)
+      throw new HttpError(400, "It's been more than 24 hours since they last wrote, so WhatsApp won't deliver the shop link. Ask them to message you first.");
+    sendCatalog(db, phone);
+    await sendDue(db, transport()).catch(() => undefined);
+    res.json(getThread(db, phone));
+  });
+
+  r.post('/carts/:id/pay', async (req, res) => {
+    const id = parse(z.coerce.number().int().positive(), req.params.id);
+    requestPayment(db, id);
+    await sendDue(db, transport()).catch(() => undefined);
+    res.json(shopStatus(db));
+  });
 
   r.get('/status', (_req, res) => {
     res.json(status());

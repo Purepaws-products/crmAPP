@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { HttpError, parse, parseId } from './http.ts';
 import { getSetting, type Db } from './db.ts';
 import { authConfigFromEnv, authRoutes, requireAuth, type AuthConfig } from './auth.ts';
-import { runSync, syncStatus, type Fetcher, type WooConfig } from './woocommerce.ts';
+import { httpFetcher, runSync, syncStatus, type Fetcher, type WooConfig } from './woocommerce.ts';
+import { handleShopWebhook, type ShopApi, type StoreProduct } from './wa-shop.ts';
 import { computeAnalytics } from './analytics.ts';
 import { emailConfigFromEnv, missingEmailSettings, resendSender, SendError, verifyUnsubscribeToken, type EmailConfig, type Sender } from './email.ts';
 import {
@@ -146,6 +147,9 @@ export interface AppOptions {
   uploadsDir?: string | null;
   /** Test hook: replaces the WhatsApp API client. */
   waTransport?: WaTransport;
+  /** Test hooks for the WhatsApp shop. */
+  waShopApi?: ShopApi;
+  storeProducts?: () => Promise<StoreProduct[]>;
   /** Shiprocket / Nimbuspost connections; defaults to the environment. */
   shipping?: ShippingProvider[];
   /** Zoho Books settings; defaults to the environment. */
@@ -190,7 +194,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     next();
   });
   // WhatsApp delivery statuses and replies. Before the JSON parser: it reads the raw body itself.
-  app.use('/hooks/wa', waWebhook(db, auth.secret));
+  app.use('/hooks/wa', waWebhook(db, auth.secret, undefined, (body) => handleShopWebhook(db, body)));
   // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
   // Before the JSON parser: it keeps the raw body to check Nimbuspost's signature.
   app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
@@ -380,7 +384,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     '/orders',
     ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, uploadsDir, shipping, emailReady: !!email && !emailBlocked, zoho: { ...(opts.zoho ?? zohoConfigFromEnv()), blocked: syncBlocked, source: opts.zohoSource } }),
   );
-  api.use('/whatsapp', whatsappRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked, transport: opts.waTransport }));
+  api.use('/whatsapp', whatsappRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked, transport: opts.waTransport, shopApi: opts.waShopApi, storeProducts: opts.storeProducts,
+    wooFetcher: opts.wooFetcher ?? (woo && !syncBlocked ? httpFetcher(woo) : null) }));
   api.get('/home', (_req, res) => {
     res.json(homeStats(db));
   });

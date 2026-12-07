@@ -95,6 +95,12 @@ The **WhatsApp** screen sends messages through Meta's WhatsApp Cloud API directl
 - **Tracking replies** (switch): when a customer asks about their order ("where is my order", "tracking", "parcel evide"…), the app answers with the status, courier, AWB and link of their orders from the last 60 days, at most once every 6 hours. Customers with no recent order are left for the team.
 - **Sending**: every 30 seconds once `WHATSAPP_API_KEY` and `APP_PASSWORD` are set. Temporary errors are retried up to 5 times; messages older than 48 hours are dropped rather than sent late.
 - **Webhook**: `/hooks/wa/<token>` (shown on the page; the token comes from `SESSION_SECRET`) receives delivery reports and replies. *Register webhook* on the Settings tab sets it up with Meta (needs the app ID and secret).
+- **WhatsApp shop** (switch, off until set up): customers browse the products in WhatsApp's catalog, send a cart, fill in WhatsApp's address form, and pay by UPI inside the chat (WhatsApp Payments with the store's Razorpay account).
+  - The cart is priced from Inventory, not from the message. Delivery is charged with the website's own shipping zones and cart-value rules, read from WooCommerce (read-only) twice a day.
+  - Each cart becomes a New WhatsApp order (`WA-0001`…) waiting for payment, so it reserves stock. Paid in WhatsApp → the order is marked paid with the Razorpay reference, and the customer gets a receipt in the chat.
+  - The app asks WhatsApp every few minutes about open payments, in case a webhook is missed. Not paid within 24 hours → the order is cancelled. A new cart replaces an unpaid one.
+  - Customers who write "menu", "price list", "I want to order" and so on get the catalog, at most once every 6 hours. The inbox has a *Send menu* button.
+  - Setup (Settings tab): the **catalog ID** from Commerce Manager (catalog connected to the WhatsApp account; the token needs `catalog_management`), the **payment configuration name** from WhatsApp Manager → Payment settings (Razorpay linked), then *Update products*, *Turn on* the shop button and the switch. Products are the finished items with a SKU and price; photos and links come from the website.
 
 ### Online store (WooCommerce) sync
 

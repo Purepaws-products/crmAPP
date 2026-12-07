@@ -21,6 +21,7 @@ import { Switch } from '../components/Switch.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { WaTabs } from './WhatsAppInbox.tsx';
+import { ShopCard } from './WhatsAppShop.tsx';
 import {
   WA_AUTOMATIONS,
   WA_AUTOMATION_INFO,
@@ -64,6 +65,7 @@ export function WhatsAppPage() {
           <Connection s={s} />
           {(!s.configured || !s.last_webhook_at) && <Setup s={s} />}
           <Automations s={s} />
+          {s.configured && <ShopCard />}
           <Templates s={s} />
           <Offers s={s} />
           <Consent s={s} />
