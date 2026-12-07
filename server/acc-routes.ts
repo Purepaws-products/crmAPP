@@ -5,6 +5,7 @@ import type { Db } from './db.ts';
 import { HttpError, parse, parseId } from './http.ts';
 import { autoCategorize, ensureBuiltinRules, ignoreLines, listRules, postLines, saveRule, setCategory, unpostLine } from './acc-rules.ts';
 import { balanceSheet, cashFlow, profitAndLoss } from './acc-reports.ts';
+import { autoMatch, matchLine, reconSummary, suggestMatches, unmatchLine } from './acc-recon.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -195,6 +196,23 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
   r.get('/reports/cf', (req, res) => {
     const q = parse(range(), req.query);
     res.json(cashFlow(db, q.from, q.to, q.grain));
+  });
+
+  // ---------- reconciliation ----------
+  r.get('/banks/:id/recon', (req, res) => {
+    const q = parse(z.object({ as_of: day.default(new Date().toISOString().slice(0, 10)) }), req.query);
+    const id = parseId(req);
+    res.json({ summary: reconSummary(db, id, q.as_of), suggestions: suggestMatches(db, id) });
+  });
+  r.post('/banks/:id/recon/auto', (req, res) => res.json({ matched: autoMatch(db, parseId(req), ACTOR) }));
+  r.post('/bank-lines/:id/match', (req, res) => {
+    const b = parse(z.object({ ledger_line_id: z.number().int().positive() }), req.body);
+    matchLine(db, parseId(req), b.ledger_line_id, 'manual', ACTOR);
+    res.status(204).end();
+  });
+  r.post('/bank-lines/:id/unmatch', (req, res) => {
+    unmatchLine(db, parseId(req), ACTOR);
+    res.status(204).end();
   });
 
   return r;

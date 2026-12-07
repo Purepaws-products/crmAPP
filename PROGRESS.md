@@ -21,11 +21,13 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 4. Reports: `server/acc-reports.ts`. P&L (sales, COGS, gross profit, other income, opex, net), balance sheet (no closing entries; earlier-year profit shown as "P&L b/f"), direct-method cash flow (split by the counter-lines of cash/bank journals; operating/investing/financing), with columns by week/month/FY quarter/FY year (`splitPeriods` in shared). Each report carries self-checks (BS balances, cash ties to the ledger). Reports tab is the default. Tests: `server/acc-reports.test.ts`.
 
+5. Reconciliation: `server/acc-recon.ts` with the `acc_recon` link table (bank line ↔ ledger line; posted lines are linked automatically). Suggestions match amount and direction within ±7 days, with text overlap breaking ties. Auto-match only takes unique matches within 3 days. The reconciliation statement covers statement balance, bank-only lines, book-only entries and an unexplained difference that should be 0. Opening-balance and reversed journals are left out. Reconcile tab. Tests: `server/acc-recon.test.ts`.
+
 ## Next (in order)
 2. (done)
 3. (done)
 4. (done)
-5. Reconciliation. 6. Auto-post Woo/Zoho/purchases; parties, invoices, bills, ageing, expenses with receipts, fixed assets with depreciation, budgets. 7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
+6. Auto-post Woo/Zoho/purchases; parties, invoices, bills, ageing, expenses with receipts, fixed assets with depreciation, budgets. 7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
 
 ## Open questions
 - None yet.

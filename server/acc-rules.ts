@@ -215,6 +215,8 @@ export function postLines(db: Db, ids: number[], actor: string) {
           { source: 'bank', source_ref: `line:${l.id}` },
         );
         db.prepare("UPDATE acc_bank_lines SET status = 'posted', journal_id = ? WHERE id = ?").run(j.id, l.id);
+        const bankLedgerLine = j.lines.find((x) => x.account_id === l.bank_account)!;
+        db.prepare("INSERT INTO acc_recon (bank_line_id, ledger_line_id, method, matched_at) VALUES (?, ?, 'posted', ?)").run(l.id, bankLedgerLine.id, new Date().toISOString());
       });
       posted++;
     } catch (e) {
@@ -234,6 +236,7 @@ export function unpostLine(db: Db, id: number, actor: string) {
     const lock = lockDate(db);
     reverseJournal(db, l.journal_id, actor, lock && j.date <= lock ? new Date().toISOString().slice(0, 10) : undefined, 'bank line corrected');
     db.prepare("UPDATE acc_bank_lines SET status = 'categorized', journal_id = NULL WHERE id = ?").run(id);
+    db.prepare('DELETE FROM acc_recon WHERE bank_line_id = ?').run(id);
   });
 }
 

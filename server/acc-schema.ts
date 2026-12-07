@@ -159,3 +159,18 @@ CREATE TABLE IF NOT EXISTS acc_rules (
   UNIQUE (pattern, direction)
 );
 `;
+
+// Reconciliation: which ledger line (on the bank's ledger account) a statement line is matched to.
+export const SCHEMA_ACC_RECON = `
+CREATE TABLE IF NOT EXISTS acc_recon (
+  bank_line_id   INTEGER NOT NULL UNIQUE REFERENCES acc_bank_lines(id),
+  ledger_line_id INTEGER NOT NULL UNIQUE REFERENCES acc_lines(id),
+  method         TEXT    NOT NULL, -- posted | auto | manual
+  matched_at     TEXT    NOT NULL
+);
+INSERT OR IGNORE INTO acc_recon (bank_line_id, ledger_line_id, method, matched_at)
+  SELECT bl.id, l.id, 'posted', bl.created_at FROM acc_bank_lines bl
+  JOIN acc_bank_accounts b ON b.id = bl.bank_account_id
+  JOIN acc_lines l ON l.journal_id = bl.journal_id AND l.account_id = b.account_id
+  WHERE bl.status = 'posted';
+`;

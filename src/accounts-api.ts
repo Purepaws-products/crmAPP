@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -75,3 +75,15 @@ export const useSaveRule = () =>
 // ---------- reports ----------
 export const useReport = (kind: 'pl' | 'bs' | 'cf', from: string, to: string, grain: string) =>
   useQuery({ queryKey: ['acc', 'report', kind, from, to, grain], queryFn: () => request<Report>(`/accounts/reports/${kind}${qs({ from, to, grain })}`) });
+
+// ---------- reconciliation ----------
+export const useRecon = (bankId: number | null, asOf: string) =>
+  useQuery({
+    queryKey: ['acc', 'recon', bankId, asOf],
+    enabled: bankId != null,
+    queryFn: () => request<{ summary: ReconSummary; suggestions: { bank_line_id: number; candidates: ReconCandidate[] }[] }>(`/accounts/banks/${bankId}/recon${qs({ as_of: asOf })}`),
+  });
+export const useAutoMatch = () => useAccMutation((bankId: number) => request<{ matched: number }>(`/accounts/banks/${bankId}/recon/auto`, json('POST', {})));
+export const useMatchLine = () =>
+  useAccMutation((v: { bankLineId: number; ledger_line_id: number }) => request<void>(`/accounts/bank-lines/${v.bankLineId}/match`, json('POST', { ledger_line_id: v.ledger_line_id })));
+export const useUnmatchLine = () => useAccMutation((id: number) => request<void>(`/accounts/bank-lines/${id}/unmatch`, json('POST', {})));

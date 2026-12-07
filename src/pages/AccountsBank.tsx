@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Download, Plus, Upload } from 'lucide-react';
 import { BANKS, type ImportResult } from '../../shared/accounts.ts';
-import { statementUrl, useAccounts, useAutoCategorize, useBankLines, useBanks, useCreateBank, useIgnoreLines, useImportStatement, usePostLines, useRules, useSaveRule, useSetCategory, useStatements, useUnpostLine } from '../accounts-api.ts';
+import { statementUrl, useAccounts, useAutoCategorize, useBankLines, useBanks, useCreateBank, useIgnoreLines, useImportStatement, usePostLines, useRecon, useAutoMatch, useMatchLine, useUnmatchLine, useRules, useSaveRule, useSetCategory, useStatements, useUnpostLine } from '../accounts-api.ts';
 import { AccountSelect } from '../components/AccountSelect.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { fmtDate } from '../format.ts';
@@ -9,7 +9,7 @@ import { fmtDate } from '../format.ts';
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (p: number) => inr.format(p / 100);
 const amt = (p: number) => (p ? money(p) : '');
-const STATUS_LABEL: Record<string, string> = { new: 'To categorise', categorized: 'Categorised', posted: 'Posted', ignored: 'Ignored' };
+const STATUS_LABEL: Record<string, string> = { new: 'To categorise', categorized: 'Categorised', posted: 'Posted', matched: 'Matched', ignored: 'Ignored' };
 
 export function BankTab() {
   const banks = useBanks().data ?? [];
@@ -88,6 +88,7 @@ function BankDetail({ bankId }: { bankId: number }) {
   const auto = useAutoCategorize();
   const post = usePostLines();
   const unpost = useUnpostLine();
+  const unmatch = useUnmatchLine();
   const ignore = useIgnoreLines();
   const toggle = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const categorize = (ids: number[], account_id: number) =>
@@ -148,20 +149,22 @@ function BankDetail({ bankId }: { bankId: number }) {
         <table className="table">
           <thead><tr>
             <th><input type="checkbox" aria-label="Select all" checked={!!lines?.lines.length && lines.lines.every((l) => selected.has(l.id))}
-              onChange={(e) => setSelected(e.target.checked ? new Set(lines?.lines.filter((l) => l.status !== 'posted').map((l) => l.id)) : new Set())} /></th>
+              onChange={(e) => setSelected(e.target.checked ? new Set(lines?.lines.filter((l) => l.status !== 'posted' && l.status !== 'matched').map((l) => l.id)) : new Set())} /></th>
             <th>Date</th><th>Description</th><th className="num">Withdrawal</th><th className="num">Deposit</th><th className="num">Balance</th><th>Category</th>
           </tr></thead>
           <tbody>
             {lines?.lines.map((l) => (
               <tr key={l.id} className={l.status === 'ignored' ? 'row-muted' : undefined}>
-                <td>{l.status !== 'posted' && <input type="checkbox" aria-label="Select line" checked={selected.has(l.id)} onChange={() => toggle(l.id)} />}</td>
+                <td>{l.status !== 'posted' && l.status !== 'matched' && <input type="checkbox" aria-label="Select line" checked={selected.has(l.id)} onChange={() => toggle(l.id)} />}</td>
                 <td className="nowrap">{fmtDate(l.date)}</td>
                 <td>{l.description}{l.ref && <div className="muted">Ref {l.ref}</div>}</td>
                 <td className="num">{amt(l.debit)}</td>
                 <td className="num">{amt(l.credit)}</td>
                 <td className="num">{l.balance == null ? '' : money(l.balance)}</td>
                 <td>
-                  {l.status === 'posted' ? (
+                  {l.status === 'matched' ? (
+                    <>Matched to #{l.journal_id} <button className="link-btn" onClick={() => unmatch.mutate(l.id, { onError: (e) => toast(e.message) })}>Undo</button></>
+                  ) : l.status === 'posted' ? (
                     <>{l.category_name} <span className="muted">· posted #{l.journal_id}</span>{' '}
                       <button className="link-btn" onClick={() => unpost.mutate(l.id, { onError: (e) => toast(e.message) })}>Undo</button></>
                   ) : l.status === 'ignored' ? (
@@ -256,5 +259,90 @@ export function RulesTab() {
         </tbody>
       </table>
     </div>
+  );
+}
+
+export function ReconTab() {
+  const banks = useBanks().data ?? [];
+  const [bankId, setBankId] = useState<number | null>(null);
+  const id = bankId ?? banks[0]?.id ?? null;
+  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
+  const recon = useRecon(id, asOf).data;
+  const lines = useBankLines({ bank_account_id: id, status: 'new', offset: 0 }).data?.lines ?? [];
+  const catLines = useBankLines({ bank_account_id: id, status: 'categorized', offset: 0 }).data?.lines ?? [];
+  const auto = useAutoMatch();
+  const match = useMatchLine();
+  const toast = useToast();
+  if (!banks.length) return <div className="card"><div className="card-body"><p className="muted">Add a bank account and import a statement first (Bank tab).</p></div></div>;
+  const s = recon?.summary;
+  const byId = new Map([...lines, ...catLines].map((l) => [l.id, l]));
+  return (
+    <>
+      <div className="card">
+        <div className="card-header">
+          <h2>Reconcile</h2>
+          <div className="header-actions">
+            <select className="input" value={id ?? ''} onChange={(e) => setBankId(Number(e.target.value))}>
+              {banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+            <label className="muted">As on <input className="input" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
+            <button className="btn btn-primary btn-sm" disabled={!id} onClick={() => id && auto.mutate(id, { onSuccess: (r) => toast(`${r.matched} lines matched`) })}>Auto-match</button>
+          </div>
+        </div>
+        {s && (
+          <table className="table">
+            <tbody>
+              <tr><td>Balance as per bank statement</td><td className="num">{s.statement_balance == null ? 'No statement yet' : money(s.statement_balance)}</td></tr>
+              <tr><td>Less: in the statement, not yet in the books ({s.bank_only.count} lines)</td><td className="num">{money(-s.bank_only.net)}</td></tr>
+              <tr><td>Add: in the books, not yet on the statement ({s.books_only.length} entries)</td><td className="num">{money(s.books_only_net)}</td></tr>
+              <tr><td><strong>Balance as per books</strong></td><td className="num"><strong>{money(s.books_balance)}</strong></td></tr>
+              <tr className={s.unexplained ? undefined : 'row-muted'}>
+                <td>{s.unexplained ? <span className="field-error">Unexplained difference: check for a missing statement or a wrong entry</span> : 'Unexplained difference'}</td>
+                <td className="num">{s.unexplained == null ? '–' : money(s.unexplained)}</td>
+              </tr>
+            </tbody>
+          </table>
+        )}
+      </div>
+      {!!recon?.suggestions.length && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="card-header"><h2>Possible matches</h2><span className="muted">Statement lines that look like entries already in the books</span></div>
+          <table className="table">
+            <thead><tr><th>Statement line</th><th className="num">Amount</th><th>Book entry</th><th /></tr></thead>
+            <tbody>
+              {recon.suggestions.map((sg) => {
+                const l = byId.get(sg.bank_line_id);
+                return (
+                  <tr key={sg.bank_line_id}>
+                    <td>{l ? <>{fmtDate(l.date)} · {l.description}</> : `Line ${sg.bank_line_id}`}</td>
+                    <td className="num">{l ? money(l.debit ? -l.debit : l.credit) : ''}</td>
+                    <td>{sg.candidates.map((c) => (
+                      <div key={c.ledger_line_id}>
+                        {fmtDate(c.date)} · #{c.journal_id} {c.narration} <span className="muted">({c.days_apart} days apart)</span>{' '}
+                        <button className="link-btn" onClick={() => match.mutate({ bankLineId: sg.bank_line_id, ledger_line_id: c.ledger_line_id }, { onError: (e) => toast(e.message) })}>Match</button>
+                      </div>
+                    ))}</td>
+                    <td />
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!!s?.books_only.length && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="card-header"><h2>In the books, not on the statement</h2></div>
+          <table className="table">
+            <thead><tr><th>Date</th><th>Entry</th><th className="num">Amount</th></tr></thead>
+            <tbody>
+              {s.books_only.map((b) => (
+                <tr key={b.ledger_line_id}><td className="nowrap">{fmtDate(b.date)}</td><td>#{b.journal_id} {b.narration}</td><td className="num">{money(b.amount)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
   );
 }

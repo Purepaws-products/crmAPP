@@ -164,7 +164,7 @@ export interface ImportResult {
   categorized?: number;
 }
 
-export const BANK_LINE_STATUSES = ['new', 'categorized', 'posted', 'ignored'] as const;
+export const BANK_LINE_STATUSES = ['new', 'categorized', 'posted', 'matched', 'ignored'] as const;
 export type BankLineStatus = (typeof BANK_LINE_STATUSES)[number];
 
 export interface BankLine {
@@ -275,4 +275,29 @@ export function splitPeriods(from: string, to: string, grain: Grain): ReportColu
     d.setUTCDate(d.getUTCDate() + 1);
   }
   return out;
+}
+
+// ---------- reconciliation ----------
+
+export interface ReconCandidate {
+  ledger_line_id: number;
+  journal_id: number;
+  date: string;
+  narration: string;
+  amount: number;
+  days_apart: number;
+  score: number;
+}
+
+export interface ReconSummary {
+  as_of: string;
+  statement_balance: number | null;
+  books_balance: number;
+  /** Statement lines not yet posted or matched (net, deposits positive). */
+  bank_only: { count: number; net: number };
+  /** Book entries on the bank account with no statement line (e.g. cheques not yet cleared). */
+  books_only: { ledger_line_id: number; journal_id: number; date: string; narration: string; amount: number }[];
+  books_only_net: number;
+  /** Should be 0. Anything else means a missing statement or a wrong entry. */
+  unexplained: number | null;
 }

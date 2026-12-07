@@ -17,7 +17,7 @@ import {
   useUpdateAccount,
 } from '../accounts-api.ts';
 import { Modal } from '../components/Modal.tsx';
-import { BankTab, RulesTab } from './AccountsBank.tsx';
+import { BankTab, ReconTab, RulesTab } from './AccountsBank.tsx';
 import { ReportsTab } from './AccountsReports.tsx';
 import { AccountSelect } from '../components/AccountSelect.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -34,6 +34,7 @@ const TABS = [
   ['reports', 'Reports'],
   ['tb', 'Trial balance'],
   ['bank', 'Bank'],
+  ['recon', 'Reconcile'],
   ['rules', 'Rules'],
   ['journals', 'Journals'],
   ['chart', 'Chart of accounts'],
@@ -66,6 +67,7 @@ export function AccountsPage() {
       {tab === 'reports' && <ReportsTab />}
       {tab === 'tb' && <TrialBalanceTab />}
       {tab === 'bank' && <BankTab />}
+      {tab === 'recon' && <ReconTab />}
       {tab === 'rules' && <RulesTab />}
       {tab === 'journals' && <JournalsTab />}
       {tab === 'chart' && <ChartTab />}
