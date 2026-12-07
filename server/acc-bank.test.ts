@@ -75,6 +75,14 @@ describe('statement parsing', () => {
     assert.equal(r.balance_breaks, 0);
   });
 
+  test('page footers and the next page header are not glued onto a narration', () => {
+    const lines = [...PDF_TEXT.slice(0, 5), 'SAMPLE BANK LIMITED *Closing balance includes funds earmarked', 'State account branch GSTN:32AAAAA0000A1Z5', 'Page No .: 2', 'Account Branch : SAMPLE', ...PDF_TEXT.slice(5)];
+    const r = parseStatementText(lines.join('
+'), 'pdf', 'hdfc');
+    assert.equal(r.lines.length, 3);
+    assert.doesNotMatch(r.lines[0].description, /GSTN|Page/);
+  });
+
   test('reads text out of a real PDF file', async () => {
     const text = await pdfToLines(makePdf(PDF_TEXT));
     const r = parseStatementText(text, 'pdf', 'hdfc');

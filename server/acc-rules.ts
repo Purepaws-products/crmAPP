@@ -51,6 +51,10 @@ const BUILTIN: [string, 'any' | 'debit' | 'credit', string][] = [
   ['CBDT', 'debit', '2110'],
   ['FSSAI', 'debit', '5730'],
   ['ATM WDL', 'debit', '1000'],
+  ['ATW', 'debit', '1000'], // HDFC ATM withdrawal
+  ['REV ATW', 'credit', '1000'],
+  ['INSTAALERTCHG', 'debit', '5800'],
+  ['PRORATA FEE', 'debit', '5800'],
   ['CASH WDL', 'debit', '1000'],
   ['CASH DEP', 'credit', '1000'],
 ];

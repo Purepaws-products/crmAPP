@@ -181,7 +181,8 @@ export function parseTextStatement(lines: string[], parser: string, opening: num
   const warnings: string[] = [];
   let prevBal = opening;
   let last: ParsedLine | null = null;
-  const stop = /^(statement summary|opening balance|\*\*|page \d|generated on|end of statement)/i;
+  // Summary blocks, page footers and the next page's header: none of it belongs to a narration.
+  const stop = /^(statement summary|opening balance|\*|page \d|page no|generated on|end of statement|[a-z ]*bank limited\b|state account branch|registered office|account branch|statement of account|closing balance includes)/i;
   for (const raw of lines) {
     const line = raw.replace(/\s+/g, ' ').trim();
     if (!line) continue;
