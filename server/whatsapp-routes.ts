@@ -34,6 +34,7 @@ import {
   fetchStoreProducts,
   httpShopApi,
   refreshShipping,
+  rememberStoreIds,
   requestPayment,
   saveShopSettings,
   sendCatalog,
@@ -107,6 +108,10 @@ export function whatsappRouter(db: Db, opts: WaRouteOptions) {
 
   r.post('/shop/shipping', async (_req, res) => {
     if (!opts.wooFetcher) throw new HttpError(400, 'Connect the online store first (WOO_URL and its key).');
+    // Also the store's product ids, which the Facebook for WooCommerce catalog uses.
+    const storeUrl = process.env.WOO_URL?.trim();
+    if (opts.storeProducts || storeUrl)
+      rememberStoreIds(db, await (opts.storeProducts ? opts.storeProducts() : fetchStoreProducts(storeUrl!)).catch(() => [] as StoreProduct[]));
     const rules = await refreshShipping(db, opts.wooFetcher);
     if (rules.error) throw new HttpError(502, rules.error);
     res.json(shopStatus(db));

@@ -294,6 +294,8 @@ export const WA_CART_LABELS: Record<WaCartStatus, string> = {
 export interface WaCartLine {
   item_id: number;
   sku: string;
+  /** The product id in the WhatsApp catalog, echoed back in the payment request. */
+  retailer_id?: string;
   name: string;
   quantity: number;
   unit_price: number;

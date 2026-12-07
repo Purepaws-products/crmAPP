@@ -1,7 +1,7 @@
 // WhatsApp settings: the shop (catalog in WhatsApp, cart, address and UPI payment in the chat).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useWaCartPay, useWaShop, useWaShopSave, useWaShopShipping, useWaShopShow, useWaShopSync } from '../api.ts';
+import { useWaCartPay, useWaShop, useWaShopSave, useWaShopShipping, useWaShopShow } from '../api.ts';
 import { fmtCurrency, fmtRelative } from '../format.ts';
 import { Switch } from '../components/Switch.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -67,40 +67,16 @@ function ShopField({ label, hint, value, field }: { label: string; hint: string;
 }
 
 function Products({ s }: { s: WaShopStatus }) {
-  const sync = useWaShopSync();
-  const toast = useToast();
-  const last = s.last_sync;
   return (
     <div className="wa-shop-row">
       <span>
         <span className="wa-auto-label">Products</span>
         <span className="subtle">
           {' '}
-          · {s.products.length} for sale, priced from Inventory
-          {last ? ` · sent to WhatsApp ${fmtRelative(last.at)}` : ' · not sent to WhatsApp yet'}
+          · {s.products.length} for sale. Customers are charged the prices in Inventory; the catalog itself is filled from the website by the Facebook for
+          WooCommerce plugin
         </span>
-        {last && last.errors.length > 0 && (
-          <ul className="wa-shop-errors">
-            {last.errors.slice(0, 6).map((e) => (
-              <li key={e} className="wa-error">
-                {e}
-              </li>
-            ))}
-          </ul>
-        )}
       </span>
-      <button
-        className="btn"
-        disabled={!s.catalog_id || sync.isPending}
-        onClick={() =>
-          sync.mutate(undefined, {
-            onSuccess: (r) => toast(r.last_sync?.errors.length ? 'Products sent, with some problems' : 'Products updated in WhatsApp'),
-            onError: (e) => toast(e.message),
-          })
-        }
-      >
-        {sync.isPending ? 'Sending…' : 'Update products'}
-      </button>
     </div>
   );
 }

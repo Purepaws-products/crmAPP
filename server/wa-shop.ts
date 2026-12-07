@@ -129,6 +129,8 @@ export function httpShopApi(cfg: WaConfig, fetchImpl: typeof fetch = fetch): Sho
 // ---------- products → Meta catalog ----------
 
 export interface StoreProduct {
+  /** WooCommerce product id. */
+  id?: number;
   sku: string;
   image: string | null;
   link: string | null;
@@ -153,11 +155,34 @@ export async function fetchStoreProducts(storeUrl: string, fetchImpl: typeof fet
   return list
     .filter((p) => p?.sku)
     .map((p) => ({
+      id: Number(p.id) || undefined,
       sku: String(p.sku),
       image: p.images?.[0]?.src ? String(p.images[0].src) : null,
       link: p.permalink ? String(p.permalink) : null,
       description: stripHtml(String(p.short_description || p.description || '')),
     }));
+}
+
+/** WooCommerce product id → SKU, for catalogs filled by the Facebook for WooCommerce plugin. */
+export function rememberStoreIds(db: Db, store: StoreProduct[]) {
+  const map = Object.fromEntries(store.filter((p) => p.id && p.sku).map((p) => [String(p.id), p.sku]));
+  if (Object.keys(map).length) setSetting(db, 'wa_woo_ids', JSON.stringify(map));
+}
+
+/**
+ * The item behind a catalog product id. Catalogs filled by the app use the SKU ("FHB"); the
+ * Facebook for WooCommerce plugin uses "SKU_<product id>" ("FHB_123"), or "wc_post_id_<id>" when
+ * the product has no SKU.
+ */
+export function itemForRetailerId(db: Db, retailerId: string) {
+  const direct = getItemBySku(db, retailerId);
+  if (direct) return direct;
+  const ids = JSON.parse(getSetting(db, 'wa_woo_ids') || '{}') as Record<string, string>;
+  const post = /^wc_post_id_(\d+)$/.exec(retailerId);
+  if (post) return ids[post[1]] ? getItemBySku(db, ids[post[1]]) : null;
+  const m = /^(.+)_(\d+)$/.exec(retailerId);
+  if (!m) return null;
+  return getItemBySku(db, m[1]) ?? (ids[m[2]] ? getItemBySku(db, ids[m[2]]) : null);
 }
 
 /** Push every product the shop sells to the catalog, priced from the app. Items no longer sold show as out of stock. */
@@ -424,7 +449,7 @@ export function receiveCart(db: Db, phone: string, msg: any, now = new Date()) {
   const lines: WaCartLine[] = [];
   for (const p of Array.isArray(msg.order?.product_items) ? msg.order.product_items : []) {
     const sku = String(p?.product_retailer_id ?? '');
-    const it = getItemBySku(db, sku);
+    const it = itemForRetailerId(db, sku);
     const qty = Math.min(99, Math.max(1, Math.round(Number(p?.quantity) || 1)));
     if (!it || it.stage !== 'finished' || !it.active || !(Number(it.sale_price) > 0)) {
       unknown.push(sku || '?');
@@ -432,7 +457,7 @@ export function receiveCart(db: Db, phone: string, msg: any, now = new Date()) {
     }
     const same = lines.find((l) => l.item_id === it.id);
     if (same) same.quantity = Math.min(99, same.quantity + qty);
-    else lines.push({ item_id: it.id, sku: it.sku, name: it.name, quantity: qty, unit_price: Number(it.sale_price) });
+    else lines.push({ item_id: it.id, sku: it.sku, retailer_id: sku, name: it.name, quantity: qty, unit_price: Number(it.sale_price) });
   }
   const subtotal = lines.reduce((s, l) => s + l.unit_price * l.quantity, 0);
   const note = msg.order?.text ? String(msg.order.text).slice(0, 500) : null;
@@ -600,7 +625,7 @@ export function requestPayment(db: Db, cartId: number, now = new Date()) {
       status: 'pending',
       ...(catalog ? { catalog_id: catalog } : {}),
       expiration: { timestamp: String(Math.floor(now.getTime() / 1000) + CART_HOURS * 3600), description: 'Pay within 24 hours to confirm your order' },
-      items: lines.map((l) => ({ retailer_id: l.sku, name: l.name.slice(0, 60), amount: { value: paise(l.unit_price), offset: 100 }, quantity: l.quantity })),
+      items: lines.map((l) => ({ retailer_id: l.retailer_id ?? l.sku, name: l.name.slice(0, 60), amount: { value: paise(l.unit_price), offset: 100 }, quantity: l.quantity })),
       subtotal: { value: paise(cart.subtotal), offset: 100 },
       tax: { value: 0, offset: 100 },
       shipping: { value: paise(cart.shipping ?? 0), offset: 100, description: cart.shipping ? 'Delivery' : 'Free delivery' },
@@ -781,7 +806,7 @@ export function scheduleShop(db: Db, api: ShopApi, transport: WaTransport, opts:
   const daily = async () => {
     try {
       if (opts.fetcher) await refreshShipping(db, opts.fetcher);
-      if (shopOn(db) && opts.storeUrl && catalogId(db)) await syncCatalog(db, api, await fetchStoreProducts(opts.storeUrl));
+      if (opts.storeUrl) rememberStoreIds(db, await fetchStoreProducts(opts.storeUrl));
     } catch (err) {
       console.error('WhatsApp shop daily run failed:', err instanceof Error ? err.message : err);
     }

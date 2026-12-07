@@ -100,7 +100,7 @@ The **WhatsApp** screen sends messages through Meta's WhatsApp Cloud API directl
   - Each cart becomes a New WhatsApp order (`WA-0001`…) waiting for payment, so it reserves stock. Paid in WhatsApp → the order is marked paid with the Razorpay reference, and the customer gets a receipt in the chat.
   - The app asks WhatsApp every few minutes about open payments, in case a webhook is missed. Not paid within 24 hours → the order is cancelled. A new cart replaces an unpaid one.
   - Customers who write "menu", "price list", "I want to order" and so on get the catalog, at most once every 6 hours. The inbox has a *Send menu* button.
-  - Setup (Settings tab): the **catalog ID** from Commerce Manager (catalog connected to the WhatsApp account; the token needs `catalog_management`), the **payment configuration name** from WhatsApp Manager → Payment settings (Razorpay linked), then *Update products*, *Turn on* the shop button and the switch. Products are the finished items with a SKU and price; photos and links come from the website.
+  - Setup (Settings tab): the **catalog ID** from Commerce Manager (catalog connected to the WhatsApp account; the token needs `catalog_management`), the **payment configuration name** from WhatsApp Manager → Payment settings (Razorpay linked), then *Turn on* the shop button and the switch. The catalog is filled from the website by the Facebook for WooCommerce plugin (product ids like `FHB_123` are matched to the app by SKU); customers are charged the prices in Inventory.
 
 ### Online store (WooCommerce) sync
 
