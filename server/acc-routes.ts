@@ -2,7 +2,8 @@
 import express from 'express';
 import { z } from 'zod';
 import type { Db } from './db.ts';
-import { parse, parseId } from './http.ts';
+import { HttpError, parse, parseId } from './http.ts';
+import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
   createAccount,
@@ -20,7 +21,7 @@ import {
   updateAccount,
   verifyAudit,
 } from './accounts.ts';
-import { ACCOUNT_SUBTYPES, ACCOUNT_TYPES, financialYear, type AccountsSettings } from '../shared/accounts.ts';
+import { ACCOUNT_SUBTYPES, BANK_LINE_STATUSES, ACCOUNT_TYPES, financialYear, type AccountsSettings } from '../shared/accounts.ts';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31');
 const optDay = day.nullish().or(z.literal('')).transform((v) => v || null);
@@ -51,7 +52,7 @@ const journalInput = z.object({
     .max(200),
 });
 
-export function accountsRouter(db: Db) {
+export function accountsRouter(db: Db, uploadsDir: string | null) {
   ensureChart(db);
   const r = express.Router();
 
@@ -103,6 +104,42 @@ export function accountsRouter(db: Db) {
   r.get('/audit', (req, res) => {
     const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(500).optional(), offset: z.coerce.number().int().min(0).optional() }), req.query);
     res.json(listAudit(db, q.limit, q.offset));
+  });
+
+
+  // ---------- bank accounts and statements ----------
+  r.get('/banks', (_req, res) => res.json(listBankAccounts(db)));
+  r.post('/banks', (req, res) => {
+    const b = parse(z.object({ name: z.string().trim().min(1).max(80), bank: z.string(), number_last4: z.string().trim().regex(/^\d{4}$/).nullish() }), req.body);
+    res.status(201).json(createBankAccount(db, b, ACTOR));
+  });
+  r.get('/banks/:id/statements', (req, res) => res.json(listStatements(db, parseId(req))));
+  r.post('/banks/:id/statements', express.raw({ type: () => true, limit: MAX_STATEMENT_BYTES + 1024 }), async (req, res, next) => {
+    try {
+      if (!uploadsDir) throw new HttpError(503, 'File storage is not set up');
+      const name = typeof req.query.name === 'string' ? req.query.name : null;
+      const password = req.get('x-pdf-password') || undefined; // used once to open the PDF, never stored
+      res.status(201).json(await importStatement(db, uploadsDir, parseId(req), Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), name, password));
+    } catch (e) {
+      next(e);
+    }
+  });
+  r.get('/statements/:id/file', (req, res) => {
+    if (!uploadsDir) throw new HttpError(503, 'File storage is not set up');
+    const f = statementFile(db, uploadsDir, parseId(req));
+    res.type(f.mime).attachment(f.name).sendFile(f.path);
+  });
+  r.get('/bank-lines', (req, res) => {
+    const q = parse(
+      z.object({
+        bank_account_id: z.coerce.number().int().positive().optional(),
+        status: z.enum(BANK_LINE_STATUSES).optional(),
+        from: optDay, to: optDay, q: z.string().max(100).optional(),
+        limit: z.coerce.number().int().min(1).max(500).optional(), offset: z.coerce.number().int().min(0).optional(),
+      }),
+      req.query,
+    );
+    res.json(listBankLines(db, q));
   });
 
   return r;

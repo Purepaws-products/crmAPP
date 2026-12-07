@@ -392,7 +392,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   });
 
   api.use('/erp', erpRouter(db, opts.dbFile ?? null, uploadsDir));
-  api.use('/accounts', accountsRouter(db));
+  api.use('/accounts', accountsRouter(db, uploadsDir));
   api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv }));
 
   api.use((_req, _res) => {

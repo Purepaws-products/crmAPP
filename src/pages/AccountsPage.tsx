@@ -17,6 +17,7 @@ import {
   useUpdateAccount,
 } from '../accounts-api.ts';
 import { Modal } from '../components/Modal.tsx';
+import { BankTab } from './AccountsBank.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { fmtDate } from '../format.ts';
 
@@ -29,6 +30,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something wen
 
 const TABS = [
   ['tb', 'Trial balance'],
+  ['bank', 'Bank'],
   ['journals', 'Journals'],
   ['chart', 'Chart of accounts'],
   ['setup', 'Opening & lock'],
@@ -58,6 +60,7 @@ export function AccountsPage() {
         </div>
       </div>
       {tab === 'tb' && <TrialBalanceTab />}
+      {tab === 'bank' && <BankTab />}
       {tab === 'journals' && <JournalsTab />}
       {tab === 'chart' && <ChartTab />}
       {tab === 'setup' && <SetupTab />}

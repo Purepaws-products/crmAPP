@@ -15,9 +15,10 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 ## Done
 1. Ledger core: chart of accounts (default chart for food manufacturing on composition), journals, reversal, trial balance, account ledger, opening balances, period lock, audit trail, and the UI. Tests: `server/accounts.test.ts`.
+2. Statement import: bank accounts (codes 1100–1199), CSV/TXT/PDF upload (pdfjs-dist; PDF password used once, never stored), HDFC parser + generic header-keyword reader + text-layout reader (debit/credit from balance movement), running-balance check, dedupe by file sha256 + line fingerprint (date|dr|cr|balance), originals kept in `uploads/statements`, `BankFeed` adapter + `ingestLines` in `server/acc-bank.ts` for Account Aggregator later. Tests: `server/acc-bank.test.ts` (synthetic data). Excel .xls/.xlsx must be saved as CSV for now.
 
 ## Next (in order)
-2. Statement import: bank accounts (subtype bank), upload CSV/PDF, HDFC parser plus generic, dedupe by hash, keep original files under uploads/statements, `BankFeed` adapter interface.
+2. (done)
 3. Categorization: rules (match text/amount → account), learn from corrections, bulk recategorize, post to ledger.
 4. Reports: P&L, balance sheet, cash flow; weekly/monthly/quarterly/yearly.
 5. Reconciliation. 6. Auto-post Woo/Zoho/purchases; parties, invoices, bills, ageing, expenses with receipts, fixed assets with depreciation, budgets. 7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.

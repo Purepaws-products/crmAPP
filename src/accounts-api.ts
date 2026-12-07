@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Account, AccountLedger, AccountsSettings, AuditEntry, Journal, JournalInput, TrialBalanceRow } from '../shared/accounts.ts';
+import type { Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -36,3 +36,24 @@ export const useUpdateAccount = () =>
   useAccMutation(({ id, ...a }: Partial<Account> & { id: number }) => request<Account>(`/accounts/accounts/${id}`, json('PATCH', a)));
 export const useSetOpening = () =>
   useAccMutation((v: { date: string; lines: { account_id: number; debit: number; credit: number }[] }) => request<Journal | null>('/accounts/opening', json('PUT', v)));
+
+// ---------- bank ----------
+export const useBanks = () => useQuery({ queryKey: ['acc', 'banks'], queryFn: () => request<BankAccount[]>('/accounts/banks') });
+export const useStatements = (bankId: number | null) =>
+  useQuery({ queryKey: ['acc', 'statements', bankId], enabled: bankId != null, queryFn: () => request<Statement[]>(`/accounts/banks/${bankId}/statements`) });
+export const useBankLines = (f: { bank_account_id?: number | null; status?: string; q?: string; offset?: number }) =>
+  useQuery({ queryKey: ['acc', 'bank-lines', f], queryFn: () => request<{ total: number; lines: BankLine[] }>(`/accounts/bank-lines${qs(f)}`) });
+export const useCreateBank = () =>
+  useAccMutation((b: { name: string; bank: string; number_last4?: string | null }) => request<BankAccount>('/accounts/banks', json('POST', b)));
+export const useImportStatement = () =>
+  useAccMutation(async (v: { bankId: number; file: File; password?: string }) => {
+    const res = await fetch(`/api/accounts/banks/${v.bankId}/statements?name=${encodeURIComponent(v.file.name)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream', ...(v.password ? { 'x-pdf-password': v.password } : {}) },
+      body: v.file,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? res.statusText);
+    return body as ImportResult;
+  });
+export const statementUrl = (id: number) => `/api/accounts/statements/${id}/file`;

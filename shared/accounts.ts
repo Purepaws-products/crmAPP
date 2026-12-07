@@ -114,3 +114,71 @@ export function financialYear(date: string) {
   const start = m >= 4 ? y : y - 1;
   return { from: `${start}-04-01`, to: `${start + 1}-03-31`, label: `FY ${start}-${String((start + 1) % 100).padStart(2, '0')}` };
 }
+
+// ---------- bank ----------
+
+export const BANKS = [
+  { id: 'hdfc', name: 'HDFC Bank' },
+  { id: 'generic', name: 'Other bank (generic reader)' },
+] as const;
+
+export interface BankAccount {
+  id: number;
+  account_id: number;
+  bank: string;
+  number_last4: string | null;
+  feed: string;
+  name: string;
+  code: string;
+  ledger_balance: number;
+  statement_balance: number | null;
+  last_line_date: string | null;
+  unposted: number;
+}
+
+export interface Statement {
+  id: number;
+  original_name: string | null;
+  mime: string;
+  size: number;
+  parser: string;
+  period_from: string | null;
+  period_to: string | null;
+  lines_total: number;
+  lines_new: number;
+  balance_breaks: number;
+  imported_at: string;
+}
+
+export interface ImportResult {
+  statement_id: number;
+  parser: string;
+  period_from: string;
+  period_to: string;
+  total: number;
+  added: number;
+  duplicates: number;
+  balance_breaks: number;
+  warnings: string[];
+}
+
+export const BANK_LINE_STATUSES = ['new', 'categorized', 'posted', 'ignored'] as const;
+export type BankLineStatus = (typeof BANK_LINE_STATUSES)[number];
+
+export interface BankLine {
+  id: number;
+  bank_account_id: number;
+  date: string;
+  value_date: string | null;
+  description: string;
+  ref: string | null;
+  debit: number;
+  credit: number;
+  balance: number | null;
+  status: BankLineStatus;
+  category_id: number | null;
+  category_name: string | null;
+  party_id: number | null;
+  rule_id: number | null;
+  journal_id: number | null;
+}

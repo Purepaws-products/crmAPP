@@ -86,3 +86,57 @@ CREATE TRIGGER IF NOT EXISTS acc_journals_lock BEFORE INSERT ON acc_journals
 WHEN NEW.date <= COALESCE((SELECT value FROM settings WHERE key = 'acc_lock_date'), '')
 BEGIN SELECT RAISE(ABORT, 'That period is locked'); END;
 `;
+
+// Bank accounts, imported statements and statement lines. Statement lines are working data (they get
+// categorised and matched); they reach the books only as posted journals.
+export const SCHEMA_ACC_BANK = `
+CREATE TABLE IF NOT EXISTS acc_bank_accounts (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id   INTEGER NOT NULL UNIQUE REFERENCES acc_accounts(id),
+  bank         TEXT    NOT NULL,            -- parser id: hdfc | generic
+  number_last4 TEXT,
+  feed         TEXT    NOT NULL DEFAULT 'file', -- file | aa (Account Aggregator, later)
+  created_at   TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS acc_statements (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  bank_account_id INTEGER NOT NULL REFERENCES acc_bank_accounts(id),
+  original_name   TEXT,
+  stored_name     TEXT    NOT NULL,
+  mime            TEXT    NOT NULL,
+  size            INTEGER NOT NULL,
+  sha256          TEXT    NOT NULL,
+  parser          TEXT    NOT NULL,
+  period_from     TEXT,
+  period_to       TEXT,
+  lines_total     INTEGER NOT NULL,
+  lines_new       INTEGER NOT NULL,
+  balance_breaks  INTEGER NOT NULL DEFAULT 0,
+  imported_at     TEXT    NOT NULL,
+  UNIQUE (bank_account_id, sha256)
+);
+
+CREATE TABLE IF NOT EXISTS acc_bank_lines (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  bank_account_id INTEGER NOT NULL REFERENCES acc_bank_accounts(id),
+  statement_id    INTEGER REFERENCES acc_statements(id),
+  date            TEXT    NOT NULL,
+  value_date      TEXT,
+  description     TEXT    NOT NULL,
+  ref             TEXT,
+  debit           INTEGER NOT NULL DEFAULT 0,
+  credit          INTEGER NOT NULL DEFAULT 0,
+  balance         INTEGER,
+  fingerprint     TEXT    NOT NULL,
+  status          TEXT    NOT NULL DEFAULT 'new', -- new | categorized | posted | ignored
+  category_id     INTEGER REFERENCES acc_accounts(id),
+  party_id        INTEGER REFERENCES acc_parties(id),
+  rule_id         INTEGER,
+  journal_id      INTEGER REFERENCES acc_journals(id),
+  created_at      TEXT    NOT NULL,
+  UNIQUE (bank_account_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS idx_acc_bank_lines_date ON acc_bank_lines(bank_account_id, date);
+CREATE INDEX IF NOT EXISTS idx_acc_bank_lines_status ON acc_bank_lines(status);
+`;

@@ -1019,3 +1019,4 @@ table.batch-lines .select { min-width: 180px; }
 .ad-name > svg, .ad-chev-space { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .ad-name > span:last-child { display: flex; flex-direction: column; min-width: 0; }
 .ad-thumb { width: 40px; height: 40px; border-radius: var(--r-tag); object-fit: cover; flex: none; background: var(--raised); }
+.table tr.row-selected td { background: var(--raised); }
