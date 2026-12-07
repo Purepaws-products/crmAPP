@@ -392,7 +392,7 @@ export interface AgeingRow {
 }
 
 export interface AutopostResult {
-  from: string;
+  from: string | null; // null: books start date not set, nothing booked
   orders: number;
   purchases: number;
   reversed: number;

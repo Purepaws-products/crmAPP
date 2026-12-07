@@ -103,7 +103,7 @@ export const useAgeing = (kind: 'invoice' | 'bill') => useQuery({ queryKey: ['ac
 
 // ---------- auto-posting ----------
 export const useAutopost = () => useAccMutation(() => request<AutopostResult>('/accounts/autopost', json('POST', {})));
-export const useAutopostFrom = () => useQuery({ queryKey: ['acc', 'autopost-from'], queryFn: () => request<{ from: string }>('/accounts/autopost/from') });
+export const useAutopostFrom = () => useQuery({ queryKey: ['acc', 'autopost-from'], queryFn: () => request<{ from: string | null }>('/accounts/autopost/from') });
 export const useSetAutopostFrom = () => useAccMutation((from: string) => request<{ from: string }>('/accounts/autopost/from', json('PUT', { from })));
 
 // ---------- expenses and attachments ----------

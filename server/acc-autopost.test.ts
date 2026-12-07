@@ -9,6 +9,7 @@ import { listDocs } from './acc-docs.ts';
 test('auto-posting orders and purchases is idempotent and follows changes', () => {
   const db = openDb(':memory:');
   ensureChart(db);
+  assert.equal(autopost(db).orders, 0); // nothing until the start date is set
   setAutopostFrom(db, '2026-04-01');
   const t = '2026-11-01T00:00:00Z';
   const order = db.prepare(`INSERT INTO orders (channel, external_source, number, customer_name, stage, payment_status, total, placed_at, created_at, updated_at)
@@ -47,4 +48,16 @@ test('auto-posting orders and purchases is idempotent and follows changes', () =
   assert.equal(bal('gateway_clearing'), 50000);
   assert.equal(bal('payable'), 0);
   assert.equal(trialBalance(db, null).reduce((s, r) => s + r.balance, 0), 0);
+});
+
+test('moving the start date later takes back earlier bookings', () => {
+  const db = openDb(':memory:');
+  ensureChart(db);
+  const t = '2026-11-01T00:00:00Z';
+  db.prepare(`INSERT INTO orders (channel, number, customer_name, stage, payment_status, total, placed_at, created_at, updated_at) VALUES ('website', '1', 'A', 'delivered', 'paid', 100, '2026-05-02T05:00:00Z', '${t}', '${t}')`).run();
+  setAutopostFrom(db, '2026-04-01');
+  assert.equal(autopost(db).orders, 1);
+  setAutopostFrom(db, '2026-06-01');
+  assert.equal(autopost(db).reversed, 1);
+  assert.equal(trialBalance(db, null).every((r) => r.balance === 0), true);
 });

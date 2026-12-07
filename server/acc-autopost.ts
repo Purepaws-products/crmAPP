@@ -14,7 +14,7 @@ import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { accountByKey, lockDate, postJournal, reverseJournal } from './accounts.ts';
 import { createDoc, partyByName, voidDoc } from './acc-docs.ts';
-import { financialYear, type AutopostResult } from '../shared/accounts.ts';
+import { type AutopostResult } from '../shared/accounts.ts';
 
 const FROM_KEY = 'acc_autopost_from';
 const ACTOR = 'auto';
@@ -22,8 +22,9 @@ const paise = (rupees: number) => Math.round(rupees * 100);
 /** Order times are stored in UTC; the books use the Indian date. */
 const istDate = (isoTime: string) => new Date(Date.parse(isoTime) + 330 * 60_000).toISOString().slice(0, 10);
 
-export function autopostFrom(db: Db): string {
-  return getSetting(db, FROM_KEY) || financialYear(new Date().toISOString().slice(0, 10)).from;
+/** The books start date. Until it is set, nothing is booked automatically. */
+export function autopostFrom(db: Db): string | null {
+  return getSetting(db, FROM_KEY) || null;
 }
 export function setAutopostFrom(db: Db, date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, 'Date must look like 2026-04-01');
@@ -153,6 +154,17 @@ function postPurchases(db: Db, from: string, res: AutopostResult) {
 export function autopost(db: Db): AutopostResult {
   const from = autopostFrom(db);
   const res: AutopostResult = { from, orders: 0, purchases: 0, reversed: 0, errors: [] };
+  if (!from) return res;
+  // The start date moved later: take back anything booked before it.
+  const early = db.prepare('SELECT ap.source, ap.source_id, ap.fingerprint, ap.journal_id, ap.doc_id FROM acc_autopost ap JOIN acc_journals j ON j.id = ap.journal_id WHERE j.date < ?').all(from) as unknown as (Booked & { source: string; source_id: number })[];
+  for (const b of early) {
+    try {
+      transaction(db, () => unbook(db, b.source, b.source_id, b));
+      res.reversed++;
+    } catch (e) {
+      res.errors.push(`${b.source} ${b.source_id}: ${(e as Error).message}`);
+    }
+  }
   postOrders(db, from, res);
   postPurchases(db, from, res);
   res.errors = res.errors.slice(0, 50);

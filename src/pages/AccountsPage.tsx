@@ -59,7 +59,7 @@ export function AccountsPage() {
   const toast = useToast();
   const runSync = (quiet: boolean) =>
     sync.mutate(undefined, {
-      onSuccess: (r) => (!quiet || r.orders || r.purchases || r.errors.length) && toast(r.errors.length ? `Booked ${r.orders} orders, ${r.purchases} purchases; ${r.errors.length} problems: ${r.errors[0]}` : `Booked ${r.orders} orders and ${r.purchases} purchases${r.reversed ? `, updated ${r.reversed}` : ''}`),
+      onSuccess: (r) => !r.from ? !quiet && toast('Set the books start date first (Opening & lock tab)') : (!quiet || r.orders || r.purchases || r.errors.length) && toast(r.errors.length ? `Booked ${r.orders} orders, ${r.purchases} purchases; ${r.errors.length} problems: ${r.errors[0]}` : `Booked ${r.orders} orders and ${r.purchases} purchases${r.reversed ? `, updated ${r.reversed}` : ''}`),
       onError: (e) => toast(e.message),
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -382,7 +382,7 @@ function SetupTab() {
       <div className="card">
         <div className="card-header"><h2>Period lock</h2></div>
         <div className="card-body">
-          <p className="muted">Website, WhatsApp and Zoho orders and Purchases are booked automatically from <strong>{apFrom ? fmtDate(apFrom) : '…'}</strong>. Set this to the day your books start, the day after your opening balances.</p>
+          <p className="muted">Website, WhatsApp and Zoho orders and Purchases are booked automatically {apFrom ? <>from <strong>{fmtDate(apFrom)}</strong></> : <strong>once you set a start date (not set yet)</strong>}. Set this to the day your books start, the day after your opening balances.</p>
           <div className="header-actions" style={{ marginBottom: 16 }}>
             <input className="input" type="date" value={apInput} onChange={(e) => setApInput(e.target.value)} />
             <button className="btn btn-sm" disabled={!apInput} onClick={() => setApFrom.mutate(apInput, { onSuccess: () => toast('Saved. Use Sync to book from the new date.') })}>Set start date</button>

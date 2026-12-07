@@ -43,6 +43,5 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 - Per-user audit names once the app has user logins (actor is 'owner' today).
 
 ## Open questions
-- Purchase prices are assumed to include GST (full cost). Confirm with the user.
-- Order totals include shipping; everything goes to Sales (there is no shipping split in the orders data).
-- Receipts for invoices: record them on the invoice and the bank line then matches in Reconcile. Not done yet: settling an invoice straight from a bank line.
+- None. Settled 7 Dec 2026: purchase prices include GST (booked as full cost); no separate shipping income (order totals go to Sales).
+- Auto-posting stays off until the books start date is set (Opening & lock). Moving that date later reverses anything booked before it.
