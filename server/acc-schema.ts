@@ -140,3 +140,22 @@ CREATE TABLE IF NOT EXISTS acc_bank_lines (
 CREATE INDEX IF NOT EXISTS idx_acc_bank_lines_date ON acc_bank_lines(bank_account_id, date);
 CREATE INDEX IF NOT EXISTS idx_acc_bank_lines_status ON acc_bank_lines(status);
 `;
+
+// Categorisation rules: a statement line whose description contains `pattern` (both normalised to
+// upper-case words) goes to `account_id`. Learned rules come from the owner's corrections.
+export const SCHEMA_ACC_RULES = `
+CREATE TABLE IF NOT EXISTS acc_rules (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  pattern     TEXT    NOT NULL,
+  direction   TEXT    NOT NULL DEFAULT 'any' CHECK (direction IN ('any','debit','credit')),
+  min_amount  INTEGER,
+  max_amount  INTEGER,
+  account_id  INTEGER NOT NULL REFERENCES acc_accounts(id),
+  party_id    INTEGER REFERENCES acc_parties(id),
+  origin      TEXT    NOT NULL DEFAULT 'manual', -- builtin | learned | manual
+  active      INTEGER NOT NULL DEFAULT 1,
+  hits        INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT    NOT NULL,
+  UNIQUE (pattern, direction)
+);
+`;

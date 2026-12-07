@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Download, Plus, Upload } from 'lucide-react';
 import { BANKS, type ImportResult } from '../../shared/accounts.ts';
-import { statementUrl, useBankLines, useBanks, useCreateBank, useImportStatement, useStatements } from '../accounts-api.ts';
+import { statementUrl, useAccounts, useAutoCategorize, useBankLines, useBanks, useCreateBank, useIgnoreLines, useImportStatement, usePostLines, useRules, useSaveRule, useSetCategory, useStatements, useUnpostLine } from '../accounts-api.ts';
+import { AccountSelect } from '../components/AccountSelect.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { fmtDate } from '../format.ts';
 
@@ -41,7 +42,7 @@ export function BankTab() {
           </table>
         )}
       </div>
-      {current && <BankDetail bankId={current.id} />}
+      {current && <BankDetail key={current.id} bankId={current.id} />}
     </>
   );
 }
@@ -78,13 +79,36 @@ function BankDetail({ bankId }: { bankId: number }) {
   const [q, setQ] = useState('');
   const [offset, setOffset] = useState(0);
   const lines = useBankLines({ bank_account_id: bankId, status: status || undefined, q: q || undefined, offset }).data;
+  const accounts = useAccounts().data ?? [];
+  const bankAccountId = useBanks().data?.find((b) => b.id === bankId)?.account_id;
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkAcc, setBulkAcc] = useState('');
+  const [learn, setLearn] = useState(true);
+  const setCat = useSetCategory();
+  const auto = useAutoCategorize();
+  const post = usePostLines();
+  const unpost = useUnpostLine();
+  const ignore = useIgnoreLines();
+  const toggle = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const categorize = (ids: number[], account_id: number) =>
+    setCat.mutate({ ids, account_id, learn }, {
+      onSuccess: (r) => {
+        setSelected(new Set());
+        if (r.similar_updated) toast(`Also categorised ${r.similar_updated} similar line${r.similar_updated === 1 ? '' : 's'}`);
+      },
+      onError: (e) => toast(e.message),
+    });
+  const postDone = (r: { posted: number; errors: { error: string }[] }) => {
+    setSelected(new Set());
+    toast(r.errors.length ? `${r.posted} posted; ${r.errors.length} failed: ${r.errors[0].error}` : `${r.posted} lines posted to the books`);
+  };
 
   const onFile = (file: File | undefined) => {
     if (!file) return;
     setError('');
     setResult(null);
     imp.mutate({ bankId, file, password: password || undefined }, {
-      onSuccess: (r) => (setResult(r), setPassword(''), toast(`${r.added} new lines imported`)),
+      onSuccess: (r) => (setResult(r), setPassword(''), toast(`${r.added} new lines imported, ${r.categorized ?? 0} categorised by rules`)),
       onError: (e) => setError(e.message),
     });
   };
@@ -102,17 +126,53 @@ function BankDetail({ bankId }: { bankId: number }) {
             </select>
           </div>
         </div>
+        <div className="card-body header-actions" style={{ flexWrap: 'wrap' }}>
+          {selected.size > 0 ? (
+            <>
+              <span className="cell-strong">{selected.size} selected</span>
+              <AccountSelect value={bulkAcc} onChange={setBulkAcc} accounts={accounts} placeholder="Set category…" exclude={bankAccountId} />
+              <label className="check"><input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} /> Remember for similar lines</label>
+              <button className="btn btn-sm btn-primary" disabled={!bulkAcc} onClick={() => categorize([...selected], Number(bulkAcc))}>Apply</button>
+              <button className="btn btn-sm" onClick={() => post.mutate({ ids: [...selected] }, { onSuccess: postDone })}>Post</button>
+              <button className="btn btn-sm" onClick={() => ignore.mutate({ ids: [...selected], ignore: true }, { onSuccess: () => setSelected(new Set()) })}>Ignore</button>
+              <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>Clear</button>
+            </>
+          ) : (
+            <>
+              <button className="btn btn-sm" onClick={() => auto.mutate(undefined, { onSuccess: (r) => toast(`${r.updated} lines categorised by rules`) })}>Apply rules</button>
+              <button className="btn btn-sm btn-primary" onClick={() => post.mutate({ bank_account_id: bankId }, { onSuccess: postDone })}>Post all categorised</button>
+              <span className="muted">Tick lines to set a category in bulk. A correction teaches a rule.</span>
+            </>
+          )}
+        </div>
         <table className="table">
-          <thead><tr><th>Date</th><th>Description</th><th className="num">Withdrawal</th><th className="num">Deposit</th><th className="num">Balance</th><th>Status</th></tr></thead>
+          <thead><tr>
+            <th><input type="checkbox" aria-label="Select all" checked={!!lines?.lines.length && lines.lines.every((l) => selected.has(l.id))}
+              onChange={(e) => setSelected(e.target.checked ? new Set(lines?.lines.filter((l) => l.status !== 'posted').map((l) => l.id)) : new Set())} /></th>
+            <th>Date</th><th>Description</th><th className="num">Withdrawal</th><th className="num">Deposit</th><th className="num">Balance</th><th>Category</th>
+          </tr></thead>
           <tbody>
             {lines?.lines.map((l) => (
-              <tr key={l.id}>
+              <tr key={l.id} className={l.status === 'ignored' ? 'row-muted' : undefined}>
+                <td>{l.status !== 'posted' && <input type="checkbox" aria-label="Select line" checked={selected.has(l.id)} onChange={() => toggle(l.id)} />}</td>
                 <td className="nowrap">{fmtDate(l.date)}</td>
                 <td>{l.description}{l.ref && <div className="muted">Ref {l.ref}</div>}</td>
                 <td className="num">{amt(l.debit)}</td>
                 <td className="num">{amt(l.credit)}</td>
                 <td className="num">{l.balance == null ? '' : money(l.balance)}</td>
-                <td>{l.category_name ?? STATUS_LABEL[l.status]}</td>
+                <td>
+                  {l.status === 'posted' ? (
+                    <>{l.category_name} <span className="muted">· posted #{l.journal_id}</span>{' '}
+                      <button className="link-btn" onClick={() => unpost.mutate(l.id, { onError: (e) => toast(e.message) })}>Undo</button></>
+                  ) : l.status === 'ignored' ? (
+                    <>Ignored <button className="link-btn" onClick={() => ignore.mutate({ ids: [l.id], ignore: false })}>Restore</button></>
+                  ) : (
+                    <>
+                      <AccountSelect value={l.category_id ? String(l.category_id) : ''} onChange={(v) => v && categorize([l.id], Number(v))} accounts={accounts} placeholder="To categorise…" exclude={bankAccountId} />
+                      {l.rule_id && <div className="muted">by rule</div>}
+                    </>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -154,6 +214,47 @@ function BankDetail({ bankId }: { bankId: number }) {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+export function RulesTab() {
+  const rules = useRules().data ?? [];
+  const accounts = useAccounts().data ?? [];
+  const save = useSaveRule();
+  const toast = useToast();
+  const [f, setF] = useState({ pattern: '', direction: 'debit' as 'any' | 'debit' | 'credit', account_id: '' });
+  return (
+    <div className="card">
+      <div className="card-header">
+        <h2>Categorisation rules</h2>
+        <div className="header-actions">
+          <input className="input" placeholder="Words in the narration, e.g. ABC SPICES" value={f.pattern} onChange={(e) => setF({ ...f, pattern: e.target.value })} />
+          <select className="input" value={f.direction} onChange={(e) => setF({ ...f, direction: e.target.value as typeof f.direction })}>
+            <option value="debit">Withdrawals</option><option value="credit">Deposits</option><option value="any">Both</option>
+          </select>
+          <AccountSelect value={f.account_id} onChange={(v) => setF({ ...f, account_id: v })} accounts={accounts} />
+          <button className="btn btn-primary btn-sm" disabled={!f.pattern || !f.account_id}
+            onClick={() => save.mutate({ pattern: f.pattern, direction: f.direction, account_id: Number(f.account_id) }, { onSuccess: () => (setF({ ...f, pattern: '' }), toast('Rule saved')), onError: (e) => toast(e.message) })}>
+            Add rule
+          </button>
+        </div>
+      </div>
+      <table className="table">
+        <thead><tr><th>Narration contains</th><th>Applies to</th><th>Category</th><th>Source</th><th className="num">Used</th><th /></tr></thead>
+        <tbody>
+          {rules.map((r) => (
+            <tr key={r.id} className={r.active ? undefined : 'row-muted'}>
+              <td className="cell-strong">{r.pattern}</td>
+              <td>{r.direction === 'debit' ? 'Withdrawals' : r.direction === 'credit' ? 'Deposits' : 'Both'}</td>
+              <td>{r.account_code} {r.account_name}</td>
+              <td className="muted">{r.origin === 'builtin' ? 'Built-in' : r.origin === 'learned' ? 'Learned' : 'Yours'}</td>
+              <td className="num">{r.hits}</td>
+              <td><button className="link-btn" onClick={() => save.mutate({ id: r.id, pattern: r.pattern, direction: r.direction, account_id: r.account_id, active: !r.active })}>{r.active ? 'Turn off' : 'Turn on'}</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

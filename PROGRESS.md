@@ -17,9 +17,11 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 1. Ledger core: chart of accounts (default chart for food manufacturing on composition), journals, reversal, trial balance, account ledger, opening balances, period lock, audit trail, and the UI. Tests: `server/accounts.test.ts`.
 2. Statement import: bank accounts (codes 1100–1199), CSV/TXT/PDF upload (pdfjs-dist; PDF password used once, never stored), HDFC parser + generic header-keyword reader + text-layout reader (debit/credit from balance movement), running-balance check, dedupe by file sha256 + line fingerprint (date|dr|cr|balance), originals kept in `uploads/statements`, `BankFeed` adapter + `ingestLines` in `server/acc-bank.ts` for Account Aggregator later. Tests: `server/acc-bank.test.ts` (synthetic data). Excel .xls/.xlsx must be saved as CSV for now.
 
+3. Categorisation: `server/acc-rules.ts`. Built-in rules for common Indian narrations (Razorpay, couriers, Meta/Google ads, KSEB, bank charges, GST/TDS payments). Learned rules come from corrections via `counterparty()`, which extracts the name from UPI/NEFT/POS narrations; a correction re-applies to similar unposted lines. Bulk set/ignore/post. Posting is one journal per line (`source=bank`, `source_ref=line:<id>`). Undo reverses the journal on the original date, or today if that date is locked. Rules tab in the UI. Tests: `server/acc-rules.test.ts`.
+
 ## Next (in order)
 2. (done)
-3. Categorization: rules (match text/amount → account), learn from corrections, bulk recategorize, post to ledger.
+3. (done)
 4. Reports: P&L, balance sheet, cash flow; weekly/monthly/quarterly/yearly.
 5. Reconciliation. 6. Auto-post Woo/Zoho/purchases; parties, invoices, bills, ageing, expenses with receipts, fixed assets with depreciation, budgets. 7. Composition GST and TDS prep (labelled "prep for CA"). 8. Insights, XLSX/PDF exports, CA year-end packet.
 

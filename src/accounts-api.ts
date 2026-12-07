@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -57,3 +57,17 @@ export const useImportStatement = () =>
     return body as ImportResult;
   });
 export const statementUrl = (id: number) => `/api/accounts/statements/${id}/file`;
+
+// ---------- categorisation ----------
+type CatResult = { updated: number; skipped_posted: number; rules_learned: number; similar_updated: number };
+export const useAutoCategorize = () => useAccMutation(() => request<{ updated: number }>('/accounts/bank-lines/auto', json('POST', {})));
+export const useSetCategory = () =>
+  useAccMutation((v: { ids: number[]; account_id: number; learn: boolean }) => request<CatResult>('/accounts/bank-lines/categorize', json('POST', v)));
+export const useIgnoreLines = () => useAccMutation((v: { ids: number[]; ignore: boolean }) => request<{ updated: number }>('/accounts/bank-lines/ignore', json('POST', v)));
+export const usePostLines = () =>
+  useAccMutation((v: { ids?: number[]; bank_account_id?: number }) => request<{ posted: number; errors: { id: number; error: string }[] }>('/accounts/bank-lines/post', json('POST', v)));
+export const useUnpostLine = () => useAccMutation((id: number) => request<void>(`/accounts/bank-lines/${id}/unpost`, json('POST', {})));
+export const useRules = () => useQuery({ queryKey: ['acc', 'rules'], queryFn: () => request<Rule[]>('/accounts/rules') });
+export const useSaveRule = () =>
+  useAccMutation(({ id, ...r }: { id?: number; pattern: string; direction: Rule['direction']; account_id: number; active?: boolean }) =>
+    request<Rule[]>(id ? `/accounts/rules/${id}` : '/accounts/rules', json(id ? 'PUT' : 'POST', r)));

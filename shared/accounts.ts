@@ -160,6 +160,8 @@ export interface ImportResult {
   duplicates: number;
   balance_breaks: number;
   warnings: string[];
+  /** Lines the rules categorised straight after import. */
+  categorized?: number;
 }
 
 export const BANK_LINE_STATUSES = ['new', 'categorized', 'posted', 'ignored'] as const;
@@ -181,4 +183,18 @@ export interface BankLine {
   party_id: number | null;
   rule_id: number | null;
   journal_id: number | null;
+}
+
+export interface Rule {
+  id: number;
+  pattern: string;
+  direction: 'any' | 'debit' | 'credit';
+  min_amount: number | null;
+  max_amount: number | null;
+  account_id: number;
+  account_code: string;
+  account_name: string;
+  origin: 'builtin' | 'learned' | 'manual';
+  active: boolean;
+  hits: number;
 }

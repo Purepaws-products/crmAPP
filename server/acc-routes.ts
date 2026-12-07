@@ -3,6 +3,7 @@ import express from 'express';
 import { z } from 'zod';
 import type { Db } from './db.ts';
 import { HttpError, parse, parseId } from './http.ts';
+import { autoCategorize, ensureBuiltinRules, ignoreLines, listRules, postLines, saveRule, setCategory, unpostLine } from './acc-rules.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -54,6 +55,7 @@ const journalInput = z.object({
 
 export function accountsRouter(db: Db, uploadsDir: string | null) {
   ensureChart(db);
+  ensureBuiltinRules(db);
   const r = express.Router();
 
   r.get('/settings', (_req, res) => {
@@ -119,7 +121,8 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
       if (!uploadsDir) throw new HttpError(503, 'File storage is not set up');
       const name = typeof req.query.name === 'string' ? req.query.name : null;
       const password = req.get('x-pdf-password') || undefined; // used once to open the PDF, never stored
-      res.status(201).json(await importStatement(db, uploadsDir, parseId(req), Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), name, password));
+      const result = await importStatement(db, uploadsDir, parseId(req), Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), name, password);
+      res.status(201).json({ ...result, categorized: autoCategorize(db) });
     } catch (e) {
       next(e);
     }
@@ -141,6 +144,38 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
     );
     res.json(listBankLines(db, q));
   });
+
+  // ---------- categorisation ----------
+  const ids = z.array(z.number().int().positive()).min(1).max(2000);
+  r.post('/bank-lines/auto', (_req, res) => res.json({ updated: autoCategorize(db) }));
+  r.post('/bank-lines/categorize', (req, res) => {
+    const b = parse(z.object({ ids, account_id: z.number().int().positive(), learn: z.boolean().default(true) }), req.body);
+    res.json(setCategory(db, b.ids, b.account_id, b.learn, ACTOR));
+  });
+  r.post('/bank-lines/ignore', (req, res) => {
+    const b = parse(z.object({ ids, ignore: z.boolean().default(true) }), req.body);
+    res.json(ignoreLines(db, b.ids, b.ignore, ACTOR));
+  });
+  r.post('/bank-lines/post', (req, res) => {
+    const b = parse(z.object({ ids: ids.optional(), bank_account_id: z.number().int().positive().optional() }), req.body);
+    const list = b.ids ?? (db.prepare("SELECT id FROM acc_bank_lines WHERE status = 'categorized' AND (? IS NULL OR bank_account_id = ?)").all(b.bank_account_id ?? null, b.bank_account_id ?? null) as { id: number }[]).map((x) => x.id);
+    res.json(list.length ? postLines(db, list, ACTOR) : { posted: 0, errors: [] });
+  });
+  r.post('/bank-lines/:id/unpost', (req, res) => {
+    unpostLine(db, parseId(req), ACTOR);
+    res.status(204).end();
+  });
+  const ruleInput = z.object({
+    pattern: z.string().trim().min(2).max(80),
+    direction: z.enum(['any', 'debit', 'credit']),
+    account_id: z.number().int().positive(),
+    min_amount: z.number().int().min(0).nullish(),
+    max_amount: z.number().int().min(0).nullish(),
+    active: z.boolean().optional(),
+  });
+  r.get('/rules', (_req, res) => res.json(listRules(db)));
+  r.post('/rules', (req, res) => (saveRule(db, parse(ruleInput, req.body), ACTOR), res.status(201).json(listRules(db))));
+  r.put('/rules/:id', (req, res) => (saveRule(db, { ...parse(ruleInput, req.body), id: parseId(req) }, ACTOR), res.json(listRules(db))));
 
   return r;
 }

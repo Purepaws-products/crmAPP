@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Plus, RotateCcw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
-import { ACCOUNT_SUBTYPES, ACCOUNT_TYPES, financialYear, toPaise, type Account, type AccountSubtype, type AccountType } from '../../shared/accounts.ts';
+import { ACCOUNT_SUBTYPES, ACCOUNT_TYPES, financialYear, toPaise, type AccountSubtype, type AccountType } from '../../shared/accounts.ts';
 import {
   useAccounts,
   useAccSettings,
@@ -17,7 +17,8 @@ import {
   useUpdateAccount,
 } from '../accounts-api.ts';
 import { Modal } from '../components/Modal.tsx';
-import { BankTab } from './AccountsBank.tsx';
+import { BankTab, RulesTab } from './AccountsBank.tsx';
+import { AccountSelect } from '../components/AccountSelect.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { fmtDate } from '../format.ts';
 
@@ -31,6 +32,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something wen
 const TABS = [
   ['tb', 'Trial balance'],
   ['bank', 'Bank'],
+  ['rules', 'Rules'],
   ['journals', 'Journals'],
   ['chart', 'Chart of accounts'],
   ['setup', 'Opening & lock'],
@@ -61,6 +63,7 @@ export function AccountsPage() {
       </div>
       {tab === 'tb' && <TrialBalanceTab />}
       {tab === 'bank' && <BankTab />}
+      {tab === 'rules' && <RulesTab />}
       {tab === 'journals' && <JournalsTab />}
       {tab === 'chart' && <ChartTab />}
       {tab === 'setup' && <SetupTab />}
@@ -195,18 +198,6 @@ function JournalsTab() {
 type DraftLine = { account_id: string; debit: string; credit: string; memo: string };
 const blank = (): DraftLine => ({ account_id: '', debit: '', credit: '', memo: '' });
 
-function AccountSelect({ value, onChange, accounts }: { value: string; onChange: (v: string) => void; accounts: Account[] }) {
-  return (
-    <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">Account…</option>
-      {ACCOUNT_TYPES.map((t) => (
-        <optgroup key={t} label={TYPE_LABEL[t]}>
-          {accounts.filter((a) => a.type === t && !a.archived).map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
-        </optgroup>
-      ))}
-    </select>
-  );
-}
 
 function JournalForm({ onClose }: { onClose: () => void }) {
   const accounts = useAccounts().data ?? [];
