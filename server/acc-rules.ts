@@ -74,7 +74,7 @@ export function counterparty(desc: string): string {
   const parts = d.split(/[-/*]/).map((p) => p.trim()).filter(Boolean);
   const isNoise = (p: string) =>
     /^(UPI|NEFT|RTGS|IMPS|ACH|NACH|ECS|MMT|DR|CR|P2A|P2M|INB|TO TRANSFER|BY TRANSFER|TRANSFER)$/.test(p) ||
-    /@/.test(p) || /^[A-Z]{4}0[A-Z0-9]{6}$/.test(p) || /\d{5,}/.test(p) || p.length < 3;
+    /@/.test(p) || /^[A-Z]{4}0[A-Z0-9]{2,6}$/.test(p) || /\d{5,}/.test(p) || p.length < 3;
   if (/^(UPI|NEFT|RTGS|IMPS|ACH|NACH|ECS|MMT|TO TRANSFER|BY TRANSFER)/.test(d)) {
     const name = parts.find((p, i) => i > 0 && !isNoise(p));
     if (name) return normText(name).trim();

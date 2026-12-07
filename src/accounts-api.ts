@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Gstr4, TdsSummary, Asset, AssetInput, BudgetRow, DepreciationLine, Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { Insights, Gstr4, TdsSummary, Asset, AssetInput, BudgetRow, DepreciationLine, Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -73,7 +73,7 @@ export const useSaveRule = () =>
     request<Rule[]>(id ? `/accounts/rules/${id}` : '/accounts/rules', json(id ? 'PUT' : 'POST', r)));
 
 // ---------- reports ----------
-export const useReport = (kind: 'pl' | 'bs' | 'cf', from: string, to: string, grain: string) =>
+export const useReport = (kind: 'pl' | 'bs' | 'cf' | 'tb', from: string, to: string, grain: string) =>
   useQuery({ queryKey: ['acc', 'report', kind, from, to, grain], queryFn: () => request<Report>(`/accounts/reports/${kind}${qs({ from, to, grain })}`) });
 
 // ---------- reconciliation ----------
@@ -136,3 +136,8 @@ export const useTds = (fy: string) => useQuery({ queryKey: ['acc', 'tds', fy], q
 export const useCompRate = () => useQuery({ queryKey: ['acc', 'comp-rate'], queryFn: () => request<{ rate: number }>('/accounts/gst/rate') });
 export const useSetCompRate = () => useAccMutation((rate: number) => request<{ rate: number }>('/accounts/gst/rate', json('PUT', { rate })));
 export const useBookGst = () => useAccMutation((quarter_from: string) => request<Journal>('/accounts/gst/book', json('POST', { quarter_from })));
+
+// ---------- insights, exports ----------
+export const useInsights = () => useQuery({ queryKey: ['acc', 'insights'], queryFn: () => request<Insights>('/accounts/insights') });
+export const exportUrl = (kind: string, format: 'xlsx' | 'pdf', from: string, to: string, grain: string) => `/api/accounts/export/report${qs({ kind, format, from, to, grain })}`;
+export const caPacketUrl = (fy: string) => `/api/accounts/export/ca-packet${qs({ fy })}`;

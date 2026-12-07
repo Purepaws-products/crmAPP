@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { financialYear, type Report } from '../../shared/accounts.ts';
-import { useReport } from '../accounts-api.ts';
+import { caPacketUrl, exportUrl, useReport } from '../accounts-api.ts';
+import { Download } from 'lucide-react';
 
 const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
 /** Whole rupees, negatives in brackets (accounting style). */
@@ -24,12 +25,12 @@ function presets() {
   } as Record<string, { label: string; from: string; to: string }>;
 }
 
-const KINDS = [['pl', 'Profit & loss'], ['bs', 'Balance sheet'], ['cf', 'Cash flow']] as const;
+const KINDS = [['pl', 'Profit & loss'], ['bs', 'Balance sheet'], ['cf', 'Cash flow'], ['tb', 'Trial balance']] as const;
 const GRAIN_LABEL: Record<string, string> = { total: 'Total', week: 'Weekly', month: 'Monthly', quarter: 'Quarterly', year: 'Yearly' };
 
 export function ReportsTab() {
   const p = presets();
-  const [kind, setKind] = useState<'pl' | 'bs' | 'cf'>('pl');
+  const [kind, setKind] = useState<'pl' | 'bs' | 'cf' | 'tb'>('pl');
   const [preset, setPreset] = useState('this_fy');
   const [range, setRange] = useState(p.this_fy);
   const [grain, setGrain] = useState('month');
@@ -51,6 +52,9 @@ export function ReportsTab() {
               <input className="input" type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
             </>
           )}
+          <a className="btn btn-sm" href={exportUrl(kind, 'xlsx', range.from, range.to, grain)}><Download aria-hidden /> XLSX</a>
+          <a className="btn btn-sm" href={exportUrl(kind, 'pdf', range.from, range.to, grain)}><Download aria-hidden /> PDF</a>
+          <a className="btn btn-sm btn-primary" href={caPacketUrl(range.from)} title="Workbook of every schedule, PDF statements, bank statements and receipts for the financial year"><Download aria-hidden /> CA year-end packet</a>
           <select className="input" value={grain} onChange={(e) => setGrain(e.target.value)}>
             {Object.entries(GRAIN_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>

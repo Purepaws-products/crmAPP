@@ -34,11 +34,13 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 7. GST & TDS prep: `server/acc-tax.ts`. CMP-08 per quarter: turnover from sales accounts × composition rate (setting `acc_comp_rate`, default 1% for manufacturers), CGST/SGST split, due on the 18th. A "Book tax" button posts Dr 5900 / Cr 2100. Out-of-Kerala order check (orders.state). GSTR-4: quarters, inward supplies by supplier GSTIN (IGST if the state code is not 32), unregistered totals, HSN summaries, ₹1.5 cr limit warning. TDS: deducted by month/section with due dates, deductee list for 26Q, deposited vs payable, threshold and missing-PAN warnings; TDS received for 26AS. The UI banner says these are prep figures for the CA, not filings. Tests: `server/acc-tax.test.ts`.
 
-## Next (in order)
-2. (done)
-3. (done)
-4. (done)
-8. Insights, XLSX/PDF exports, CA year-end packet.
+8. Insights and exports:  covers the plain-language summary, MoM/YoY/FY-to-date, a 12-month trend, top categories and vendors (90 days vs the 90 before), recurring payments (3 or more, regular gap, similar amount), anomalies (more than 4× the category median), possible duplicates (bank and bills) and cash runway.  has dependency-free ZIP, XLSX and PDF writers (PDFs use Helvetica, so ₹ prints as "Rs.").  exports any report as XLSX or PDF, plus the CA year-end packet: a ZIP with a 21-sheet workbook, statement PDFs, original bank statements and receipts. The Insights tab is the default. Tests: .
+
+## Next (ideas, not started)
+- Settle an invoice or bill straight from a bank line (today: record the payment on the document, then match the line in Reconcile).
+- Asset disposal; RCM inward supplies in CMP-08; Excel (.xls/.xlsx) statement import; more bank-specific parsers (SBI/ICICI/Axis/Federal use the generic reader today).
+- Account Aggregator feed: implement  in  (Setu/Finvu) and call .
+- Per-user audit names once the app has user logins (actor is 'owner' today).
 
 ## Open questions
 - Purchase prices are assumed to include GST (full cost). Confirm with the user.

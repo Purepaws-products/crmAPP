@@ -12,6 +12,9 @@ import { addAttachment, attachmentFile, createExpense, listAttachments, listExpe
 import { createAsset, depreciationSchedule, listAssets, postDepreciation } from './acc-assets.ts';
 import { budgetFromLastYear, budgetVsActual, setBudgets } from './acc-budgets.ts';
 import { bookCompositionTax, compositionRate, gstr4, setCompositionRate, tdsSummary } from './acc-tax.ts';
+import { insights } from './acc-insights.ts';
+import { buildReport, caPacket, reportPdf, reportSheet, tbReport } from './acc-exports.ts';
+import { xlsx } from './file-writers.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
 import {
   accountLedger,
@@ -199,6 +202,7 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
     const q = parse(range(), req.query);
     res.json(balanceSheet(db, q.to, q.grain, q.from));
   });
+  r.get('/reports/tb', (req, res) => res.json(tbReport(db, parse(range(), req.query).to)));
   r.get('/reports/cf', (req, res) => {
     const q = parse(range(), req.query);
     res.json(cashFlow(db, q.from, q.to, q.grain));
@@ -340,6 +344,20 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
   r.put('/gst/rate', (req, res) => (setCompositionRate(db, parse(z.object({ rate: z.number() }), req.body).rate), res.json({ rate: compositionRate(db) })));
   r.post('/gst/book', (req, res) => res.status(201).json(bookCompositionTax(db, parse(z.object({ quarter_from: day }), req.body).quarter_from, ACTOR)));
   r.get('/tds', (req, res) => res.json(tdsSummary(db, parse(fyQ, req.query).fy)));
+
+  // ---------- insights and exports ----------
+  r.get('/insights', (req, res) => res.json(insights(db, parse(z.object({ as_of: day.default(new Date().toISOString().slice(0, 10)) }), req.query).as_of)));
+  r.get('/export/report', (req, res) => {
+    const q = parse(range().extend({ kind: z.enum(['pl', 'bs', 'cf', 'tb']), format: z.enum(['xlsx', 'pdf']) }), req.query);
+    const rep = buildReport(db, q.kind, q.from, q.to, q.grain);
+    const name = `${rep.title} ${q.from} to ${q.to}`;
+    if (q.format === 'pdf') res.type('application/pdf').attachment(`${name}.pdf`).send(reportPdf(rep));
+    else res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').attachment(`${name}.xlsx`).send(xlsx([reportSheet(rep)]));
+  });
+  r.get('/export/ca-packet', (req, res) => {
+    const f = caPacket(db, uploadsDir, parse(z.object({ fy: day.default(new Date().toISOString().slice(0, 10)) }), req.query).fy);
+    res.type('application/zip').attachment(f.name).send(f.data);
+  });
 
   return r;
 }

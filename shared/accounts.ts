@@ -549,3 +549,19 @@ export interface TdsSummary {
   received: { party: string; pan: string | null; section: string; quarter: string; amount: number; tds: number }[];
   warnings: string[];
 }
+
+// ---------- insights ----------
+
+export interface Insights {
+  as_of: string;
+  summary: string[]; // plain-language sentences
+  comparisons: { label: string; current: number; previous: number; last_year: number }[]; // this month vs last month vs same month last year
+  ytd: { label: string; current: number; previous: number }[]; // FY to date vs same period last FY
+  trend: { month: string; income: number; expenses: number }[]; // last 12 months
+  top_categories: { name: string; amount: number; change: number | null }[]; // last 90 days vs the 90 before
+  top_vendors: { name: string; amount: number; count: number }[];
+  recurring: { name: string; amount: number; every_days: number; count: number; next: string }[];
+  anomalies: { date: string; name: string; amount: number; reason: string }[];
+  duplicates: { date: string; name: string; amount: number; dates: string[] }[];
+  runway: { cash: number; monthly_burn: number; months: number | null };
+}

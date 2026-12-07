@@ -25,6 +25,7 @@ import { ReportsTab } from './AccountsReports.tsx';
 import { DocsTab } from './AccountsDocs.tsx';
 import { AssetsTab } from './AccountsAssets.tsx';
 import { TaxTab } from './AccountsTax.tsx';
+import { InsightsTab } from './AccountsInsights.tsx';
 import { AccountSelect } from '../components/AccountSelect.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { fmtDate } from '../format.ts';
@@ -37,6 +38,7 @@ const TYPE_LABEL: Record<AccountType, string> = { asset: 'Assets', liability: 'L
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
 const TABS = [
+  ['insights', 'Insights'],
   ['reports', 'Reports'],
   ['docs', 'Sales & bills'],
   ['tax', 'GST & TDS'],
@@ -63,7 +65,7 @@ export function AccountsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => runSync(true), []);
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') ?? 'reports';
+  const tab = params.get('tab') ?? 'insights';
   return (
     <>
       <div className="page-header">
@@ -83,6 +85,7 @@ export function AccountsPage() {
           </div>
         </div>
       </div>
+      {tab === 'insights' && <InsightsTab />}
       {tab === 'reports' && <ReportsTab />}
       {tab === 'docs' && <DocsTab />}
       {tab === 'tax' && <TaxTab />}
