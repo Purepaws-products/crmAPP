@@ -1,0 +1,236 @@
+import { after, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { openDb, setSetting, type Db } from './db.ts';
+import { createApp } from './app.ts';
+import { addAsset, createPost, getPost, imageSize, setRenders, storeImageKind } from './content.ts';
+import { planContent, type ContentCaller } from './content-ai.ts';
+import { publishPost, runDue, schedulePost, setConnection, type Graph } from './content-publish.ts';
+import { setOptIn } from './whatsapp.ts';
+import { blankSlide, checkCopy, type PostInput } from '../shared/content.ts';
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0, 0, 0, 0, 0, 0, 0, 0]);
+const NOW = new Date('2026-12-08T06:00:00Z'); // 11:30 in India
+const servers: Server[] = [];
+after(() => servers.forEach((s) => s.close()));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'kj-content-'));
+
+const input = (over: Partial<PostInput> = {}): PostInput => ({
+  title: 'Flaming Hot hero',
+  pillar: 'heat',
+  format: 'post',
+  sku: 'FHB',
+  channels: ['instagram', 'facebook'],
+  slides: [blankSlide({ layout: 'heat', headline: 'Fair warning', heat: 4 })],
+  captions: { instagram: 'Smoky beef, then the chilli creeps up.\nLink in bio.', facebook: 'Smoky beef with a serious chilli kick.\n\nhttps://shop.example/fhb', whatsapp: 'Flaming Hot is back.' },
+  hashtags: '#kochinjerky #beefjerky',
+  link: 'https://shop.example/fhb',
+  notes: '',
+  scheduled_at: null,
+  wa_broadcast: false,
+  ...over,
+});
+
+/** A post with its images rendered, as the editor leaves it. */
+function readyPost(db: Db, dir: string, over: Partial<PostInput> = {}) {
+  const p = createPost(db, input(over));
+  const ids = p.slides.map(() => addAsset(db, dir, JPG, { kind: 'render', source: 'render', post_id: p.id }).id);
+  return setRenders(db, dir, p.id, ids);
+}
+
+function fakeGraph() {
+  const calls: { method: string; path: string; params: Record<string, unknown>; token?: string }[] = [];
+  let n = 0;
+  const graph: Graph = async (method, p, params = {}, token) => {
+    calls.push({ method, path: p, params, token });
+    if (p === 'page1' && params.fields === 'access_token') return { access_token: 'PAGE' };
+    if (method === 'GET' && params.fields === 'status_code') return { status_code: 'FINISHED' };
+    if (method === 'GET' && params.fields === 'permalink') return { permalink: `https://instagram.com/p/${p}` };
+    if (p.endsWith('/media_publish')) return { id: 'IGPOST' };
+    if (p === 'page1/photos' && params.published === true) return { id: 'photo1', post_id: 'page1_99' };
+    if (p === 'page1/feed') return { id: 'page1_100' };
+    return { id: `c${++n}` };
+  };
+  return { graph, calls };
+}
+
+describe('copy check', () => {
+  test('flags stock phrasing, banned claims and emoji piles', () => {
+    const issues = checkCopy({ instagram: 'Craving something? Elevate your snack game 🔥🔥🌶️🥩 with our healthy jerky!!!' }, ['cheapest']);
+    const text = issues.map((i) => i.text).join(' | ');
+    assert.match(text, /healthy/);
+    assert.match(text, /elevate/);
+    assert.match(text, /stock question/);
+    assert.match(text, /4 emoji/);
+    assert.equal(issues.find((i) => i.text.includes('healthy'))?.level, 'error');
+    assert.deepEqual(checkCopy({ instagram: 'Smoke first. Then the chilli creeps up on you.\nLink in bio.' }), []);
+  });
+});
+
+describe('library and posts', () => {
+  test('store images become pack shots or photos; backs and labels are skipped', () => {
+    assert.equal(storeImageKind('https://s/x-fhb-hero.png'), 'pack');
+    assert.equal(storeImageKind('https://s/flaming-hot-beef-jerky-04-scaled.jpg'), 'photo');
+    assert.equal(storeImageKind('https://s/flaming-hot-beef-jerky-back-01.jpg'), null);
+    assert.equal(storeImageKind('https://s/nutri-beef.png'), null);
+    assert.deepEqual(imageSize(PNG), { width: 1, height: 1 });
+  });
+
+  test('images match the design until it changes; only post images are public', async () => {
+    const db = openDb(':memory:');
+    const uploads = tmp();
+    const server = createApp(db, { requirePasswordForSync: false, uploadsDir: uploads, contentGraph: null, contentCaller: null, publicUrl: 'https://crm.example' }).listen(0);
+    servers.push(server);
+    await new Promise((r) => server.once('listening', r));
+    const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const api = `${root}/api/content`;
+    const json = { 'content-type': 'application/json' };
+
+    const pack = (await (await fetch(`${api}/assets?kind=pack&sku=FHB&label=Flaming%20Hot`, { method: 'POST', headers: { 'content-type': 'image/png' }, body: PNG })).json()) as any;
+    assert.equal(pack.kind, 'pack');
+    assert.equal(pack.width, 1);
+
+    const post = (await (await fetch(`${api}/posts`, { method: 'POST', headers: json, body: JSON.stringify(input()) })).json()) as any;
+    assert.equal(post.status, 'draft');
+    assert.equal(post.renders_fresh, false);
+
+    const img = (await (await fetch(`${api}/posts/${post.id}/images`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: JPG })).json()) as any;
+    const saved = (await (await fetch(`${api}/posts/${post.id}/images`, { method: 'PUT', headers: json, body: JSON.stringify({ ids: [img.id] }) })).json()) as any;
+    assert.equal(saved.renders_fresh, true);
+    assert.match(saved.render_urls[0], /^\/m\/[\w-]+\.jpg$/);
+
+    const pub = await fetch(`${root}${saved.render_urls[0]}`);
+    assert.equal(pub.status, 200);
+    assert.equal(pub.headers.get('content-type'), 'image/jpeg');
+    const packToken = (db.prepare('SELECT token FROM content_assets WHERE id = ?').get(pack.id) as { token: string }).token;
+    assert.equal((await fetch(`${root}/m/${packToken}.jpg`)).status, 404, 'library images stay private');
+
+    const edited = (await (await fetch(`${api}/posts/${post.id}`, { method: 'PUT', headers: json, body: JSON.stringify(input({ slides: [blankSlide({ headline: 'Changed' })] })) })).json()) as any;
+    assert.equal(edited.renders_fresh, false);
+
+    const blocked = await fetch(`${api}/posts/${post.id}/schedule`, { method: 'POST', headers: json, body: JSON.stringify({ at: '2030-01-01T14:00:00Z' }) });
+    assert.equal(blocked.status, 400);
+    assert.match(((await blocked.json()) as { error: string }).error, /Save the post/);
+  });
+});
+
+describe('planning', () => {
+  test("turns Claude's plan into drafts with pack shots, within the window", async () => {
+    const db = openDb(':memory:');
+    const dir = tmp();
+    setSetting(db, 'content_store_products', JSON.stringify([{ sku: 'FHB', name: 'Flaming Hot Beef Jerky', price: 300, link: 'https://shop.example/fhb', description: '' }]));
+    const pack = addAsset(db, dir, PNG, { kind: 'pack', sku: 'FHB' });
+    let prompt = '';
+    const slide = { layout: 'ribbon', headline: 'Tear into it', sub: 'Smoky beef, serious chilli', body: '', tone: 'black', heat: 9, show_price: true, code: null, use_photo: false };
+    const caller = (async (_system: string, user: string) => {
+      prompt = user;
+      return {
+        summary: 'Two posts.',
+        posts: [
+          { day: '2026-12-10', time: '19:30', title: 'Hero', pillar: 'product', format: 'carousel', sku: 'FHB', channels: ['instagram', 'facebook', 'whatsapp'], why: 'Sell the bestseller.', slides: [slide], caption_instagram: 'Smoke, then fire.', caption_facebook: 'Smoke, then fire.', caption_whatsapp: 'Line one.\nLine two.', hashtags: ['#beefjerky', 'not a tag'] },
+          { day: '2027-03-01', time: '7pm', title: 'Brand', pillar: 'kitchen', format: 'story', sku: 'NOPE', channels: ['facebook'], why: '', slides: [{ ...slide, layout: 'heat' }], caption_instagram: '', caption_facebook: '', caption_whatsapp: '', hashtags: [] },
+        ],
+      };
+    }) as unknown as ContentCaller;
+    const res = await planContent(db, caller, { from: '2026-12-09', weeks: 1, per_week: 2, channels: ['instagram', 'facebook'], stories: false, carousels: true, brief: 'Christmas' }, NOW);
+
+    assert.match(prompt, /Flaming Hot Beef Jerky/);
+    assert.match(prompt, /Christmas/);
+    const [a, b] = res.posts;
+    assert.equal(a.format, 'carousel');
+    assert.equal(a.slides.length, 2, 'a carousel gets at least two slides');
+    assert.equal(a.slides[0].pack_id, pack.id);
+    assert.equal(a.slides[0].heat, null, 'heat only on the heat layout');
+    assert.deepEqual(a.channels, ['instagram', 'facebook'], 'only the channels asked for');
+    assert.equal(a.scheduled_at, '2026-12-10T14:00:00.000Z');
+    assert.equal(a.captions.whatsapp, 'Line one. Line two.');
+    assert.match(a.captions.facebook, /https:\/\/shop\.example\/fhb$/);
+    assert.equal(a.hashtags, '#beefjerky #kochinjerky #chickenjerky #kochi');
+    assert.equal(a.status, 'draft', 'nothing is scheduled without the owner');
+    assert.equal(b.format, 'post', 'stories were not allowed');
+    assert.equal(b.sku, null, 'unknown products are dropped');
+    assert.equal(b.scheduled_at, null, 'a day outside the window is left for the owner');
+    assert.equal(b.slides[0].heat, 5, 'heat is capped at 5');
+  });
+});
+
+describe('publishing', () => {
+  test('posts to Instagram and the Facebook page, and retries only what failed', async () => {
+    const db = openDb(':memory:');
+    const dir = tmp();
+    setConnection(db, { page_id: 'page1', page_name: 'KJ', instagram_id: 'ig1', instagram_name: 'kochinjerky' });
+    const p = readyPost(db, dir);
+    const { graph, calls } = fakeGraph();
+    const done = await publishPost(db, { graph, publicUrl: 'https://crm.example', sleep: async () => {} }, p.id);
+    assert.equal(done.status, 'published');
+    assert.equal(done.results.instagram?.url, 'https://instagram.com/p/IGPOST');
+    assert.equal(done.results.facebook?.url, 'https://www.facebook.com/page1_99');
+    const media = calls.find((c) => c.path === 'ig1/media')!;
+    assert.match(String(media.params.image_url), /^https:\/\/crm\.example\/m\/[\w-]+\.jpg$/);
+    assert.match(String(media.params.caption), /Link in bio\.\n\n#kochinjerky #beefjerky$/);
+    assert.equal(calls.find((c) => c.path === 'page1/photos')?.token, 'PAGE', 'the page posts with its own token');
+
+    // A carousel whose Facebook post fails: Instagram is not posted twice on retry.
+    const c = readyPost(db, dir, { format: 'carousel', slides: [blankSlide(), blankSlide({ layout: 'facts' })] });
+    let fbDown = true;
+    const flaky: Graph = async (m, path, params, token) => {
+      if (path === 'page1/feed' && fbDown) throw new Error('Facebook is down');
+      return graph(m, path, params, token);
+    };
+    const first = await publishPost(db, { graph: flaky, publicUrl: 'https://crm.example', sleep: async () => {} }, c.id);
+    assert.equal(first.status, 'failed');
+    assert.equal(first.results.instagram?.ok, true);
+    assert.match(first.results.facebook?.error ?? '', /down/);
+    assert.ok(calls.some((x) => x.params.media_type === 'CAROUSEL' && String(x.params.children).split(',').length === 2));
+    const igPublishes = () => calls.filter((x) => x.path === 'ig1/media_publish').length;
+    const before = igPublishes();
+    fbDown = false;
+    const second = await publishPost(db, { graph: flaky, publicUrl: 'https://crm.example', sleep: async () => {} }, c.id);
+    assert.equal(second.status, 'published');
+    assert.equal(igPublishes(), before, 'Instagram is not posted again');
+  });
+
+  test('scheduled posts go out on time; ones missed while asleep wait for a new time', async () => {
+    const db = openDb(':memory:');
+    const dir = tmp();
+    setConnection(db, { page_id: 'page1', page_name: 'KJ', instagram_id: 'ig1', instagram_name: 'kochinjerky' });
+    const { graph } = fakeGraph();
+    const deps = { graph, publicUrl: 'https://crm.example', sleep: async () => {} };
+    const due = readyPost(db, dir);
+    const late = readyPost(db, dir);
+    schedulePost(db, deps, due.id, '2026-12-08T05:30:00Z', new Date('2026-12-08T05:00:00Z'));
+    schedulePost(db, deps, late.id, '2026-12-07T12:00:00Z', new Date('2026-12-07T11:00:00Z'));
+    assert.equal(getPost(db, due.id)!.status, 'scheduled');
+    await runDue(db, deps, NOW);
+    assert.equal(getPost(db, due.id)!.status, 'published');
+    const missed = getPost(db, late.id)!;
+    assert.equal(missed.status, 'failed');
+    assert.match(missed.results.instagram?.error ?? '', /asleep/);
+  });
+
+  test('WhatsApp sends the image to customers who agreed to offers', async () => {
+    const env = { ...process.env };
+    Object.assign(process.env, { WHATSAPP_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: '1', WHATSAPP_BUSINESS_ACCOUNT_ID: '2' });
+    try {
+      const db = openDb(':memory:');
+      const dir = tmp();
+      setSetting(db, 'wa_templates', JSON.stringify([{ name: 'kj_post_image', language: 'en', category: 'marketing', status: 'approved', body: '', variables: 2 }]));
+      setOptIn(db, '+919876543210', true, 'Asha Menon');
+      const p = readyPost(db, dir, { channels: ['whatsapp'], wa_broadcast: true, captions: { instagram: '', facebook: '', whatsapp: 'Flaming Hot is back in stock.' } });
+      const done = await publishPost(db, { graph: null, publicUrl: 'https://crm.example' }, p.id);
+      assert.equal(done.results.whatsapp?.sent, 1);
+      const row = db.prepare("SELECT payload, status FROM notifications WHERE event = 'broadcast'").get() as { payload: string; status: string };
+      const payload = JSON.parse(row.payload);
+      assert.equal(row.status, 'queued');
+      assert.match(payload.template.components[0].parameters[0].image.link, /^https:\/\/crm\.example\/m\//);
+      assert.deepEqual(payload.template.components[1].parameters.map((x: { text: string }) => x.text), ['Asha', 'Flaming Hot is back in stock.']);
+    } finally {
+      process.env = env;
+    }
+  });
+});

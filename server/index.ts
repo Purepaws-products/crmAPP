@@ -19,6 +19,7 @@ import { httpMetaPost, metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-
 import { scheduleAdsReport } from './ads-report.ts';
 import { refreshAudiences } from './meta-audiences.ts';
 import { runAutopilot } from './ad-tests.ts';
+import { httpGraph, scheduleContent, socialConfigFromEnv } from './content-publish.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -99,6 +100,11 @@ if (metaAds.cfg && auth.password) {
 }
 // The Monday ads report and overspend alerts, once someone is on the list (Ads page).
 if (auth.password) scheduleAdsReport(db, { sender: email ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
+// Content studio: scheduled posts go out to Instagram, Facebook and WhatsApp when their time comes.
+if (auth.password) {
+  const social = socialConfigFromEnv();
+  scheduleContent(db, { graph: social.token ? httpGraph(social.base, social.token) : null, publicUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
+}
 if (!auth.password) console.warn('APP_PASSWORD is not set: anyone who can reach this server can use the CRM.');
 
 const server = app.listen(port, () => {

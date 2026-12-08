@@ -1,4 +1,4 @@
-import { BarChart3, BookOpenCheck, Boxes, CookingPot, KanbanSquare, Megaphone, MessageCircle, Package, Truck, Users, Workflow, type LucideIcon } from 'lucide-react';
+import { BarChart3, BookOpenCheck, Boxes, CookingPot, Images, KanbanSquare, Megaphone, MessageCircle, Package, Truck, Users, Workflow, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -18,6 +18,7 @@ export const NAV: NavItem[] = [
   { to: '/workflows', label: 'Workflows', icon: Workflow, hint: 'Follow-up emails' },
   { to: '/analytics', label: 'Analytics', icon: BarChart3, hint: 'Sales and trends' },
   { to: '/marketing', label: 'Ads', icon: Megaphone, group: 'Marketing', hint: 'Ad spend and the sales it brings' },
+  { to: '/content', label: 'Content', icon: Images, hint: 'Posts for Instagram, Facebook and WhatsApp' },
   { to: '/inventory', label: 'Inventory', icon: Boxes, group: 'Production', hint: 'Stock, lots and expiry' },
   { to: '/production', label: 'Production', icon: CookingPot, hint: 'Batches and recipes' },
   { to: '/purchases', label: 'Purchases', icon: Truck, hint: 'Suppliers and bills' },

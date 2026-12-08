@@ -6,6 +6,7 @@
 // queued ones. Each automation has its own switch, off until someone turns it on. Customers who reply
 // STOP get no more automated messages; offers only go to customers who agreed to receive them.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import express from 'express';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { HttpError } from './http.ts';
@@ -228,11 +229,24 @@ export function httpTransport(cfg: WaConfig, fetchImpl: typeof fetch = fetch): W
     },
     async createTemplate(spec) {
       if (cfg.provider !== 'meta') throw new HttpError(400, 'Submit templates in the 360dialog dashboard.');
+      let header: Record<string, unknown>[] = [];
+      if (spec.header === 'image') {
+        // Image templates need a sample picture, uploaded first through Meta's resumable upload.
+        if (!cfg.appId) throw new HttpError(400, 'Set WHATSAPP_APP_ID on the server to submit image templates.');
+        const bytes = fs.readFileSync(new URL('./assets/wa-post-sample.jpg', import.meta.url));
+        const session = await call('POST', `${cfg.base}/${cfg.appId}/uploads?file_length=${bytes.length}&file_type=image/jpeg`);
+        const token = String(cfg.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+        const up = await fetchImpl(`${cfg.base}/${session.id}`, { method: 'POST', headers: { authorization: `OAuth ${token}`, file_offset: '0' }, body: bytes, signal: AbortSignal.timeout(60_000) });
+        const handle = ((await up.json().catch(() => ({}))) as { h?: string }).h;
+        if (!up.ok || !handle) throw new WaError(`Couldn't upload the template's sample image (HTTP ${up.status})`, up.status, null, false);
+        header = [{ type: 'HEADER', format: 'IMAGE', example: { header_handle: [handle] } }];
+      }
       await call('POST', `${cfg.base}/${cfg.wabaId}/message_templates`, {
         name: spec.name,
         language: 'en',
         category: spec.category.toUpperCase(),
         components: [
+          ...header,
           { type: 'BODY', text: spec.body, example: { body_text: [spec.sample] } },
           ...(spec.stop_button ? [{ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Stop promotions' }] }] : []),
         ],

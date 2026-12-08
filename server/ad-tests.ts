@@ -152,7 +152,7 @@ export function addVariant(db: Db, testId: number, v: AdVariantInput) {
   checkTest(t, t.variants.length + 1);
   if (v.source === 'image' && !v.image_hash) throw new HttpError(400, 'Upload the image first.');
   if (v.source === 'page_post' && !v.post_id) throw new HttpError(400, 'Paste the Facebook post link or id.');
-  if (v.source === 'content') throw new HttpError(400, 'Creatives from the content module are not available yet.');
+  if (v.source === 'content' && !v.image_hash) throw new HttpError(400, 'Pick a post from the content studio first.');
   db.prepare('INSERT INTO ad_test_variants (test_id, creative) VALUES (?, ?)').run(testId, JSON.stringify(v));
 }
 

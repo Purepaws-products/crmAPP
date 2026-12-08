@@ -61,7 +61,9 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `WOO_SYNC_MINUTES`  | `60`         | How often the store is synced automatically. |
 | `RESEND_API_KEY`    | (none)       | Resend API key (sending access). Turns on workflow emails. |
 | `EMAIL_FROM`        | (none)       | Sender on a domain verified in Resend, e.g. `Kochin Jerky Co. <hello@kochinjerkycompany.com>`. |
-| `PUBLIC_URL`        | (none)       | This CRM's public address, used for unsubscribe links. |
+| `PUBLIC_URL`        | (none)       | This CRM's public address, used for unsubscribe links and for the post images Instagram and WhatsApp fetch. |
+| `META_SOCIAL_TOKEN` | `META_ADS_TOKEN` | Meta token for posting to the Facebook page and Instagram (pages_show_list, pages_read_engagement, pages_manage_posts, instagram_basic, instagram_content_publish). |
+| `WHATSAPP_APP_ID`   | (none)       | Meta app id, needed once to submit the `kj_post_image` template (its sample image is uploaded through the app). |
 | `EMAIL_REPLY_TO`    | (none)       | Where customer replies go. |
 | `SHOP_URL`          | `WOO_URL`    | Where the email buttons link. |
 | `EMAIL_DAILY_LIMIT` | `90`         | Most workflow emails in any 24 hours (Resend's free plan allows 100 a day). |
@@ -199,6 +201,18 @@ Alerts show on the phone, on Inventory and on the Home screen.
 ### Backups
 
 The server copies the database at every start (before any schema change) and once a day, into a `backups` folder next to the database file, keeping the newest 14. The Inventory page lists them with a download link and a "Back up now" button. Bill files are not inside these snapshots; they stay in the uploads folder. Customer data is never committed to Git. The git tag `v1.0-pre-erp` marks the code before the ERP work.
+
+## Content studio (`/content`)
+
+Plans, designs and posts social media for Instagram, Facebook and WhatsApp.
+
+- **Plan with Claude** writes a few weeks of draft posts (format, slides, captions per channel, hashtags) from the brand kit, best sellers, live coupons and recent posts. Needs `ANTHROPIC_API_KEY`.
+- **Images are drawn, not generated.** The browser draws each slide on a canvas from eight brand layouts (ribbon, stack, photo, heat, facts, quote, offer, seal) using the real pack shots and photos in the Library. Import them from the store with one button.
+- **Copy check** flags stock phrases, risky claims ("no preservatives": the packs contain E250), too many emoji or hashtags.
+- **Posting:** nothing goes out until the owner schedules it or presses Post now. Instagram and Facebook post through the Graph API; WhatsApp goes to opted-in contacts as the `kj_post_image` template (paid per message). WhatsApp Status has no API, so it is shared from a phone and marked as shared.
+- **Scheduler** checks every minute. Posts more than 12 hours late (the app was asleep) are marked failed instead of going out late. A cron job that runs `curl -s $PUBLIC_URL/api/health` every 5 minutes keeps it awake.
+- Post images are public at `/m/<token>.jpg` (Meta has to fetch them); library images stay private.
+- Finished posts can be picked as ad creatives in Marketing, Tests.
 
 ## Deploying
 

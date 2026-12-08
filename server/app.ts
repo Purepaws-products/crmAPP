@@ -38,6 +38,10 @@ import { marketingRouter } from './marketing-routes.ts';
 import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet, MetaPost } from './meta-ads.ts';
 import type { AnalysisCaller } from './marketing-analysis.ts';
+import { contentRouter } from './content-routes.ts';
+import { contentDir, mediaHandler } from './content.ts';
+import { httpGraph, socialConfigFromEnv, type Graph } from './content-publish.ts';
+import type { ContentCaller } from './content-ai.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -166,6 +170,11 @@ export interface AppOptions {
   /** Test hooks: Meta writes (customer lists) and the ads report's email sender. */
   metaPost?: MetaPost;
   adsReportSender?: Sender | null;
+  /** Test hooks for the content studio: Meta Graph client, Claude, the store fetch and the public address. */
+  contentGraph?: Graph | null;
+  contentCaller?: ContentCaller | null;
+  contentFetch?: typeof fetch;
+  publicUrl?: string | null;
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -227,6 +236,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   // Customers' tracking pages (/t/<code>): public, private by their random code.
   const uploadsDir = opts.uploadsDir ?? (opts.dbFile && opts.dbFile !== ':memory:' ? path.join(path.dirname(opts.dbFile), 'uploads') : null);
   if (uploadsDir) app.use('/t', trackingRouter(db, uploadsDir));
+  // Rendered content-studio images: public, private by their random name, for Instagram and WhatsApp to fetch.
+  if (uploadsDir) app.get('/m/:file', mediaHandler(db, contentDir(uploadsDir)));
   const shipping = opts.shipping ?? (syncBlocked ? [] : shippingProvidersFromEnv());
 
   const api = express.Router();
@@ -399,6 +410,17 @@ export function createApp(db: Db, opts: AppOptions = {}) {
 
   api.use('/erp', erpRouter(db, opts.dbFile ?? null, uploadsDir));
   api.use('/accounts', accountsRouter(db, uploadsDir));
+  const social = socialConfigFromEnv();
+  api.use('/content', contentRouter(db, {
+    uploadsDir,
+    storeUrl: woo?.url ?? process.env.WOO_URL?.replace(/\/+$/, '') ?? null,
+    caller: opts.contentCaller,
+    fetchImpl: opts.contentFetch,
+    deps: {
+      graph: opts.contentGraph !== undefined ? opts.contentGraph : social.token && !syncBlocked ? httpGraph(social.base, social.token) : null,
+      publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
+    },
+  }));
   api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
   api.use((_req, _res) => {

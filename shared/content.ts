@@ -1,0 +1,300 @@
+// Content studio: plan, design and publish social posts for Instagram, Facebook and WhatsApp.
+// Graphics are drawn in the browser from brand layouts (src/content/render.ts) with the real pack
+// shots and food photos from the library; Claude plans the calendar and writes the copy.
+
+export const CHANNELS = ['instagram', 'facebook', 'whatsapp'] as const;
+export type Channel = (typeof CHANNELS)[number];
+export const CHANNEL_LABELS: Record<Channel, string> = { instagram: 'Instagram', facebook: 'Facebook', whatsapp: 'WhatsApp' };
+
+/** post: one 4:5 image. carousel: 2–6 swipeable 4:5 images. story: one 9:16 image (Instagram story, WhatsApp Status). */
+export const FORMATS = ['post', 'carousel', 'story'] as const;
+export type Format = (typeof FORMATS)[number];
+export const FORMAT_LABELS: Record<Format, string> = { post: 'Post', carousel: 'Carousel', story: 'Story' };
+/** Where each format can go. Facebook page stories aren't offered by Meta's API for photos we host. */
+export const FORMAT_CHANNELS: Record<Format, Channel[]> = {
+  post: ['instagram', 'facebook', 'whatsapp'],
+  carousel: ['instagram', 'facebook', 'whatsapp'],
+  story: ['instagram', 'whatsapp'],
+};
+export const SIZE: Record<Format, { w: number; h: number }> = {
+  post: { w: 1080, h: 1350 },
+  carousel: { w: 1080, h: 1350 },
+  story: { w: 1080, h: 1920 },
+};
+
+export const PILLARS = ['product', 'heat', 'kitchen', 'people', 'pairing', 'offer', 'protein'] as const;
+export type Pillar = (typeof PILLARS)[number];
+export const PILLAR_LABELS: Record<Pillar, string> = {
+  product: 'A product up close',
+  heat: 'Heat and flavour',
+  kitchen: 'Made in Kochi',
+  people: 'Customers and fans',
+  pairing: 'When to eat it',
+  offer: 'Offer or launch',
+  protein: 'Protein and facts',
+};
+
+/** Brand layouts. Each one is drawn in src/content/render.ts. */
+export const LAYOUTS = ['ribbon', 'stack', 'photo', 'heat', 'facts', 'quote', 'offer', 'seal'] as const;
+export type Layout = (typeof LAYOUTS)[number];
+export const LAYOUT_INFO: Record<Layout, { label: string; hint: string }> = {
+  ribbon: { label: 'Pack on ribbon', hint: 'The pack big on the red ribbon, headline on top' },
+  stack: { label: 'Big type', hint: 'Lines of type filling the width, pack in the corner' },
+  photo: { label: 'Photo', hint: 'A food photo edge to edge, headline at the bottom' },
+  heat: { label: 'Heat meter', hint: 'Claw marks, the pack and a 1–5 heat meter' },
+  facts: { label: 'Facts', hint: 'Up to four figures with labels, pack at the side' },
+  quote: { label: 'Quote', hint: 'A real customer or fan quote with their name' },
+  offer: { label: 'Offer code', hint: 'A discount code on a ticket stub' },
+  seal: { label: 'Seal', hint: 'The round Kochin Jerky seal with a short line' },
+};
+export const TONES = ['black', 'red', 'white'] as const;
+export type Tone = (typeof TONES)[number];
+
+export interface Slide {
+  layout: Layout;
+  /** Big display line(s); a new line starts a new row. */
+  headline: string;
+  /** One short supporting line. */
+  sub: string;
+  /** facts: one "value | label" per line; quote: the quote itself. */
+  body: string;
+  tone: Tone;
+  /** heat layout: 0–5. */
+  heat: number | null;
+  show_price: boolean;
+  /** offer layout: the discount code. */
+  code: string | null;
+  /** Library assets: the pack cut-out and a background photo. */
+  pack_id: number | null;
+  photo_id: number | null;
+}
+
+export interface Captions {
+  instagram: string;
+  facebook: string;
+  /** Sent to opted-in customers with the image, and used for WhatsApp Status. One paragraph. */
+  whatsapp: string;
+}
+
+export const POST_STATUSES = ['draft', 'scheduled', 'publishing', 'published', 'failed'] as const;
+export type PostStatus = (typeof POST_STATUSES)[number];
+export const POST_STATUS_LABELS: Record<PostStatus, string> = {
+  draft: 'Draft',
+  scheduled: 'Scheduled',
+  publishing: 'Posting…',
+  published: 'Posted',
+  failed: 'Failed',
+};
+
+export interface ChannelResult {
+  ok: boolean;
+  /** The post's id and a link to it, when Meta returns one. */
+  id?: string | null;
+  url?: string | null;
+  error?: string | null;
+  at: string;
+  /** WhatsApp: number of customers it was sent to; or posted to Status by hand. */
+  sent?: number;
+  manual?: boolean;
+}
+
+export interface PostInput {
+  title: string;
+  pillar: Pillar;
+  format: Format;
+  sku: string | null;
+  channels: Channel[];
+  slides: Slide[];
+  captions: Captions;
+  hashtags: string;
+  link: string | null;
+  notes: string;
+  /** ISO time (UTC) it is planned for; it posts only once scheduled. */
+  scheduled_at: string | null;
+  /** Also send the image to customers who agreed to WhatsApp offers. */
+  wa_broadcast: boolean;
+}
+
+export interface Post extends PostInput {
+  id: number;
+  plan_id: number | null;
+  status: PostStatus;
+  /** Rendered images (library asset ids) in slide order, and whether they match the current design. */
+  renders: number[];
+  renders_fresh: boolean;
+  /** Public image links, for previews and sharing. */
+  render_urls: string[];
+  results: Partial<Record<Channel, ChannelResult>>;
+  created_at: string;
+  updated_at: string;
+}
+
+export const ASSET_KINDS = ['pack', 'photo', 'logo', 'render'] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number];
+export const ASSET_KIND_LABELS: Record<AssetKind, string> = { pack: 'Pack shots', photo: 'Photos', logo: 'Logo', render: 'Made here' };
+
+export interface Asset {
+  id: number;
+  kind: AssetKind;
+  sku: string | null;
+  label: string;
+  width: number | null;
+  height: number | null;
+  source: 'upload' | 'store' | 'render';
+  post_id: number | null;
+  created_at: string;
+  /** For the CRM (signed in). */
+  url: string;
+}
+
+export interface StoreProductInfo {
+  sku: string;
+  name: string;
+  price: number | null;
+  link: string | null;
+  description: string;
+}
+
+export interface BrandKit {
+  /** How the brand sounds, in the owner's words. */
+  voice: string;
+  /** True things the copy may say. One per line. */
+  facts: string;
+  /** Claims the copy must never make. One per line. */
+  never_say: string;
+  /** Real quotes the brand may reuse word for word: "quote — name". One per line. */
+  quotes: string;
+  /** Always-on hashtags. */
+  hashtags: string;
+  /** Where posts send people. */
+  link: string;
+  /** Planner defaults. */
+  posts_per_week: number;
+  post_time: string; // HH:MM, India
+}
+
+export interface ContentStatus {
+  ai_ready: boolean;
+  meta: {
+    ready: boolean;
+    missing: string[];
+    page_id: string | null;
+    page_name: string | null;
+    instagram_id: string | null;
+    instagram_name: string | null;
+  };
+  public_url: string | null;
+  whatsapp: { ready: boolean; template: string; template_status: string; opted_in: number };
+  /** Last time the posting check ran (the app sleeps when nobody uses it). */
+  checked_at: string | null;
+  store_products: number;
+  assets: number;
+}
+
+export interface MetaPage {
+  id: string;
+  name: string;
+  instagram_id: string | null;
+  instagram_name: string | null;
+}
+
+export interface PlanInput {
+  /** YYYY-MM-DD, India. */
+  from: string;
+  weeks: number;
+  per_week: number;
+  channels: Channel[];
+  stories: boolean;
+  carousels: boolean;
+  brief: string;
+}
+
+export interface PlanResult {
+  plan_id: number;
+  summary: string;
+  posts: Post[];
+}
+
+export const WA_POST_TEMPLATE = 'kj_post_image';
+
+// ---------- the copy check ----------
+// Catches what makes social copy read as machine-written or risky, before anything is posted.
+
+export interface CopyIssue {
+  level: 'error' | 'warn';
+  field: string;
+  text: string;
+}
+
+export const STOCK_PHRASES = [
+  'elevate', 'unleash', 'indulge', 'delve', 'game-changer', 'game changer', 'next level', 'crave-worthy', 'craveable',
+  'mouthwatering', 'mouth-watering', 'irresistible', 'tantaliz', 'tantalis', 'taste buds', 'burst of flavo', 'explosion of flavo',
+  'symphony', 'embark', 'journey', 'look no further', 'whether you', 'perfect for any occasion', 'treat yourself', 'snack attack',
+  'savor every', 'savour every', 'flavor-packed', 'flavour-packed', 'unforgettable', 'experience the', 'like never before',
+  'say goodbye to', 'say hello to', 'we\'ve got you covered', 'level up', 'foodie', 'must-try', 'drool',
+];
+export const RISKY_CLAIMS = [
+  'no preservative', 'preservative-free', 'preservative free', 'all natural', 'all-natural', '100% natural', 'chemical-free',
+  'guilt-free', 'guilt free', 'healthy', 'keto', 'sugar-free', 'sugar free', 'zero sugar', 'no sugar', 'no msg', 'msg-free',
+  'organic', 'cures', 'weight loss', 'lose weight', 'best in india', 'number 1', 'no.1', '#1 jerky',
+];
+const CLICHE_OPENERS = /^\s*(craving|looking for|ready to|are you|who else|calling all|attention|hey foodies|imagine)\b/i;
+const EMOJI = /\p{Extended_Pictographic}/gu;
+
+export function checkCopy(fields: Record<string, string>, extraNever: string[] = []): CopyIssue[] {
+  const out: CopyIssue[] = [];
+  const never = [...RISKY_CLAIMS, ...extraNever.map((s) => s.trim().toLowerCase()).filter((s) => s.length > 2)];
+  for (const [field, raw] of Object.entries(fields)) {
+    const text = raw ?? '';
+    const low = text.toLowerCase();
+    if (!text.trim()) continue;
+    for (const c of never) if (low.includes(c)) out.push({ level: 'error', field, text: `Says "${c}", which the brand can't claim` });
+    const stock = STOCK_PHRASES.filter((p) => low.includes(p));
+    if (stock.length) out.push({ level: 'warn', field, text: `Stock phrasing: ${stock.map((s) => `"${s}"`).join(', ')}` });
+    if (CLICHE_OPENERS.test(text)) out.push({ level: 'warn', field, text: 'Opens with a stock question; start with the jerky instead' });
+    if (/not just .{1,40}(it'?s|it is|—)/i.test(text)) out.push({ level: 'warn', field, text: '"Not just X, it\'s Y" is a stock pattern' });
+    const emoji = text.match(EMOJI)?.length ?? 0;
+    if (emoji > 3) out.push({ level: 'warn', field, text: `${emoji} emoji; one or two is plenty` });
+    const bangs = text.match(/!/g)?.length ?? 0;
+    if (bangs > 2) out.push({ level: 'warn', field, text: `${bangs} exclamation marks` });
+    const dashes = text.match(/—/g)?.length ?? 0;
+    if (dashes > 1) out.push({ level: 'warn', field, text: 'Several long dashes; use full stops' });
+    const tags = text.match(/#[\p{L}\p{N}_]+/gu)?.length ?? 0;
+    if (field === 'instagram' && tags > 30) out.push({ level: 'error', field, text: `${tags} hashtags; Instagram allows 30` });
+    else if (tags > 8) out.push({ level: 'warn', field, text: `${tags} hashtags; 3 to 6 reads better` });
+    if (field === 'instagram' && text.length > 2200) out.push({ level: 'error', field, text: 'Longer than Instagram\'s 2,200 characters' });
+    if (field === 'whatsapp' && text.length > 600) out.push({ level: 'error', field, text: 'Keep the WhatsApp text under 600 characters' });
+  }
+  return out;
+}
+
+/** All the words in a post, keyed by where they appear. */
+export function postCopyFields(p: Pick<PostInput, 'slides' | 'captions' | 'hashtags'>): Record<string, string> {
+  const f: Record<string, string> = {
+    instagram: [p.captions.instagram, p.hashtags].filter(Boolean).join('\n\n'),
+    facebook: p.captions.facebook,
+    whatsapp: p.captions.whatsapp,
+  };
+  p.slides.forEach((s, i) => (f[`slide ${i + 1}`] = [s.headline, s.sub, s.body].filter(Boolean).join('\n')));
+  return f;
+}
+
+export const blankSlide = (over: Partial<Slide> = {}): Slide => ({
+  layout: 'ribbon',
+  headline: '',
+  sub: '',
+  body: '',
+  tone: 'black',
+  heat: null,
+  show_price: false,
+  code: null,
+  pack_id: null,
+  photo_id: null,
+  ...over,
+});
+
+/** India time helpers (the shop and its customers are in IST). */
+export const IST_MIN = 330;
+export const istDate = (iso: string) => new Date(Date.parse(iso) + IST_MIN * 60_000).toISOString().slice(0, 10);
+export const istTime = (iso: string) => new Date(Date.parse(iso) + IST_MIN * 60_000).toISOString().slice(11, 16);
+export const fromIst = (date: string, time: string) => new Date(Date.parse(`${date}T${time}:00Z`) - IST_MIN * 60_000).toISOString();

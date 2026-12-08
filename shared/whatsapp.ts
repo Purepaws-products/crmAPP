@@ -16,6 +16,8 @@ export interface WaTemplateSpec {
   sample: string[];
   /** A "Stop promotions" quick-reply button (marketing templates). */
   stop_button?: boolean;
+  /** An image above the text (sent with each message; a sample is uploaded when submitting). */
+  header?: 'image';
 }
 
 export const WA_TEMPLATES: WaTemplateSpec[] = [
@@ -75,6 +77,15 @@ export const WA_TEMPLATES: WaTemplateSpec[] = [
     body: "Hi {{1}}, it's been a while since your last Kochin Jerky order. Restock your favourites at kochinjerkycompany.com/store, or reply here to order on WhatsApp.",
     sample: ['Asha'],
     stop_button: true,
+  },
+  {
+    name: 'kj_post_image',
+    category: 'marketing',
+    purpose: 'Content studio post (image + text)',
+    body: 'Hi {{1}}, {{2}}\n\nOrder at kochinjerkycompany.com/store or reply here to order on WhatsApp.',
+    sample: ['Asha', 'Flaming Hot Beef is back in stock: smoky beef, a serious chilli kick and 24 g protein a serving.'],
+    stop_button: true,
+    header: 'image',
   },
   {
     name: 'kj_ads_weekly_report',

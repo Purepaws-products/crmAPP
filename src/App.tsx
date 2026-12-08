@@ -32,6 +32,8 @@ const StockApp = lazy(() => import('./pages/StockApp.tsx').then((m) => ({ defaul
 const MarketingPage = lazy(() => import('./pages/MarketingPage.tsx').then((m) => ({ default: m.MarketingPage })));
 const AdTestsPage = lazy(() => import('./pages/MarketingTests.tsx').then((m) => ({ default: m.AdTestsPage })));
 const AdTestPage = lazy(() => import('./pages/MarketingTests.tsx').then((m) => ({ default: m.AdTestPage })));
+const ContentPage = lazy(() => import('./pages/ContentPage.tsx').then((m) => ({ default: m.ContentPage })));
+const ContentPostPage = lazy(() => import('./pages/ContentPost.tsx').then((m) => ({ default: m.ContentPostPage })));
 const AccountsPage = lazy(() => import('./pages/AccountsPage.tsx').then((m) => ({ default: m.AccountsPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
 
@@ -156,6 +158,8 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             />
             <Route path="/marketing/tests" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdTestsPage /></Suspense>} />
             <Route path="/marketing/tests/:id" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdTestPage /></Suspense>} />
+            <Route path="/content" element={<Suspense fallback={<div className="loading">Loading…</div>}><ContentPage /></Suspense>} />
+            <Route path="/content/:id" element={<Suspense fallback={<div className="loading">Loading…</div>}><ContentPostPage /></Suspense>} />
             <Route path="/accounts" element={<Suspense fallback={<div className="loading">Loading…</div>}><AccountsPage /></Suspense>} />
             <Route path="*" element={<Navigate to={START()} replace />} />
           </Routes>

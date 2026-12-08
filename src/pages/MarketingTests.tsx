@@ -1,6 +1,8 @@
 // Ads step 4: creative tests. Build a test here, create it in Meta (paused), start it when ready,
 // and watch which creative brings store orders. Test mode may pause losers; it never spends more.
 import { useEffect, useState, type FormEvent } from 'react';
+import { usePosts } from '../content-api.ts';
+import { istDate, type Post } from '../../shared/content.ts';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, FlaskConical, ImageUp, Pause, Play, Plus, Square, Trash2, X } from 'lucide-react';
 import {
@@ -497,6 +499,7 @@ function AddVariant({ t }: { t: AdTest }) {
   const toast = useToast();
   const [v, setV] = useState(blankVariant);
   const [uploading, setUploading] = useState(false);
+  const [studioId, setStudioId] = useState<number | null>(null);
   const set = <K extends keyof AdVariantInput>(k: K, val: AdVariantInput[K]) => setV((x) => ({ ...x, [k]: val }));
 
   const upload = async (file: File | undefined) => {
@@ -513,11 +516,35 @@ function AddVariant({ t }: { t: AdTest }) {
       setUploading(false);
     }
   };
+  const fromStudio = async (p: Post) => {
+    const url = p.render_urls[0];
+    if (!url) return;
+    setUploading(true);
+    try {
+      const blob = await (await fetch(url)).blob();
+      setStudioId(null);
+      const r = await uploadAdImage(new File([blob], `content-${p.id}.jpg`, { type: 'image/jpeg' }));
+      setV((x) => ({
+        ...x,
+        source: 'content',
+        label: x.label || p.title.slice(0, 60),
+        image_hash: r.hash,
+        image_url: r.url ?? url,
+        primary_text: x.primary_text || p.captions.facebook.slice(0, 2000),
+        headline: x.headline || p.slides[0].headline.replace(/s+/g, ' ').slice(0, 255),
+      }));
+      setStudioId(p.id);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUploading(false);
+    }
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     add.mutate(
       { ...v, description: v.description?.trim() || null, link: v.link?.trim() || null },
-      { onSuccess: () => { setV(blankVariant()); toast('Creative added'); }, onError: (err) => toast(err.message) },
+      { onSuccess: () => { setV(blankVariant()); setStudioId(null); toast('Creative added'); }, onError: (err) => toast(err.message) },
     );
   };
 
@@ -535,11 +562,14 @@ function AddVariant({ t }: { t: AdTest }) {
             <div className="seg" role="group" aria-label="Creative from">
               <button type="button" aria-pressed={v.source === 'image'} onClick={() => set('source', 'image')}>An image</button>
               <button type="button" aria-pressed={v.source === 'page_post'} onClick={() => set('source', 'page_post')}>A Facebook post</button>
+              <button type="button" aria-pressed={v.source === 'content'} onClick={() => setV((x) => ({ ...x, source: 'content', image_hash: null, image_url: null }))}>The content studio</button>
             </div>
-            <small className="subtle">Videos and the content module come later.</small>
           </div>
-          {v.source === 'image' ? (
+          {v.source !== 'page_post' ? (
             <>
+              {v.source === 'content' ? (
+                <StudioPick picked={studioId} busy={uploading} onPick={fromStudio} />
+              ) : (
               <div className="field wide">
                 <span>Image</span>
                 <div className="btn-row">
@@ -551,6 +581,7 @@ function AddVariant({ t }: { t: AdTest }) {
                 </div>
                 <small className="subtle">Square (1080 × 1080) works on Facebook and Instagram.</small>
               </div>
+              )}
               <label className="field wide">
                 <span>Main text</span>
                 <textarea className="input" rows={3} required maxLength={2000} placeholder="Real beef jerky, slow-smoked in Kochi…" value={v.primary_text} onChange={(e) => set('primary_text', e.target.value)} />
@@ -576,12 +607,38 @@ function AddVariant({ t }: { t: AdTest }) {
             </label>
           )}
           <div className="btn-row wide">
-            <button className="btn btn-primary" type="submit" disabled={add.isPending || uploading || (v.source === 'image' && !v.image_hash)}>
+            <button className="btn btn-primary" type="submit" disabled={add.isPending || uploading || (v.source !== 'page_post' && !v.image_hash)}>
               <Plus aria-hidden /> {add.isPending ? 'Adding…' : 'Add creative'}
             </button>
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+/** Finished posts from the content studio (their images are drawn), newest first. */
+function StudioPick({ picked, busy, onPick }: { picked: number | null; busy: boolean; onPick: (p: Post) => void }) {
+  const day = (n: number) => istDate(new Date(Date.now() + n * 86_400_000).toISOString());
+  const { data, isLoading } = usePosts(day(-90), day(60));
+  const ready = (data ?? []).filter((p) => p.format !== 'story' && p.renders_fresh && p.render_urls[0]).reverse();
+  return (
+    <div className="field wide">
+      <span>Post</span>
+      {isLoading ? (
+        <span className="subtle">Loading posts…</span>
+      ) : ready.length ? (
+        <div className="ct-picker" role="radiogroup" aria-label="Post from the content studio">
+          {ready.map((p) => (
+            <button key={p.id} type="button" role="radio" className="ct-pick" aria-checked={picked === p.id} disabled={busy} title={p.title} onClick={() => onPick(p)}>
+              <img src={p.render_urls[0]} alt={p.title} loading="lazy" />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <span className="subtle">No finished posts yet. Design one in <Link to="/content">Content</Link> and save it, then pick it here.</span>
+      )}
+      <small className="subtle">{busy ? 'Sending the image to Meta…' : 'Uses the first slide as the ad image, and the Facebook caption and headline as a start.'}</small>
     </div>
   );
 }
