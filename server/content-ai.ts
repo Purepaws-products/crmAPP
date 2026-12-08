@@ -10,7 +10,8 @@ import { z } from 'zod';
 import type { Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { listCoupons } from './store-coupons.ts';
-import { createPost, getBrand, getPost, packFor, photoFor, storeProducts, updatePost } from './content.ts';
+import fs from 'node:fs';
+import { assetFile, createPost, getBrand, getPost, neverSayList, packFor, photoFor, reviewHash, setReview, storeProducts, updatePost } from './content.ts';
 import {
   CHANNELS,
   FORMAT_CHANNELS,
@@ -19,8 +20,13 @@ import {
   LAYOUT_INFO,
   PILLARS,
   PILLAR_LABELS,
+  REVIEW_AREAS,
+  REVIEW_SEVERITIES,
   RISKY_CLAIMS,
   STOCK_PHRASES,
+  checkCopy,
+  postCopyFields,
+  verdictOf,
   TONES,
   fromIst,
   istDate,
@@ -33,7 +39,9 @@ import {
 } from '../shared/content.ts';
 
 /** Sends a prompt to Claude and returns the parsed JSON answer (swapped out in tests). */
-export type ContentCaller = <T>(system: string, user: string, schema: z.ZodType<T>) => Promise<T>;
+/** Text, or text and JPEG images (base64) in order. */
+export type ContentPart = { type: 'text'; text: string } | { type: 'image'; data: string };
+export type ContentCaller = <T>(system: string, user: string | ContentPart[], schema: z.ZodType<T>) => Promise<T>;
 
 export function claudeContentCaller(apiKey: string): ContentCaller {
   const client = new Anthropic({ apiKey });
@@ -48,7 +56,15 @@ export function claudeContentCaller(apiKey: string): ContentCaller {
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         system,
-        messages: [{ role: 'user', content: user }],
+        messages: [
+          {
+            role: 'user',
+            content:
+              typeof user === 'string'
+                ? user
+                : user.map((p) => (p.type === 'text' ? { type: 'text' as const, text: p.text } : { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: p.data } })),
+          },
+        ],
       })
       .finalMessage();
     if (msg.stop_reason === 'refusal') throw new HttpError(502, 'Claude declined to write this. Change the brief and try again.');
@@ -156,6 +172,12 @@ function context(db: Db, today: string) {
     '',
     'Never say:',
     ...b.never_say.split('\n').filter(Boolean).map((f) => `- ${f}`),
+    '',
+    'How the images should look (art direction):',
+    ...b.look.split('\n').filter(Boolean).map((f) => `- ${f}`),
+    '',
+    'Type rules (write headlines and sub lines that fit them):',
+    ...b.type_rules.split('\n').filter(Boolean).map((f) => `- ${f}`),
     '',
     'Real quotes you may use word for word ("quote — who"):',
     ...(b.quotes.trim() ? b.quotes.split('\n').filter(Boolean).map((f) => `- ${f}`) : ['- (none)']),
@@ -297,4 +319,133 @@ export async function rewritePost(db: Db, call: ContentCaller, id: number, instr
   const skus = new Map(products.map((x) => [x.sku, x.link] as [string, string | null]));
   const next = toInput(db, out, brand.hashtags, brand.link, skus, new Map(), p);
   return updatePost(db, id, { ...next, link: p.link ?? next.link, notes: next.notes || p.notes });
+}
+
+// ---------- brand check ----------
+
+const REVIEW_SYSTEM = `You are the art director of Kochin Jerky Company, a small jerky maker in Kochi, Kerala. Before a post goes out you check it against the brand guide, the way a careful designer checks a proof. You see each slide exactly as it will be posted, the words that go with it, and sometimes examples the owner says look right.
+
+How to judge:
+- Look at each slide as it will appear on a phone. Squint first: what is seen first, and is it the one thing that should be? Then read it closely.
+- Judge against the brand guide and the examples, never personal taste. Every problem points at something visible on a slide or in the words. Every fix is concrete: what to change, and to what. No vague words like "cleaner", "more modern" or "more premium".
+- Name two or three specific things that work and should stay ("keep").
+- The slides are drawn from fixed brand layouts with the real pack shot. The owner can change the layout, tone, headline, sub line, body, pack, photo, price and code, and the captions; not the drawing itself. Phrase fixes in those terms ("cut the headline to 3 words", "switch the tone to black", "pick a photo with a darker left side").
+
+Severity:
+- stop: must not go out like this. Text that cannot be read on a phone; text under Instagram's buttons; a claim that is false, risky or not in the brand facts; an invented quote, review, price, discount or date; a warped, wrong or recoloured pack; a product that doesn't match the words; something that would embarrass the brand (a bright stock-looking photo, clip art, emoji in the image).
+- fix: clearly weaker than it should be. Weak hierarchy (three things the same size), a word alone on the last line, cramped or uneven spacing, two bright things fighting, a pack that looks pasted on, copy that reads like an ad template or could be about any snack, an Instagram caption whose first line doesn't stand on its own.
+- tip: optional polish.
+
+Don't invent problems: a post that follows the guide gets no issues, or tips only. Name a problem once (slide null if it is on every slide). Problems already caught by the automatic word check are listed for you; don't repeat them.
+
+Areas: legibility (can it be read at phone size), contrast, safe_area (Instagram's buttons), type (typography rules), colour (brand colours), product (the pack shot), photo, composition (layout, spacing, what is seen first), copy (the words), claim (facts and claims), brand (overall fit with the guide and examples).
+
+Write for the owner: plain words, short sentences, no design jargon.`;
+
+const ReviewOut = z.object({
+  summary: z.string(),
+  keep: z.array(z.string()),
+  issues: z.array(
+    z.object({
+      severity: z.enum(REVIEW_SEVERITIES),
+      area: z.enum(REVIEW_AREAS),
+      slide: z.number().int().nullable(),
+      problem: z.string(),
+      fix: z.string(),
+    }),
+  ),
+});
+
+const jpeg = (file: string) => fs.readFileSync(file).toString('base64');
+
+/** Claude looks at every slide and the words, against the brand guide and the owner's examples. */
+export async function reviewPost(db: Db, call: ContentCaller, dir: string, id: number, now = new Date()): Promise<Post> {
+  const p = getPost(db, id);
+  if (!p) throw new HttpError(404, 'No such post');
+  if (!p.renders_fresh) throw new HttpError(400, 'Save the post first, so its images are drawn.');
+  const b = getBrand(db);
+  const list = (t: string) => t.split('\n').filter(Boolean).map((x) => `- ${x}`);
+  const auto = checkCopy(postCopyFields(p), neverSayList(b));
+  const parts: ContentPart[] = [
+    {
+      type: 'text',
+      text: [
+        'BRAND GUIDE',
+        'Colours: black #0A0A0A (the pouch, default ground), Kochin red #B9121B (ribbons, seal, heat, loud posts), deep red #6A000C (depth on red only), amber #F8BF80 (small support lines on black), white.',
+        'Type: Bebas Neue capitals for headlines; Barlow Condensed for support lines.',
+        '',
+        'How it should look:',
+        ...list(b.look),
+        '',
+        'Type rules:',
+        ...list(b.type_rules),
+        '',
+        `Voice: ${b.voice}`,
+        '',
+        'Brand facts (the only facts posts may state):',
+        ...list(b.facts),
+        '',
+        'Never say:',
+        ...list(b.never_say),
+        ...RISKY_CLAIMS.map((c) => `- ${c}`),
+        '',
+        'Real quotes (the only ones allowed, word for word):',
+        ...(b.quotes.trim() ? list(b.quotes) : ['- (none)']),
+        '',
+        'THE POST',
+        `Format: ${p.format} (${p.format === 'story' ? '1080×1920 story' : '1080×1350 feed post'}), ${p.slides.length} slide${p.slides.length > 1 ? 's' : ''}. Product: ${p.sku ?? 'none'}. Goes to: ${p.channels.join(', ') || 'nowhere yet'}.`,
+        `What it is for: ${p.notes || '(not given)'}`,
+        '',
+        `Instagram caption:\n${p.captions.instagram || '(none)'}`,
+        '',
+        `Hashtags: ${p.hashtags || '(none)'}`,
+        '',
+        `Facebook caption:\n${p.captions.facebook || '(none)'}`,
+        '',
+        `WhatsApp text: ${p.captions.whatsapp || '(none)'}`,
+        '',
+        `Already caught by the automatic word check: ${auto.length ? auto.map((i) => `${i.field}: ${i.text}`).join('; ') : 'nothing'}.`,
+      ].join('\n'),
+    },
+  ];
+  p.renders.forEach((rid, i) => {
+    const a = assetFile(db, dir, rid);
+    if (!a || !fs.existsSync(a.file)) throw new HttpError(400, 'A slide image is missing. Save the post again.');
+    parts.push({ type: 'text', text: `Slide ${i + 1} of ${p.renders.length}:` }, { type: 'image', data: jpeg(a.file) });
+  });
+  const examples = b.examples
+    .map((eid) => assetFile(db, dir, eid))
+    .filter((a): a is { file: string; mime: string } => !!a && a.mime === 'image/jpeg' && fs.existsSync(a.file))
+    .slice(0, 4);
+  if (examples.length) {
+    parts.push({ type: 'text', text: `${examples.length} example${examples.length > 1 ? 's' : ''} the owner says look right (not part of this post):` });
+    for (const a of examples) parts.push({ type: 'image', data: jpeg(a.file) });
+  }
+  parts.push({ type: 'text', text: 'Check the post now.' });
+
+  const out = await call(REVIEW_SYSTEM, parts, ReviewOut);
+  const n = p.slides.length;
+  const issues = out.issues.slice(0, 12).map((i) => ({
+    severity: i.severity,
+    area: i.area,
+    slide: i.slide != null && i.slide >= 1 && i.slide <= n ? i.slide : null,
+    problem: i.problem.trim(),
+    fix: i.fix.trim(),
+  }));
+  setReview(
+    db,
+    id,
+    { verdict: verdictOf(issues), summary: out.summary.trim(), keep: out.keep.map((k) => k.trim()).filter(Boolean).slice(0, 4), issues, at: now.toISOString(), overridden: false },
+    reviewHash(p),
+  );
+  return getPost(db, id)!;
+}
+
+/** The owner posts despite a stop from the brand check. */
+export function overrideReview(db: Db, id: number): Post {
+  const p = getPost(db, id);
+  if (!p) throw new HttpError(404, 'No such post');
+  if (!p.review || !p.review_fresh) throw new HttpError(400, 'Run the brand check first.');
+  setReview(db, id, { ...p.review, overridden: true }, reviewHash(p));
+  return getPost(db, id)!;
 }

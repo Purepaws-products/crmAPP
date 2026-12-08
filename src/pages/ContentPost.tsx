@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, Plus, Send, Share2, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, Plus, ScanEye, Send, Share2, Sparkles, Trash2, X } from 'lucide-react';
 import {
   CHANNEL_LABELS,
   FORMAT_CHANNELS,
@@ -22,6 +22,8 @@ import {
   type Post,
   type PostInput,
   type Slide,
+  REVIEW_AREA_LABELS,
+  type ReviewIssue,
 } from '../../shared/content.ts';
 import {
   publish,
@@ -41,6 +43,8 @@ import {
   usePostAction,
   useProducts,
   type PostWithBlockers,
+  overrideReview,
+  review,
 } from '../content-api.ts';
 import { loadArt, renderJpeg } from '../content/render.ts';
 import { ChannelTags, SlideCanvas, StatusTag, useSlideContext } from '../components/ContentParts.tsx';
@@ -122,9 +126,20 @@ function Editor({ post }: { post: PostWithBlockers }) {
       setBusy(null);
     }
   }
-  const run = async (label: string, fn: () => Promise<unknown>, ok?: string) => {
+  /** check: run the brand check first when the post changed since the last one, and stop on a "stop". */
+  const run = async (label: string, fn: () => Promise<unknown>, ok?: string, check = false) => {
     try {
-      if (dirty || !post.renders_fresh) await saveAll();
+      let p: Post = post;
+      if (dirty || !post.renders_fresh) p = await saveAll();
+      if (check && status?.ai_ready && !p.review_fresh) {
+        setBusy('Checking it against the brand…');
+        p = await review(post.id);
+        refresh();
+      }
+      if (check && p.review_fresh && p.review?.verdict === 'stop' && !p.review.overridden) {
+        toast('The brand check found problems that stop this post. See Brand check.');
+        return;
+      }
       setBusy(label);
       await fn();
       refresh();
@@ -278,6 +293,15 @@ function Editor({ post }: { post: PostWithBlockers }) {
 
           <Words draft={draft} change={change} issues={issues} locked={locked} post={post} dirty={dirty} saveAll={saveAll} setDraftFrom={(p) => (setDraft(toInput(p)), setDirty(false))} />
 
+          <BrandCheck
+            post={post}
+            changed={dirty}
+            aiReady={!!status?.ai_ready}
+            busy={!!busy || locked}
+            onCheck={() => run('Checking it against the brand…', () => review(post.id), 'Checked')}
+            onOverride={() => confirm('Post it even though the brand check says it should stop?') && run('Saving…', () => overrideReview(post.id), 'You can post it now')}
+            onSlide={(n) => setSel(n - 1)}
+          />
           <section className="card">
             <div className="card-header">
               <h2>Post it</h2>
@@ -340,7 +364,7 @@ function Editor({ post }: { post: PostWithBlockers }) {
                     type="button"
                     className="btn btn-primary"
                     disabled={!draft.scheduled_at || errors.length > 0 || !draft.channels.length}
-                    onClick={() => run('Scheduling…', () => schedule(post.id, draft.scheduled_at!), 'Scheduled')}
+                    onClick={() => run('Scheduling…', () => schedule(post.id, draft.scheduled_at!), 'Scheduled', true)}
                   >
                     Schedule for {date ? `${new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })}, ${time}` : 'a day'}
                   </button>
@@ -351,7 +375,7 @@ function Editor({ post }: { post: PostWithBlockers }) {
                   disabled={errors.length > 0 || !draft.channels.length}
                   onClick={() => {
                     const where = draft.channels.filter((c) => c !== 'whatsapp' || draft.wa_broadcast).map((c) => (c === 'whatsapp' ? `WhatsApp (${status?.whatsapp.opted_in ?? 0} customers)` : CHANNEL_LABELS[c]));
-                    if (where.length && confirm(`Post this now to ${where.join(', ')}?`)) void run('Posting…', () => publish(post.id), 'Posted');
+                    if (where.length && confirm(`Post this now to ${where.join(', ')}?`)) void run('Posting…', () => publish(post.id), 'Posted', true);
                   }}
                 >
                   <Send aria-hidden /> Post now
@@ -579,5 +603,93 @@ function DeleteButton({ id, onDone }: { id: number; onDone: () => void }) {
     >
       <Trash2 aria-hidden /> Delete
     </button>
+  );
+}
+
+const VERDICT = { ready: 'Ready', fix: 'Worth fixing', stop: 'Stops it' } as const;
+
+/** Claude's art-director check of the slides and words against the brand guide. */
+function BrandCheck(props: {
+  post: Post;
+  changed: boolean;
+  aiReady: boolean;
+  busy: boolean;
+  onCheck: () => void;
+  onOverride: () => void;
+  onSlide: (n: number) => void;
+}) {
+  const { post, changed, aiReady, busy } = props;
+  const r = post.review;
+  const current = !!r && post.review_fresh && !changed;
+  const order = { stop: 0, fix: 1, tip: 2 } as const;
+  const issues = r ? [...r.issues].sort((a, b) => order[a.severity] - order[b.severity]) : [];
+  return (
+    <section className="card ct-check">
+      <div className="card-header">
+        <h2>Brand check</h2>
+        {r && current ? <span className={`badge ct-verdict-${r.verdict}`}>{r.overridden ? 'Posting anyway' : VERDICT[r.verdict]}</span> : <span className="subtle">{r ? 'Out of date' : 'Not checked'}</span>}
+      </div>
+      <div className="card-body ct-stack">
+        {!aiReady ? (
+          <p className="subtle">Set ANTHROPIC_API_KEY on the server to check posts against the brand guide.</p>
+        ) : !r ? (
+          <p className="subtle">Claude looks at every slide and the captions the way an art director checks a proof, against your brand guide. It runs by itself before a post is scheduled.</p>
+        ) : (
+          <>
+            {!current && <p className="subtle">The post has changed since this check. Check it again before it goes out.</p>}
+            <p className="ct-check-summary">{r.summary}</p>
+            {issues.length > 0 && (
+              <ul className="ct-check-issues">
+                {issues.map((i, k) => (
+                  <CheckIssue key={k} issue={i} onSlide={props.onSlide} />
+                ))}
+              </ul>
+            )}
+            {r.keep.length > 0 && (
+              <div>
+                <span className="field-label">Keep</span>
+                <ul className="ct-check-keep">
+                  {r.keep.map((k) => (
+                    <li key={k}>{k}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+        {aiReady && (
+          <div className="ct-actions">
+            <button type="button" className="btn" disabled={busy} onClick={props.onCheck}>
+              <ScanEye aria-hidden /> {r ? 'Check again' : 'Check it'}
+            </button>
+            {current && r.verdict === 'stop' && !r.overridden && (
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={props.onOverride}>
+                Post anyway
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function CheckIssue({ issue: i, onSlide }: { issue: ReviewIssue; onSlide: (n: number) => void }) {
+  return (
+    <li className={`ct-check-${i.severity}`}>
+      <span className="ct-check-where">
+        {i.severity === 'stop' ? 'Stops it' : i.severity === 'fix' ? 'Fix' : 'Tip'}, {REVIEW_AREA_LABELS[i.area].toLowerCase()}
+        {i.slide != null && (
+          <>
+            {', '}
+            <button type="button" className="link-btn" onClick={() => onSlide(i.slide!)}>
+              slide {i.slide}
+            </button>
+          </>
+        )}
+      </span>
+      <span>{i.problem}</span>
+      <span className="ct-check-fix">{i.fix}</span>
+    </li>
   );
 }

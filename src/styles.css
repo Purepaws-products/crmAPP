@@ -1181,3 +1181,32 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
   .ct-layouts { grid-template-columns: repeat(2, 1fr); }
   .ct-settings { grid-template-columns: 1fr; }
 }
+
+/* brand guide */
+.ct-guide { display: flex; flex-direction: column; gap: 16px; max-width: 880px; }
+.ct-guide-bar { position: sticky; top: 0; z-index: 2; background: var(--page); padding: 8px 0; margin: -8px 0 0; }
+.ct-guide-bar p { margin: 0; }
+.ct-swatches { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
+.ct-swatch { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.ct-swatch-chip { display: block; height: 72px; border-radius: var(--r-control); box-shadow: inset 0 0 0 1px var(--line); margin-bottom: 4px; }
+.ct-swatch-name { font-weight: 500; color: var(--ink); }
+.ct-specimen { display: flex; flex-direction: column; gap: 4px; padding: 28px 28px 20px; background: #0a0a0a; border-radius: var(--r-card); }
+.ct-specimen-head { font: 400 clamp(44px, 7vw, 76px)/0.95 'Bebas Neue', var(--font-display); color: #fff; letter-spacing: 0.01em; }
+.ct-specimen-sub { font: 600 22px/1.2 'Barlow Condensed', var(--font-display); color: #f8bf80; }
+.ct-specimen-note { margin-top: 12px; color: rgb(255 255 255 / 55%); font-size: 12px; }
+.ct-pick[aria-pressed='true'] { outline: 2px solid var(--red); outline-offset: 1px; }
+.ct-examples { flex-wrap: wrap; overflow: visible; }
+
+/* brand check */
+.ct-check-summary { margin: 0; }
+.ct-check-issues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ct-check-issues li { display: flex; flex-direction: column; gap: 2px; padding-left: 12px; border-left: 2px solid var(--line-strong); font-size: 14px; }
+.ct-check-issues li.ct-check-stop { border-left-color: var(--danger); }
+.ct-check-issues li.ct-check-fix { border-left-color: var(--ink-2); }
+.ct-check-where { font-size: 12px; color: var(--muted); }
+.ct-check-stop .ct-check-where { color: var(--danger); }
+.ct-check-fix { color: var(--ink-2); }
+.ct-check-keep { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); display: flex; flex-direction: column; gap: 2px; }
+.ct-verdict-ready { background: var(--good-wash); color: var(--good); }
+.ct-verdict-fix { background: var(--raised); color: var(--ink); }
+.ct-verdict-stop { background: var(--danger-wash); color: var(--danger); }

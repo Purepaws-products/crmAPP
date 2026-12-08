@@ -24,7 +24,7 @@ import {
   updateAsset,
   updatePost,
 } from './content.ts';
-import { claudeContentCaller, planContent, rewritePost, type ContentCaller } from './content-ai.ts';
+import { claudeContentCaller, overrideReview, planContent, reviewPost, rewritePost, type ContentCaller } from './content-ai.ts';
 import { contentStatus, getConnection, listPages, publishPost, readiness, schedulePost, setConnection, unschedulePost, type PublishDeps } from './content-publish.ts';
 import { ASSET_KINDS, CHANNELS, FORMATS, LAYOUTS, PILLARS, TONES, blankSlide, type PostInput } from '../shared/content.ts';
 
@@ -62,6 +62,9 @@ const brandSchema = z.object({
   quotes: text(3000),
   hashtags: text(300),
   link: z.string().trim().max(300),
+  look: text(4000),
+  type_rules: text(4000),
+  examples: z.array(z.number().int().positive()).max(8).default([]),
   posts_per_week: z.number().int().min(1).max(14),
   post_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM'),
 });
@@ -216,6 +219,8 @@ export function contentRouter(db: Db, opts: ContentRouterOptions) {
 
   // ---------- Claude ----------
   r.post('/plan', async (req, res) => res.json(await planContent(db, ai(), parse(planSchema, req.body))));
+  r.post('/posts/:id/review', async (req, res) => res.json(await reviewPost(db, ai(), dir(), parseId(req))));
+  r.post('/posts/:id/review/override', (req, res) => res.json(overrideReview(db, parseId(req))));
   r.post('/posts/:id/rewrite', async (req, res) => {
     const { instruction } = parse(z.object({ instruction: text(1000) }), req.body);
     res.json(await rewritePost(db, ai(), parseId(req), instruction));

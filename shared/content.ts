@@ -125,9 +125,63 @@ export interface Post extends PostInput {
   /** Public image links, for previews and sharing. */
   render_urls: string[];
   results: Partial<Record<Channel, ChannelResult>>;
+  /** The last brand check, and whether it was made on the post as it is now. */
+  review: Review | null;
+  review_fresh: boolean;
   created_at: string;
   updated_at: string;
 }
+
+// ---------- brand check ----------
+
+/** stop: must be fixed before it posts. fix: worth fixing. tip: optional. */
+export const REVIEW_SEVERITIES = ['stop', 'fix', 'tip'] as const;
+export type ReviewSeverity = (typeof REVIEW_SEVERITIES)[number];
+export const REVIEW_AREAS = ['legibility', 'contrast', 'safe_area', 'type', 'colour', 'product', 'photo', 'composition', 'copy', 'claim', 'brand'] as const;
+export type ReviewArea = (typeof REVIEW_AREAS)[number];
+export const REVIEW_AREA_LABELS: Record<ReviewArea, string> = {
+  legibility: 'Readability',
+  contrast: 'Contrast',
+  safe_area: "Under Instagram's buttons",
+  type: 'Type',
+  colour: 'Colour',
+  product: 'The pack',
+  photo: 'Photo',
+  composition: 'Layout',
+  copy: 'Words',
+  claim: 'Claims',
+  brand: 'On brand',
+};
+export interface ReviewIssue {
+  severity: ReviewSeverity;
+  area: ReviewArea;
+  /** 1-based slide number, or null for the whole post. */
+  slide: number | null;
+  problem: string;
+  fix: string;
+}
+export type ReviewVerdict = 'ready' | 'fix' | 'stop';
+export interface Review {
+  verdict: ReviewVerdict;
+  summary: string;
+  /** What works and should stay. */
+  keep: string[];
+  issues: ReviewIssue[];
+  at: string;
+  /** The owner chose to post despite a stop. */
+  overridden: boolean;
+}
+export const verdictOf = (issues: Pick<ReviewIssue, 'severity'>[]): ReviewVerdict =>
+  issues.some((i) => i.severity === 'stop') ? 'stop' : issues.some((i) => i.severity === 'fix') ? 'fix' : 'ready';
+
+/** The brand's colours and what each is for (the slide layouts draw with these). */
+export const BRAND_COLOURS = [
+  { name: 'Black', hex: '#0A0A0A', role: 'The pouch. Default ground for most posts.' },
+  { name: 'Kochin red', hex: '#B9121B', role: 'Ribbons, seal, heat bars, loud posts. One red thing per slide unless the ground is red.' },
+  { name: 'Deep red', hex: '#6A000C', role: 'Shadows and depth on red grounds only.' },
+  { name: 'Amber', hex: '#F8BF80', role: 'Small support lines on black. Never a ground.' },
+  { name: 'White', hex: '#FFFFFF', role: 'Headlines on black or red; the ground of the Original pack look.' },
+] as const;
 
 export const ASSET_KINDS = ['pack', 'photo', 'logo', 'render'] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
@@ -168,6 +222,12 @@ export interface BrandKit {
   hashtags: string;
   /** Where posts send people. */
   link: string;
+  /** Art direction: how photos and slides should look. One rule per line. */
+  look: string;
+  /** Typography rules. One per line. */
+  type_rules: string;
+  /** Library images (photos or post images) that look right: the brand check compares against them. */
+  examples: number[];
   /** Planner defaults. */
   posts_per_week: number;
   post_time: string; // HH:MM, India

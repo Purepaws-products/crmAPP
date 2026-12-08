@@ -17,6 +17,7 @@ import {
   type ChannelResult,
   type Channel,
   type Post,
+  type Review,
   type PostInput,
   type PostStatus,
   type StoreProductInfo,
@@ -66,11 +67,20 @@ CREATE TABLE IF NOT EXISTS content_posts (
   renders      TEXT NOT NULL DEFAULT '[]',
   render_hash  TEXT,
   results      TEXT NOT NULL DEFAULT '{}',
+  review       TEXT,
+  review_hash  TEXT,
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_content_posts_time ON content_posts(status, scheduled_at);
 `;
+
+/** Columns added after the first release. */
+export function migrateContent(db: Db) {
+  const cols = new Set((db.prepare('PRAGMA table_info(content_posts)').all() as { name: string }[]).map((c) => c.name));
+  if (!cols.has('review')) db.exec('ALTER TABLE content_posts ADD COLUMN review TEXT');
+  if (!cols.has('review_hash')) db.exec('ALTER TABLE content_posts ADD COLUMN review_hash TEXT');
+}
 
 const iso = () => new Date().toISOString();
 
@@ -97,6 +107,27 @@ export const DEFAULT_BRAND: BrandKit = {
   ].join('\n'),
   hashtags: '#kochinjerky #beefjerky #chickenjerky #kochi',
   link: 'https://kochinjerkycompany.com/store/',
+  look: [
+    'Grounds are the black of the pouch or Kochin red. White only for the Original pack look. No gradients from one colour to another, no glow, no neon.',
+    'One bright thing per slide: the pack, the food or the headline. Everything else stays quiet.',
+    'The pack is the real pack shot, big and whole. Never redrawn, warped, recoloured, or cropped through the bull or the name.',
+    'Photos are low-key and moody: dark ground, one warm side light, real texture (rattan, dark wood, banana leaf, clay, steel), real ingredients (raw beef, garlic, dried red chillies, pepper), a little smoke.',
+    'No bright white studio shots, stock-photo people, plastic-looking food, or Kerala clichés (houseboats, kathakali, coconut-tree clip art).',
+    'One brand mark per slide: the red notched ribbon, the bull seal, or the red claw scratches (Ghost and heat posts). Not all of them at once.',
+    'No emoji, stickers, sparkles, 3D blobs or clip art inside the images.',
+    'Text sits on calm, dark space, never over the busy part of a photo.',
+  ].join('\n'),
+  type_rules: [
+    'Headlines in Bebas Neue capitals, set big: 2 to 5 words a line, at most 3 lines, one headline per slide.',
+    'Support lines in Barlow Condensed, sentence case, one line, under 9 words; white or amber on black.',
+    'Hierarchy from size and colour: headline, then one support line, then the small marks. Never three things the same size.',
+    'Balanced lines: no single word alone on the last line, and a number never breaks from its unit (24 G stays together).',
+    'Real punctuation: curly quotes and apostrophes, ₹ right before the price, no "!!", no ALL-CAPS support lines.',
+    'Spacing groups things: a headline and its support line sit close; marks keep clear of the edges.',
+    "Nothing under Instagram's buttons: keep the top 250 px and bottom 340 px of a story clear, 80 px margins on posts.",
+    'Every word must read on a phone: strong contrast against what is behind it.',
+  ].join('\n'),
+  examples: [],
   posts_per_week: 4,
   post_time: '19:30',
 };
@@ -351,11 +382,20 @@ interface PostRow {
   renders: string;
   render_hash: string | null;
   results: string;
+  review: string | null;
+  review_hash: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export const designHash = (p: Pick<PostInput, 'format' | 'slides'>) => crypto.createHash('sha1').update(JSON.stringify({ f: p.format, s: p.slides })).digest('hex');
+/** A brand check holds while the design and every word on the post stay the same. */
+export const reviewHash = (p: Pick<PostInput, 'format' | 'slides' | 'captions' | 'hashtags'>) =>
+  crypto.createHash('sha1').update(JSON.stringify({ f: p.format, s: p.slides, c: p.captions, h: p.hashtags })).digest('hex');
+
+export function setReview(db: Db, id: number, review: Review, hash: string) {
+  db.prepare('UPDATE content_posts SET review = ?, review_hash = ? WHERE id = ?').run(JSON.stringify(review), hash, id);
+}
 
 function toPost(db: Db, r: PostRow): Post {
   const p = {
@@ -378,12 +418,16 @@ function toPost(db: Db, r: PostRow): Post {
     results: JSON.parse(r.results),
     created_at: r.created_at,
     updated_at: r.updated_at,
-  } as Omit<Post, 'renders_fresh' | 'render_urls'>;
+  } as Omit<Post, 'renders_fresh' | 'render_urls' | 'review' | 'review_fresh'>;
   const tokens = p.renders.map((id) => (db.prepare('SELECT token FROM content_assets WHERE id = ?').get(id) as { token: string } | undefined)?.token);
+  const renders_fresh = p.renders.length === p.slides.length && tokens.every(Boolean) && r.render_hash === designHash(p);
+  const review = r.review ? (JSON.parse(r.review) as Review) : null;
   return {
     ...p,
-    renders_fresh: p.renders.length === p.slides.length && tokens.every(Boolean) && r.render_hash === designHash(p),
+    renders_fresh,
     render_urls: tokens.map((t) => (t ? mediaPath(t) : '')),
+    review,
+    review_fresh: !!review && renders_fresh && r.review_hash === reviewHash(p),
   };
 }
 

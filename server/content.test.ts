@@ -7,9 +7,9 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { openDb, setSetting, type Db } from './db.ts';
 import { createApp } from './app.ts';
-import { addAsset, createPost, getPost, imageSize, setRenders, storeImageKind } from './content.ts';
-import { planContent, type ContentCaller } from './content-ai.ts';
-import { publishPost, runDue, schedulePost, setConnection, type Graph } from './content-publish.ts';
+import { addAsset, createPost, getBrand, getPost, imageSize, saveBrand, setRenders, storeImageKind, updatePost } from './content.ts';
+import { overrideReview, planContent, reviewPost, type ContentCaller, type ContentPart } from './content-ai.ts';
+import { publishPost, readiness, runDue, schedulePost, setConnection, type Graph } from './content-publish.ts';
 import { setOptIn } from './whatsapp.ts';
 import { blankSlide, checkCopy, type PostInput } from '../shared/content.ts';
 
@@ -232,5 +232,56 @@ describe('publishing', () => {
     } finally {
       process.env = env;
     }
+  });
+
+  test('the brand check sees every slide and the examples, and a stop holds the post back', async () => {
+    const db = openDb(':memory:');
+    const dir = tmp();
+    const example = addAsset(db, dir, JPG, { kind: 'photo', label: 'Rattan and smoke' });
+    saveBrand(db, { ...getBrand(db), examples: [example.id] });
+    assert.match(getBrand(db).type_rules, /Bebas Neue/, 'the guide starts with type rules');
+    const p = readyPost(db, dir, { format: 'carousel', slides: [blankSlide({ headline: 'One' }), blankSlide({ layout: 'facts', headline: 'Two' })] });
+    assert.equal(p.review, null);
+
+    let parts: ContentPart[] = [];
+    let verdict: 'stop' | 'tip' = 'stop';
+    const caller = (async (_system: string, user: string | ContentPart[]) => {
+      parts = user as ContentPart[];
+      return {
+        summary: 'The headline on slide 2 sits on the busy part of the photo.',
+        keep: ['The pack is big and whole'],
+        issues: [
+          { severity: verdict, area: 'legibility', slide: 2, problem: 'Headline unreadable', fix: 'Switch the tone to black' },
+          { severity: 'tip', area: 'type', slide: 9, problem: 'x', fix: 'y' },
+        ],
+      };
+    }) as ContentCaller;
+
+    const deps = { graph: null, publicUrl: 'https://crm.example', reviewRequired: true };
+    assert.ok(readiness(db, p, deps).some((b) => /Run the brand check/.test(b)), 'no check yet');
+
+    const checked = await reviewPost(db, caller, dir, p.id, NOW);
+    assert.equal(parts.filter((x) => x.type === 'image').length, 3, 'two slides and one example');
+    assert.match((parts[0] as { text: string }).text, /Type rules:/);
+    assert.equal(checked.review!.verdict, 'stop');
+    assert.equal(checked.review!.issues[1].slide, null, 'a slide that does not exist becomes the whole post');
+    assert.ok(checked.review_fresh);
+    assert.ok(readiness(db, checked, deps).some((b) => /stop this post/.test(b)));
+
+    const overridden = overrideReview(db, p.id);
+    assert.deepEqual(readiness(db, overridden, deps).filter((b) => /brand check/.test(b)), [], 'the owner can post anyway');
+
+    // Changing a caption makes the check out of date.
+    const edited = updatePost(db, p.id, { ...input(), format: overridden.format, slides: overridden.slides, captions: { ...overridden.captions, instagram: 'New first line.' } });
+    const again = getPost(db, edited.id)!;
+    assert.equal(again.review_fresh, false);
+
+    // Without Claude on the server, an unchecked post can still go out.
+    assert.deepEqual(readiness(db, again, { graph: null, publicUrl: 'https://crm.example' }).filter((b) => /brand check/.test(b)), []);
+
+    verdict = 'tip';
+    const p2 = readyPost(db, dir);
+    const ok = await reviewPost(db, caller, dir, p2.id, NOW);
+    assert.equal(ok.review!.verdict, 'ready');
   });
 });

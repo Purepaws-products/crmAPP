@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Download, ImagePlus, Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   ASSET_KIND_LABELS,
+  BRAND_COLOURS,
   CHANNELS,
   CHANNEL_LABELS,
   FORMAT_LABELS,
@@ -33,7 +34,8 @@ import { ChannelTags, PostThumb, StatusTag, useSlideContext } from '../component
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
 
-type Tab = 'calendar' | 'library' | 'settings';
+type Tab = 'calendar' | 'guide' | 'library' | 'settings';
+const TAB_LABELS: Record<Tab, string> = { calendar: 'Calendar', guide: 'Brand guide', library: 'Library', settings: 'Settings' };
 const DAY = 86_400_000;
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -65,14 +67,15 @@ export function ContentPage() {
         </div>
       </div>
       <nav className="scope-tabs ct-tabs" aria-label="Content sections">
-        {(['calendar', 'library', 'settings'] as Tab[]).map((t) => (
+        {(['calendar', 'guide', 'library', 'settings'] as Tab[]).map((t) => (
           <button key={t} className="scope-tab" aria-current={tab === t ? 'page' : undefined} onClick={() => setParams(t === 'calendar' ? {} : { tab: t })}>
-            {t === 'calendar' ? 'Calendar' : t === 'library' ? 'Library' : 'Settings'}
+            {TAB_LABELS[t]}
           </button>
         ))}
       </nav>
       <SetupSteps />
       {tab === 'calendar' && <Calendar />}
+      {tab === 'guide' && <BrandGuide />}
       {tab === 'library' && <Library />}
       {tab === 'settings' && <Settings />}
       {planning && <PlanModal onClose={() => setPlanning(false)} />}
@@ -449,7 +452,6 @@ function Settings() {
           <p className="subtle">Last check: {status?.checked_at ? new Date(status.checked_at).toLocaleString('en-IN') : 'not yet'}</p>
         </div>
       </div>
-      <BrandCard />
     </div>
   );
 }
@@ -517,15 +519,16 @@ function MetaCard() {
   );
 }
 
-function BrandCard() {
+/** The brand guide: what every planned post, drawn slide and brand check follows. */
+function BrandGuide() {
   const { data } = useBrand();
   const [b, setB] = useState<BrandKit | null>(null);
   const save = useSaveBrand();
   const toast = useToast();
   const v = b ?? data;
-  if (!v) return null;
+  if (!v) return <div className="loading">Loading…</div>;
   const set = <K extends keyof BrandKit>(k: K, val: BrandKit[K]) => setB({ ...v, [k]: val });
-  const area = (k: 'voice' | 'facts' | 'never_say' | 'quotes', label: string, hint: string, rows: number) => (
+  const area = (k: 'voice' | 'facts' | 'never_say' | 'quotes' | 'look' | 'type_rules', label: string, hint: string, rows: number) => (
     <div className="field">
       <label htmlFor={`bk-${k}`}>{label}</label>
       <textarea id={`bk-${k}`} className="textarea" rows={rows} value={v[k]} onChange={(e) => set(k, e.target.value)} />
@@ -534,43 +537,118 @@ function BrandCard() {
   );
   return (
     <form
-      className="card ct-brand"
+      className="ct-guide"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(v, { onSuccess: () => (setB(null), toast('Brand kit saved')), onError: (err) => toast(err.message) });
+        save.mutate(v, { onSuccess: () => (setB(null), toast('Brand guide saved')), onError: (err) => toast(err.message) });
       }}
     >
-      <div className="card-header">
-        <h2>Brand kit</h2>
-        <button className="btn btn-primary btn-sm" type="submit" disabled={!b || save.isPending}>
-          Save
+      <div className="toolbar ct-guide-bar">
+        <p className="subtle">Claude plans and writes from this guide, and checks every post against it before it goes out.</p>
+        <span className="ct-spacer" />
+        <button className="btn btn-primary" type="submit" disabled={!b || save.isPending}>
+          {save.isPending ? 'Saving…' : 'Save the guide'}
         </button>
       </div>
-      <div className="card-body ct-stack">
-        <p className="subtle">Claude writes from this, and only states what's in the facts. Edit it like a brief to a new copywriter.</p>
-        {area('voice', 'How we sound', 'A few sentences on the tone.', 4)}
-        {area('facts', 'Facts we can say', 'One per line. Nothing else gets claimed.', 7)}
-        {area('never_say', 'Never say', 'One per line. The copy check also blocks these.', 3)}
-        {area('quotes', 'Real quotes', 'One per line, as "quote — name, who they are". Only these are ever quoted.', 3)}
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="bk-tags">Hashtags on every post</label>
-            <input id="bk-tags" className="input" value={v.hashtags} onChange={(e) => set('hashtags', e.target.value)} />
+
+      <section className="card">
+        <div className="card-header">
+          <h2>Colours</h2>
+        </div>
+        <ul className="card-body ct-swatches">
+          {BRAND_COLOURS.map((c) => (
+            <li key={c.hex} className="ct-swatch">
+              <span className="ct-swatch-chip" style={{ background: c.hex }} />
+              <span className="ct-swatch-name">
+                {c.name} <span className="subtle">{c.hex}</span>
+              </span>
+              <span className="subtle">{c.role}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h2>Type</h2>
+        </div>
+        <div className="card-body ct-stack">
+          <div className="ct-specimen" aria-label="Type specimen">
+            <span className="ct-specimen-head">Tear into instinct</span>
+            <span className="ct-specimen-sub">From Kochi, for India</span>
+            <span className="ct-specimen-note subtle">Headlines in Bebas Neue, support lines in Barlow Condensed</span>
           </div>
-          <div className="field">
-            <label htmlFor="bk-link">Shop link</label>
-            <input id="bk-link" className="input" value={v.link} onChange={(e) => set('link', e.target.value)} />
-          </div>
-          <div className="field">
-            <label htmlFor="bk-per">Posts a week</label>
-            <input id="bk-per" className="input" type="number" min={1} max={14} value={v.posts_per_week} onChange={(e) => set('posts_per_week', Number(e.target.value))} />
-          </div>
-          <div className="field">
-            <label htmlFor="bk-time">Usual posting time</label>
-            <input id="bk-time" className="input" type="time" value={v.post_time} onChange={(e) => set('post_time', e.target.value)} />
+          {area('type_rules', 'Type rules', 'One per line. The brand check holds every slide to these.', 8)}
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h2>Look</h2>
+        </div>
+        <div className="card-body ct-stack">
+          {area('look', 'How photos and slides should look', 'One per line: grounds, light, props, what never appears.', 8)}
+          <Examples ids={v.examples} onChange={(ids) => set('examples', ids)} />
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h2>Words</h2>
+        </div>
+        <div className="card-body ct-stack">
+          {area('voice', 'How we sound', 'A few sentences on the tone.', 4)}
+          {area('facts', 'Facts we can say', 'One per line. Nothing else gets claimed.', 7)}
+          {area('never_say', 'Never say', 'One per line. The word check blocks these.', 3)}
+          {area('quotes', 'Real quotes', 'One per line, as "quote — name, who they are". Only these are ever quoted.', 3)}
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="bk-tags">Hashtags on every post</label>
+              <input id="bk-tags" className="input" value={v.hashtags} onChange={(e) => set('hashtags', e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="bk-link">Shop link</label>
+              <input id="bk-link" className="input" value={v.link} onChange={(e) => set('link', e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="bk-per">Posts a week</label>
+              <input id="bk-per" className="input" type="number" min={1} max={14} value={v.posts_per_week} onChange={(e) => set('posts_per_week', Number(e.target.value))} />
+            </div>
+            <div className="field">
+              <label htmlFor="bk-time">Usual posting time</label>
+              <input id="bk-time" className="input" type="time" value={v.post_time} onChange={(e) => set('post_time', e.target.value)} />
+            </div>
           </div>
         </div>
-      </div>
+      </section>
     </form>
+  );
+}
+
+const MAX_EXAMPLES = 8;
+/** Photos and finished post images the owner says look right. The brand check compares against them. */
+function Examples({ ids, onChange }: { ids: number[]; onChange: (ids: number[]) => void }) {
+  const { data: photos } = useAssets('photo');
+  const { data: renders } = useAssets('render');
+  const all = [...(renders ?? []), ...(photos ?? [])];
+  const toggle = (id: number) => onChange(ids.includes(id) ? ids.filter((x) => x !== id) : ids.length < MAX_EXAMPLES ? [...ids, id] : ids);
+  return (
+    <div className="field">
+      <span className="field-label">
+        Examples that look right <span className="subtle">{ids.length} of {MAX_EXAMPLES}</span>
+      </span>
+      {all.length ? (
+        <div className="ct-picker ct-examples" role="group" aria-label="Examples that look right">
+          {all.map((a) => (
+            <button key={a.id} type="button" className="ct-pick" aria-pressed={ids.includes(a.id)} title={a.label} onClick={() => toggle(a.id)}>
+              <img src={a.url} alt={a.label} loading="lazy" />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <span className="subtle">No photos or finished posts yet. Import from the store in the Library first.</span>
+      )}
+      <span className="subtle">Pick your best posts and photos. The brand check compares each new post with the first four.</span>
+    </div>
   );
 }

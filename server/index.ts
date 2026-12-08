@@ -103,7 +103,7 @@ if (auth.password) scheduleAdsReport(db, { sender: email ? resendSender(email) :
 // Content studio: scheduled posts go out to Instagram, Facebook and WhatsApp when their time comes.
 if (auth.password) {
   const social = socialConfigFromEnv();
-  scheduleContent(db, { graph: social.token ? httpGraph(social.base, social.token) : null, publicUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
+  scheduleContent(db, { reviewRequired: !!process.env.ANTHROPIC_API_KEY?.trim(), graph: social.token ? httpGraph(social.base, social.token) : null, publicUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
 }
 if (!auth.password) console.warn('APP_PASSWORD is not set: anyone who can reach this server can use the CRM.');
 

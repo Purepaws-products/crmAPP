@@ -89,6 +89,8 @@ async function pageToken(graph: Graph, pageId: string) {
 export interface PublishDeps {
   graph: Graph | null;
   publicUrl: string | null;
+  /** Posts need a passed brand check before they go out (set when Claude is available). */
+  reviewRequired?: boolean;
   /** Waits between Instagram's "is the image ready" checks (shortened in tests). */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -190,11 +192,14 @@ export function sendWhatsAppPost(db: Db, p: Post, imageUrl: string): ChannelResu
 }
 
 /** Why a post can't go out yet; empty when it can. */
-export function readiness(db: Db, p: Post, deps: Pick<PublishDeps, 'graph' | 'publicUrl'>): string[] {
+export function readiness(db: Db, p: Post, deps: Pick<PublishDeps, 'graph' | 'publicUrl' | 'reviewRequired'>): string[] {
   const out: string[] = [];
   const conn = getConnection(db);
   if (!p.channels.length) out.push('Pick at least one place to post it.');
   if (!p.renders_fresh) out.push('Save the post so its images match the design.');
+  else if (p.review_fresh && p.review?.verdict === 'stop' && !p.review.overridden) out.push('The brand check found problems that stop this post: fix them, or choose Post anyway.');
+  // Posts scheduled before the check existed were approved by hand; they still go out.
+  else if (deps.reviewRequired && !p.review_fresh && p.status !== 'scheduled') out.push('Run the brand check on the post as it is now.');
   const errors = checkCopy(postCopyFields(p), neverSayList(getBrand(db))).filter((i) => i.level === 'error');
   for (const e of errors) out.push(`${e.field}: ${e.text}.`);
   const needsWeb = p.channels.some((c) => c !== 'whatsapp') || p.wa_broadcast;

@@ -417,6 +417,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     caller: opts.contentCaller,
     fetchImpl: opts.contentFetch,
     deps: {
+      reviewRequired: opts.contentCaller !== undefined ? !!opts.contentCaller : !!process.env.ANTHROPIC_API_KEY?.trim(),
       graph: opts.contentGraph !== undefined ? opts.contentGraph : social.token && !syncBlocked ? httpGraph(social.base, social.token) : null,
       publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     },

@@ -102,4 +102,6 @@ export const schedule = (id: number, at: string) => request<Post>(`/content/post
 export const unschedule = (id: number) => request<Post>(`/content/posts/${id}/unschedule`, post());
 export const publish = (id: number) => request<Post>(`/content/posts/${id}/publish`, post());
 export const statusShared = (id: number) => request<Post>(`/content/posts/${id}/status-shared`, post());
+export const review = (id: number) => request<Post>(`/content/posts/${id}/review`, post());
+export const overrideReview = (id: number) => request<Post>(`/content/posts/${id}/review/override`, post());
 export const rewrite = (id: number, instruction: string) => request<Post>(`/content/posts/${id}/rewrite`, post({ instruction }));
