@@ -30,6 +30,8 @@ const OrdersPage = lazy(() => import('./pages/OrdersPage.tsx').then((m) => ({ de
 // The staff stock app is a separate phone screen at /stock.
 const StockApp = lazy(() => import('./pages/StockApp.tsx').then((m) => ({ default: m.StockApp })));
 const MarketingPage = lazy(() => import('./pages/MarketingPage.tsx').then((m) => ({ default: m.MarketingPage })));
+const AdTestsPage = lazy(() => import('./pages/MarketingTests.tsx').then((m) => ({ default: m.AdTestsPage })));
+const AdTestPage = lazy(() => import('./pages/MarketingTests.tsx').then((m) => ({ default: m.AdTestPage })));
 const AccountsPage = lazy(() => import('./pages/AccountsPage.tsx').then((m) => ({ default: m.AccountsPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
 
@@ -152,6 +154,8 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
                 </Suspense>
               }
             />
+            <Route path="/marketing/tests" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdTestsPage /></Suspense>} />
+            <Route path="/marketing/tests/:id" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdTestPage /></Suspense>} />
             <Route path="/accounts" element={<Suspense fallback={<div className="loading">Loading…</div>}><AccountsPage /></Suspense>} />
             <Route path="*" element={<Navigate to={START()} replace />} />
           </Routes>

@@ -280,9 +280,11 @@ export function metaAdsStatus(db: Db, cfg: MetaAdsConfig | null, missing: string
 }
 
 /** Syncs every few hours (default 3). */
-export function scheduleMetaAdsSync(db: Db, cfg: MetaAdsConfig, hours: number) {
+export function scheduleMetaAdsSync(db: Db, cfg: MetaAdsConfig, hours: number, after?: () => Promise<unknown>) {
   const run = () =>
-    syncMetaAds(db, cfg).catch((err) => console.error('Meta ads sync failed:', err instanceof Error ? err.message : err));
+    syncMetaAds(db, cfg)
+      .then(() => after?.())
+      .catch((err) => console.error('Meta ads sync failed:', err instanceof Error ? err.message : err));
   setTimeout(run, 60_000).unref?.();
   setInterval(run, hours * 3_600_000).unref?.();
 }

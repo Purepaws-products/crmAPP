@@ -9,6 +9,8 @@ import { REPORT_TEMPLATE, buildWeeklyReport, reportSettings, reportWeek, saveRep
 import { audienceStatus, createLookalike, sendAudience } from './meta-audiences.ts';
 import { emailConfigFromEnv, resendSender, type Sender } from './email.ts';
 import { cachedTemplates, waConfigFromEnv } from './whatsapp.ts';
+import { addVariant, createInMeta, createTest, deleteTest, getTest, listActions, listTests, metaAssets, pauseVariant, removeVariant, runAutopilot, searchLocations, setAutopilot, startTest, stopTest, updateTest, uploadImage } from './ad-tests.ts';
+import { MAX_DAILY_TOTAL, OPTIMIZE_FOR } from '../shared/ad-tests.ts';
 import { AUDIENCE_KEYS, type AdReportStatus, type AudienceKey } from '../shared/marketing.ts';
 
 export interface MarketingRouteOptions {
@@ -51,7 +53,9 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     if (opts.blocked) throw new HttpError(403, opts.blocked);
     if (!metaSyncRunning()) {
       // The first sync reads up to two years and can take a while: answer quickly, the page polls the status.
-      const run = syncMetaAds(db, cfg, opts.metaGet ?? httpMetaGet(cfg)).catch((err) => {
+      const run = syncMetaAds(db, cfg, opts.metaGet ?? httpMetaGet(cfg))
+        .then(() => runAutopilot(db, opts.metaPost ?? httpMetaPost(cfg)))
+        .catch((err) => {
         if (!(err instanceof MetaAdsError)) console.error('Meta ads sync failed:', err);
       });
       let timer: NodeJS.Timeout | undefined;
@@ -177,6 +181,147 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
       throw new HttpError(502, err instanceof Error ? err.message : String(err));
     }
     res.json(audienceStatus(db));
+  });
+
+  // ---------- creative tests (step 4) ----------
+
+  const metaWrite = () => {
+    const { cfg } = meta();
+    if (!cfg) throw new HttpError(400, 'Connect Meta ads first.');
+    if (opts.blocked) throw new HttpError(403, opts.blocked);
+    return { cfg, post: opts.metaPost ?? httpMetaPost(cfg), get: opts.metaGet ?? httpMetaGet(cfg) };
+  };
+  const meta502 = async <T>(fn: () => Promise<T>) => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(502, err instanceof Error ? err.message : String(err));
+    }
+  };
+  const testId = (v: unknown) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n <= 0) throw new HttpError(404, 'No such test');
+    return n;
+  };
+  const geo = z.object({ key: z.string().min(1), type: z.enum(['region', 'city', 'country']), name: z.string().min(1), radius_km: z.number().min(1).max(80).optional() });
+  const testInput = z.object({
+    name: z.string().trim().min(2, 'Name the test').max(80),
+    daily_budget: z.number().min(1).max(MAX_DAILY_TOTAL),
+    days: z.number().int().min(3, 'Run a test at least 3 days').max(30),
+    start_date: day,
+    age_min: z.number().int().min(18).max(65),
+    age_max: z.number().int().min(18).max(65),
+    locations: z.array(geo).max(25),
+    optimize_for: z.enum(OPTIMIZE_FOR),
+    page_id: z.string().min(1, 'Pick the Facebook page'),
+    instagram_id: z.string().nullable(),
+    pixel_id: z.string().min(1, 'Pick the pixel'),
+    link: z.string().url('Use the full shop link, starting https://'),
+    coupon_code: z.string().trim().toLowerCase().max(60).nullable(),
+  });
+  const variantInput = z.object({
+    label: z.string().trim().min(1, 'Name the creative').max(60),
+    source: z.enum(['image', 'page_post', 'content']),
+    image_hash: z.string().nullable(),
+    image_url: z.string().nullable(),
+    post_id: z
+      .string()
+      .trim()
+      .nullable()
+      .transform((s) => (s ? (/(\d+)_(\d+)/.exec(s)?.[0] ?? s) : null)),
+    primary_text: z.string().trim().max(2000),
+    headline: z.string().trim().max(255),
+    description: z.string().trim().max(255).nullable(),
+    link: z.string().url().nullable(),
+  });
+
+  r.get('/meta/assets', async (_req, res) => {
+    const { cfg, get } = metaWrite();
+    res.json(await meta502(() => metaAssets(cfg, get)));
+  });
+
+  r.get('/meta/locations', async (req, res) => {
+    const q = String(req.query.q ?? '').trim();
+    if (q.length < 2) return void res.json([]);
+    const { get } = metaWrite();
+    res.json(await meta502(() => searchLocations(get, q)));
+  });
+
+  /** An image for a creative, uploaded to the ad account's image library. */
+  r.post('/meta/images', express.raw({ type: ['image/jpeg', 'image/png'], limit: '8mb' }), async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'Send a JPG or PNG image.');
+    const { cfg, post } = metaWrite();
+    res.json(await meta502(() => uploadImage(cfg, post, req.body as Buffer)));
+  });
+
+  r.get('/tests', (_req, res) => {
+    res.json(listTests(db));
+  });
+
+  r.post('/tests', (req, res) => {
+    const id = createTest(db, parse(testInput, req.body));
+    res.status(201).json(getTest(db, id));
+  });
+
+  r.get('/tests/:id', (req, res) => {
+    const t = getTest(db, testId(req.params.id));
+    if (!t) throw new HttpError(404, 'No such test');
+    res.json({ ...t, actions: listActions(db, t.id) });
+  });
+
+  r.put('/tests/:id', (req, res) => {
+    const id = testId(req.params.id);
+    updateTest(db, id, parse(testInput, req.body));
+    res.json(getTest(db, id));
+  });
+
+  r.delete('/tests/:id', (req, res) => {
+    deleteTest(db, testId(req.params.id));
+    res.json({ ok: true });
+  });
+
+  r.post('/tests/:id/variants', (req, res) => {
+    const id = testId(req.params.id);
+    addVariant(db, id, parse(variantInput, req.body));
+    res.status(201).json(getTest(db, id));
+  });
+
+  r.delete('/tests/:id/variants/:variant', (req, res) => {
+    const id = testId(req.params.id);
+    removeVariant(db, id, Number(req.params.variant));
+    res.json(getTest(db, id));
+  });
+
+  r.post('/tests/:id/create', async (req, res) => {
+    const { cfg, post } = metaWrite();
+    res.json(await createInMeta(db, cfg, post, testId(req.params.id)));
+  });
+
+  /** Starts spending: the page asks the owner to confirm the daily total first. */
+  r.post('/tests/:id/start', async (req, res) => {
+    const { post } = metaWrite();
+    res.json(await startTest(db, post, testId(req.params.id)));
+  });
+
+  r.post('/tests/:id/stop', async (req, res) => {
+    const { post } = metaWrite();
+    res.json(await stopTest(db, post, testId(req.params.id)));
+  });
+
+  r.post('/tests/:id/variants/:variant/pause', async (req, res) => {
+    const { pause } = parse(z.object({ pause: z.boolean() }), req.body);
+    const { post } = metaWrite();
+    res.json(await pauseVariant(db, post, testId(req.params.id), Number(req.params.variant), pause));
+  });
+
+  r.put('/tests/:id/autopilot', (req, res) => {
+    const { on } = parse(z.object({ on: z.boolean() }), req.body);
+    res.json(setAutopilot(db, testId(req.params.id), on));
+  });
+
+  r.get('/actions', (_req, res) => {
+    res.json(listActions(db));
   });
 
   /** Asks Claude for a written read of the period's ads, and saves it. */

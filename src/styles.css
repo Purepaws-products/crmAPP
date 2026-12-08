@@ -1056,3 +1056,22 @@ table.batch-lines .select { min-width: 180px; }
 .report-form .field small { font-size: 12px; line-height: 16px; }
 .grid-2 > .card { margin-bottom: 0; }
 @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+/* Creative tests */
+.test-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; align-items: start; }
+.test-form .wide { grid-column: 1 / -1; }
+.test-form .field > span { font-size: 13px; line-height: 16px; font-weight: 500; color: var(--ink-2); }
+.test-form .field small { font-size: 12px; line-height: 16px; }
+.test-form textarea.input { height: auto; padding-top: 8px; padding-bottom: 8px; resize: vertical; }
+.test-form .input.age { width: 80px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 10px; border-radius: 14px; background: var(--raised); font-size: 13px; }
+.chip button { display: inline-flex; border: none; background: none; padding: 4px; cursor: pointer; color: var(--muted); border-radius: 50%; }
+.chip button:hover { color: var(--ink); }
+.chip svg { width: 14px; height: 14px; }
+.pick-list { list-style: none; margin: 0; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: var(--r-control); }
+.variant { display: flex; align-items: center; gap: 12px; }
+.variant img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }
+.variant > div { display: flex; flex-direction: column; gap: 2px; }
+.upload-preview { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
+.autopilot { display: flex; flex-direction: column; gap: 6px; }
+.autopilot p { margin: 0; max-width: 72ch; }

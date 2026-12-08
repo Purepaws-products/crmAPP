@@ -18,6 +18,7 @@ import { scheduleShippingSync, shippingProvidersFromEnv } from './shipping-sync.
 import { httpMetaPost, metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-ads.ts';
 import { scheduleAdsReport } from './ads-report.ts';
 import { refreshAudiences } from './meta-audiences.ts';
+import { runAutopilot } from './ad-tests.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,7 +84,12 @@ if (shipping.length && auth.password) {
 // Meta ads: campaigns, ads and results every 3 hours once the token is set.
 const metaAds = metaAdsConfigFromEnv();
 if (metaAds.cfg && auth.password) {
-  scheduleMetaAdsSync(db, metaAds.cfg, Math.max(1, Number(process.env.META_ADS_SYNC_HOURS) || 3));
+  // After each sync, creative tests in test mode may pause their losing creatives.
+  const autopilotPost = httpMetaPost(metaAds.cfg);
+  scheduleMetaAdsSync(db, metaAds.cfg, Math.max(1, Number(process.env.META_ADS_SYNC_HOURS) || 3), async () => {
+    const paused = await runAutopilot(db, autopilotPost);
+    if (paused.length) console.log(`Test mode paused: ${paused.join(', ')}`);
+  });
   console.log(`Meta ads sync enabled (${metaAds.cfg.accountId}).`);
   // Customer lists already sent to Meta are refreshed once a week.
   const cfg = metaAds.cfg;

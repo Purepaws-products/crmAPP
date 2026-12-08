@@ -55,6 +55,7 @@ import type {
 } from '../shared/orders.ts';
 import type { ShippingStatus, ShippingSyncResult } from '../shared/shipping.ts';
 import type { AdReportStatus, AudienceKey, AudienceStatus, MarketingAnalysis, MarketingOverview, MarketingSettings, MetaAdsStatus } from '../shared/marketing.ts';
+import type { AdAction, AdTest, AdTestInput, AdVariantInput, GeoPick, MetaAssets } from '../shared/ad-tests.ts';
 import type {
   WaAudience,
   WaAutomation,
@@ -957,5 +958,58 @@ export function useSendAudience() {
     mutationFn: (key: AudienceKey | 'lookalike') =>
       request<AudienceStatus[]>(key === 'lookalike' ? '/marketing/audiences/lookalike' : `/marketing/audiences/${key}/send`, { method: 'POST' }),
     onSuccess: (s) => qc.setQueryData(['meta-audiences'], s),
+  });
+}
+
+// ---------- Creative tests (Ads step 4) ----------
+
+type TestWithActions = AdTest & { actions: AdAction[] };
+const testKey = (id: number) => ['ad-test', id];
+
+export const useAdTests = () => useQuery({ queryKey: ['ad-tests'], queryFn: () => request<AdTest[]>('/marketing/tests') });
+export const useAdTest = (id: number) => useQuery({ queryKey: testKey(id), queryFn: () => request<TestWithActions>(`/marketing/tests/${id}`), enabled: id > 0 });
+export const useMetaAssets = (enabled = true) =>
+  useQuery({ queryKey: ['meta-assets'], queryFn: () => request<MetaAssets>('/marketing/meta/assets'), enabled, staleTime: 10 * 60_000, retry: false });
+export const useMetaLocations = (q: string) =>
+  useQuery({ queryKey: ['meta-locations', q], queryFn: () => request<GeoPick[]>(`/marketing/meta/locations?q=${encodeURIComponent(q)}`), enabled: q.trim().length >= 2, staleTime: 60 * 60_000 });
+
+export async function uploadAdImage(file: File) {
+  const res = await fetch('/api/marketing/meta/images', { method: 'POST', headers: { 'content-type': file.type }, body: file });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, body.error ?? res.statusText);
+  }
+  return res.json() as Promise<{ hash: string; url: string | null }>;
+}
+
+/** Any change to one test: the server returns the test, which refreshes the list too. */
+function useTestMutation<V>(fn: (v: V) => Promise<AdTest>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (t) => {
+      qc.invalidateQueries({ queryKey: ['ad-tests'] });
+      qc.invalidateQueries({ queryKey: testKey(t.id) });
+    },
+  });
+}
+
+export const useCreateAdTest = () => useTestMutation((s: AdTestInput) => request<AdTest>('/marketing/tests', { method: 'POST', body: JSON.stringify(s) }));
+export const useUpdateAdTest = (id: number) => useTestMutation((s: AdTestInput) => request<AdTest>(`/marketing/tests/${id}`, { method: 'PUT', body: JSON.stringify(s) }));
+export const useAddVariant = (id: number) => useTestMutation((v: AdVariantInput) => request<AdTest>(`/marketing/tests/${id}/variants`, { method: 'POST', body: JSON.stringify(v) }));
+export const useRemoveVariant = (id: number) => useTestMutation((variant: number) => request<AdTest>(`/marketing/tests/${id}/variants/${variant}`, { method: 'DELETE' }));
+export const useTestAction = (id: number) =>
+  useTestMutation((action: 'create' | 'start' | 'stop') => request<AdTest>(`/marketing/tests/${id}/${action}`, { method: 'POST' }));
+export const usePauseVariant = (id: number) =>
+  useTestMutation(({ variant, pause }: { variant: number; pause: boolean }) =>
+    request<AdTest>(`/marketing/tests/${id}/variants/${variant}/pause`, { method: 'POST', body: JSON.stringify({ pause }) }),
+  );
+export const useSetAutopilot = (id: number) => useTestMutation((on: boolean) => request<AdTest>(`/marketing/tests/${id}/autopilot`, { method: 'PUT', body: JSON.stringify({ on }) }));
+
+export function useDeleteAdTest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => request<{ ok: true }>(`/marketing/tests/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['ad-tests'] }),
   });
 }

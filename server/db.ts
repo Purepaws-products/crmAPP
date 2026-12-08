@@ -595,6 +595,42 @@ CREATE TABLE IF NOT EXISTS ad_coupons (
   code        TEXT NOT NULL,
   PRIMARY KEY (platform, campaign_id)
 );
+
+-- Creative tests built in the CRM (see shared/ad-tests.ts).
+CREATE TABLE IF NOT EXISTS ad_tests (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL,
+  settings     TEXT NOT NULL,              -- JSON AdTestInput
+  status       TEXT NOT NULL DEFAULT 'draft',
+  campaign_id  TEXT,
+  autopilot    INTEGER NOT NULL DEFAULT 0,
+  error        TEXT,
+  created_at   TEXT NOT NULL,
+  started_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ad_test_variants (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  test_id       INTEGER NOT NULL REFERENCES ad_tests(id) ON DELETE CASCADE,
+  creative      TEXT NOT NULL,             -- JSON AdVariantInput
+  adset_id      TEXT,
+  creative_id   TEXT,
+  ad_id         TEXT,
+  paused_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ad_test_variants_test ON ad_test_variants(test_id);
+
+-- Every change the app makes in an ad account, by the owner or by test mode.
+CREATE TABLE IF NOT EXISTS ad_actions (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  test_id   INTEGER,
+  at        TEXT NOT NULL,
+  by        TEXT NOT NULL,                 -- owner | autopilot
+  action    TEXT NOT NULL,
+  object_id TEXT,
+  detail    TEXT NOT NULL,
+  ok        INTEGER NOT NULL
+);
 `;
 
 // Stock entered by staff from the stock app: one row per add, remove or count, with who did it.
