@@ -531,7 +531,7 @@ function AddVariant({ t }: { t: AdTest }) {
         image_hash: r.hash,
         image_url: r.url ?? url,
         primary_text: x.primary_text || p.captions.facebook.slice(0, 2000),
-        headline: x.headline || p.slides[0].headline.replace(/s+/g, ' ').slice(0, 255),
+        headline: x.headline || p.slides[0].headline.replace(/\s+/g, ' ').slice(0, 255),
       }));
       setStudioId(p.id);
     } catch (e) {

@@ -39,8 +39,10 @@ import {
 } from '../shared/content.ts';
 
 /** Sends a prompt to Claude and returns the parsed JSON answer (swapped out in tests). */
-/** Text, or text and JPEG images (base64) in order. */
-export type ContentPart = { type: 'text'; text: string } | { type: 'image'; data: string };
+/** Text, or text and images (base64) in order. Images are JPEG unless mime says otherwise. */
+export type ContentPart = { type: 'text'; text: string } | { type: 'image'; data: string; mime?: string };
+const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+type ImageMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
 export type ContentCaller = <T>(system: string, user: string | ContentPart[], schema: z.ZodType<T>) => Promise<T>;
 
 export function claudeContentCaller(apiKey: string): ContentCaller {
@@ -62,7 +64,7 @@ export function claudeContentCaller(apiKey: string): ContentCaller {
             content:
               typeof user === 'string'
                 ? user
-                : user.map((p) => (p.type === 'text' ? { type: 'text' as const, text: p.text } : { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: p.data } })),
+                : user.map((p) => (p.type === 'text' ? { type: 'text' as const, text: p.text } : { type: 'image' as const, source: { type: 'base64' as const, media_type: (p.mime ?? 'image/jpeg') as ImageMime, data: p.data } })),
           },
         ],
       })
@@ -133,6 +135,7 @@ Writing rules. These matter more than anything else:
 Planning rules:
 - Spread the pillars (${PILLARS.map((p) => `${p}: ${PILLAR_LABELS[p]}`).join('; ')}). At most one offer post a week unless the brief asks for more.
 - Rotate products, putting weight on the best sellers, and rotate layouts and tones: no two posts in a row with the same layout.
+- Never use the scene layout: the owner makes scenes by hand.
 - photo and seal layouts, and use_photo, need food photos in the library; if there are none, don't use them.
 - heat layout: set heat (1 to 5) from the brand's heat scale; null on every other layout.
 - A carousel has 2 to 6 slides that tell one idea in order; posts and stories have exactly 1 slide.
@@ -220,7 +223,8 @@ function toInput(db: Db, out: CopyOut, brandTags: string, shopLink: string, skus
     const pack = USES_PACK.includes(s.layout) ? (keep?.slides[i]?.pack_id ?? packFor(db, sku)) : null;
     const wantsPhoto = s.layout === 'photo' || s.use_photo || (s.layout === 'seal' && i === 0);
     return {
-      layout: s.layout,
+      // Scenes are made by hand in the studio; a planned post uses a photo instead.
+      layout: s.layout === 'scene' ? 'photo' : s.layout,
       headline: clip(s.headline.trim(), 80),
       sub: clip(oneLine(s.sub), 90),
       body: clip(s.body.trim(), 400),
@@ -413,13 +417,25 @@ export async function reviewPost(db: Db, call: ContentCaller, dir: string, id: n
     if (!a || !fs.existsSync(a.file)) throw new HttpError(400, 'A slide image is missing. Save the post again.');
     parts.push({ type: 'text', text: `Slide ${i + 1} of ${p.renders.length}:` }, { type: 'image', data: jpeg(a.file) });
   });
+  // The real pack, so a pack drawn by an image AI can be checked word for word.
+  const packId = packFor(db, p.sku);
+  const pack = packId ? assetFile(db, dir, packId) : null;
+  if (pack && fs.existsSync(pack.file)) {
+    parts.push(
+      {
+        type: 'text',
+        text: 'The real pack for this product (not part of the post). Compare every pack in the slides with it: a pack whose shape, colours, artwork, words or numbers differ (for example a different protein figure or weight) is a stop under "product".',
+      },
+      { type: 'image', data: jpeg(pack.file), mime: pack.mime },
+    );
+  }
   const examples = b.examples
     .map((eid) => assetFile(db, dir, eid))
-    .filter((a): a is { file: string; mime: string } => !!a && a.mime === 'image/jpeg' && fs.existsSync(a.file))
+    .filter((a): a is { file: string; mime: string } => !!a && IMAGE_MIMES.includes(a.mime) && fs.existsSync(a.file))
     .slice(0, 4);
   if (examples.length) {
     parts.push({ type: 'text', text: `${examples.length} example${examples.length > 1 ? 's' : ''} the owner says look right (not part of this post):` });
-    for (const a of examples) parts.push({ type: 'image', data: jpeg(a.file) });
+    for (const a of examples) parts.push({ type: 'image', data: jpeg(a.file), mime: a.mime });
   }
   parts.push({ type: 'text', text: 'Check the post now.' });
 

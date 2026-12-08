@@ -35,12 +35,13 @@ export const PILLAR_LABELS: Record<Pillar, string> = {
 };
 
 /** Brand layouts. Each one is drawn in src/content/render.ts. */
-export const LAYOUTS = ['ribbon', 'stack', 'photo', 'heat', 'facts', 'quote', 'offer', 'seal'] as const;
+export const LAYOUTS = ['ribbon', 'stack', 'photo', 'scene', 'heat', 'facts', 'quote', 'offer', 'seal'] as const;
 export type Layout = (typeof LAYOUTS)[number];
 export const LAYOUT_INFO: Record<Layout, { label: string; hint: string }> = {
   ribbon: { label: 'Pack on ribbon', hint: 'The pack big on the red ribbon, headline on top' },
   stack: { label: 'Big type', hint: 'Lines of type filling the width, pack in the corner' },
   photo: { label: 'Photo', hint: 'A food photo edge to edge, headline at the bottom' },
+  scene: { label: 'Scene', hint: 'A made scene with the real pack placed in it, headline on top' },
   heat: { label: 'Heat meter', hint: 'Claw marks, the pack and a 1–5 heat meter' },
   facts: { label: 'Facts', hint: 'Up to four figures with labels, pack at the side' },
   quote: { label: 'Quote', hint: 'A real customer or fan quote with their name' },
@@ -183,9 +184,12 @@ export const BRAND_COLOURS = [
   { name: 'White', hex: '#FFFFFF', role: 'Headlines on black or red; the ground of the Original pack look.' },
 ] as const;
 
-export const ASSET_KINDS = ['pack', 'photo', 'logo', 'render'] as const;
+export const ASSET_KINDS = ['pack', 'photo', 'scene', 'logo', 'render'] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
-export const ASSET_KIND_LABELS: Record<AssetKind, string> = { pack: 'Pack shots', photo: 'Photos', logo: 'Logo', render: 'Made here' };
+export const ASSET_KIND_LABELS: Record<AssetKind, string> = { pack: 'Pack shots', photo: 'Photos', scene: 'Scenes', logo: 'Logo', render: 'Made here' };
+/** Kinds the owner can add to the library. A scene is an empty backdrop: the scene layout puts the real pack in it. */
+export const UPLOAD_KINDS = ['pack', 'photo', 'scene', 'logo'] as const;
+export type UploadKind = (typeof UPLOAD_KINDS)[number];
 
 export interface Asset {
   id: number;
@@ -194,7 +198,7 @@ export interface Asset {
   label: string;
   width: number | null;
   height: number | null;
-  source: 'upload' | 'store' | 'render';
+  source: 'upload' | 'store' | 'render' | 'ai';
   post_id: number | null;
   created_at: string;
   /** For the CRM (signed in). */
@@ -358,3 +362,49 @@ export const IST_MIN = 330;
 export const istDate = (iso: string) => new Date(Date.parse(iso) + IST_MIN * 60_000).toISOString().slice(0, 10);
 export const istTime = (iso: string) => new Date(Date.parse(iso) + IST_MIN * 60_000).toISOString().slice(11, 16);
 export const fromIst = (date: string, time: string) => new Date(Date.parse(`${date}T${time}:00Z`) - IST_MIN * 60_000).toISOString();
+
+// ---------- picture making (image AI) ----------
+
+export const IMAGE_PROVIDERS = ['gemini', 'openai'] as const;
+export type ImageProvider = (typeof IMAGE_PROVIDERS)[number];
+export const IMAGE_PROVIDER_LABELS: Record<ImageProvider, string> = { gemini: 'Gemini (Nano Banana)', openai: 'ChatGPT images (OpenAI)' };
+/** scene: an empty backdrop the real pack is placed into. with_pack: the AI puts the pack in the picture from the pack shot. */
+export const SHOT_MODES = ['scene', 'with_pack'] as const;
+export type ShotMode = (typeof SHOT_MODES)[number];
+export interface ImageSettings {
+  /** Tried in this order; the next is used when one is out of credit or not set up. */
+  order: ImageProvider[];
+  /** Most pictures a day per service, to keep spend in check. */
+  caps: Record<ImageProvider, number>;
+}
+export interface ImageProviderStatus {
+  id: ImageProvider;
+  label: string;
+  ready: boolean;
+  model: string;
+  used_today: number;
+  cap: number;
+}
+export interface ImagesInfo {
+  settings: ImageSettings;
+  providers: ImageProviderStatus[];
+}
+export interface ShotInput {
+  brief: string;
+  mode: ShotMode;
+  format: Format;
+  sku: string | null;
+}
+export interface ShotDirection {
+  /** The full instruction for the image AI, ready to paste into the Gemini or ChatGPT app too. */
+  prompt: string;
+  /** One line for the owner on what to expect. */
+  notes: string;
+  /** Library images to attach, in order (the pack shot first when the AI places the pack). */
+  refs: number[];
+}
+export interface ShotResult {
+  asset: Asset;
+  provider: ImageProvider;
+  model: string;
+}

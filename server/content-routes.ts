@@ -26,7 +26,8 @@ import {
 } from './content.ts';
 import { claudeContentCaller, overrideReview, planContent, reviewPost, rewritePost, type ContentCaller } from './content-ai.ts';
 import { contentStatus, getConnection, listPages, publishPost, readiness, schedulePost, setConnection, unschedulePost, type PublishDeps } from './content-publish.ts';
-import { ASSET_KINDS, CHANNELS, FORMATS, LAYOUTS, PILLARS, TONES, blankSlide, type PostInput } from '../shared/content.ts';
+import { ASSET_KINDS, CHANNELS, FORMATS, IMAGE_PROVIDERS, LAYOUTS, PILLARS, SHOT_MODES, TONES, UPLOAD_KINDS, blankSlide, type PostInput } from '../shared/content.ts';
+import { directShot, imagesInfo, makeShot, saveImageSettings, type ImageService } from './content-images.ts';
 
 const text = (max: number) => z.string().max(max).default('');
 const slideSchema = z.object({
@@ -68,6 +69,16 @@ const brandSchema = z.object({
   posts_per_week: z.number().int().min(1).max(14),
   post_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM'),
 });
+const shotSchema = z.object({ brief: text(1500), mode: z.enum(SHOT_MODES), format: z.enum(FORMATS), sku: z.string().max(40).nullable().default(null) });
+const makeSchema = shotSchema.omit({ brief: true }).extend({
+  prompt: z.string().trim().min(20, 'Write the direction first').max(6000),
+  refs: z.array(z.number().int().positive()).max(6).default([]),
+  provider: z.enum(IMAGE_PROVIDERS).optional(),
+});
+const imageSettingsSchema = z.object({
+  order: z.array(z.enum(IMAGE_PROVIDERS)).min(1),
+  caps: z.object({ gemini: z.number().int().min(0).max(100), openai: z.number().int().min(0).max(100) }),
+});
 const planSchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   weeks: z.number().int().min(1).max(4),
@@ -85,6 +96,8 @@ export interface ContentRouterOptions {
   storeUrl: string | null;
   caller?: ContentCaller | null;
   fetchImpl?: typeof fetch;
+  /** Image services (Gemini, OpenAI), in no particular order. */
+  images?: ImageService[];
 }
 
 export function contentRouter(db: Db, opts: ContentRouterOptions) {
@@ -99,6 +112,11 @@ export function contentRouter(db: Db, opts: ContentRouterOptions) {
     if (!call) throw new HttpError(400, 'Set ANTHROPIC_API_KEY on the server to plan and write with Claude.');
     return call;
   };
+  const aiOrNull = () => {
+    const key = process.env.ANTHROPIC_API_KEY?.trim();
+    return opts.caller !== undefined ? opts.caller : key ? claudeContentCaller(key) : null;
+  };
+  const images = () => opts.images ?? [];
   const aiReady = () => (opts.caller !== undefined ? !!opts.caller : !!process.env.ANTHROPIC_API_KEY?.trim());
   const found = <T>(x: T | null) => {
     if (!x) throw new HttpError(404, 'Not found');
@@ -132,15 +150,18 @@ export function contentRouter(db: Db, opts: ContentRouterOptions) {
   });
   r.post('/assets', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '15mb' }), (req, res) => {
     if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'Send a JPG, PNG or WebP image.');
-    const q = parse(z.object({ kind: z.enum(['pack', 'photo', 'logo']), sku: z.string().max(40).optional(), label: z.string().max(120).optional() }), req.query);
-    res.status(201).json(addAsset(db, dir(), req.body, { kind: q.kind, sku: q.sku || null, label: q.label ?? '' }));
+    const q = parse(
+      z.object({ kind: z.enum(UPLOAD_KINDS), sku: z.string().max(40).optional(), label: z.string().max(120).optional(), source: z.enum(['upload', 'ai']).optional() }),
+      req.query,
+    );
+    res.status(201).json(addAsset(db, dir(), req.body, { kind: q.kind, sku: q.sku || null, label: q.label ?? '', source: q.source ?? 'upload' }));
   });
   r.post('/assets/import', async (_req, res) => {
     if (!opts.storeUrl) throw new HttpError(400, 'Set WOO_URL (the online store address) on the server first.');
     res.json(await importFromStore(db, dir(), opts.storeUrl, opts.fetchImpl));
   });
   r.patch('/assets/:id', (req, res) => {
-    const patch = parse(z.object({ kind: z.enum(['pack', 'photo', 'logo']).optional(), sku: z.string().max(40).nullable().optional(), label: z.string().max(120).optional() }), req.body);
+    const patch = parse(z.object({ kind: z.enum(UPLOAD_KINDS).optional(), sku: z.string().max(40).nullable().optional(), label: z.string().max(120).optional() }), req.body);
     res.json(updateAsset(db, parseId(req), patch));
   });
   r.delete('/assets/:id', (req, res) => {
@@ -216,6 +237,15 @@ export function contentRouter(db: Db, opts: ContentRouterOptions) {
     setResult(db, p.id, 'whatsapp', { ok: true, manual: true, at: new Date().toISOString(), sent: p.results.whatsapp?.sent });
     res.json(getPost(db, p.id));
   });
+
+  // ---------- pictures (image AI) ----------
+  r.get('/images', (_req, res) => res.json(imagesInfo(db, images())));
+  r.put('/images/settings', (req, res) => {
+    saveImageSettings(db, parse(imageSettingsSchema, req.body));
+    res.json(imagesInfo(db, images()));
+  });
+  r.post('/images/direction', async (req, res) => res.json(await directShot(db, aiOrNull(), parse(shotSchema, req.body))));
+  r.post('/images/make', async (req, res) => res.json(await makeShot(db, images(), dir(), parse(makeSchema, req.body))));
 
   // ---------- Claude ----------
   r.post('/plan', async (req, res) => res.json(await planContent(db, ai(), parse(planSchema, req.body))));

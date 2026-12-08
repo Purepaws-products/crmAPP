@@ -1,7 +1,7 @@
 // Hooks for the content studio (/api/content).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, request } from './api.ts';
-import type { Asset, AssetKind, BrandKit, ContentStatus, MetaPage, PlanInput, PlanResult, Post, PostInput, StoreProductInfo } from '../shared/content.ts';
+import type { Asset, AssetKind, BrandKit, ContentStatus, ImageSettings, ImagesInfo, MetaPage, PlanInput, PlanResult, Post, PostInput, ShotDirection, ShotInput, ShotResult, StoreProductInfo, UploadKind } from '../shared/content.ts';
 
 export type PostWithBlockers = Post & { blockers: string[] };
 
@@ -35,8 +35,8 @@ export function useSaveConnection() {
   });
 }
 
-export async function uploadAsset(file: Blob, q: { kind: 'pack' | 'photo' | 'logo'; sku?: string | null; label?: string }) {
-  const params = new URLSearchParams({ kind: q.kind, ...(q.sku ? { sku: q.sku } : {}), ...(q.label ? { label: q.label } : {}) });
+export async function uploadAsset(file: Blob, q: { kind: UploadKind; sku?: string | null; label?: string; source?: 'upload' | 'ai' }) {
+  const params = new URLSearchParams({ kind: q.kind, ...(q.sku ? { sku: q.sku } : {}), ...(q.label ? { label: q.label } : {}), ...(q.source ? { source: q.source } : {}) });
   const res = await fetch(`/api/content/assets?${params}`, { method: 'POST', headers: { 'content-type': file.type || 'image/jpeg' }, body: file });
   if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText);
   return res.json() as Promise<Asset>;
@@ -44,7 +44,7 @@ export async function uploadAsset(file: Blob, q: { kind: 'pack' | 'photo' | 'log
 export function useUploadAssets() {
   const inv = useInvalidate();
   return useMutation({
-    mutationFn: async (v: { files: File[]; kind: 'pack' | 'photo' | 'logo'; sku: string | null }) => {
+    mutationFn: async (v: { files: File[]; kind: UploadKind; sku: string | null }) => {
       for (const f of v.files) await uploadAsset(f, { kind: v.kind, sku: v.sku, label: f.name.replace(/\.[a-z]+$/i, '') });
     },
     onSettled: () => inv('content-assets', 'content-status'),
@@ -102,6 +102,13 @@ export const schedule = (id: number, at: string) => request<Post>(`/content/post
 export const unschedule = (id: number) => request<Post>(`/content/posts/${id}/unschedule`, post());
 export const publish = (id: number) => request<Post>(`/content/posts/${id}/publish`, post());
 export const statusShared = (id: number) => request<Post>(`/content/posts/${id}/status-shared`, post());
+export const useImages = () => useQuery({ queryKey: ['content-images'], queryFn: () => request<ImagesInfo>('/content/images') });
+export function useSaveImageSettings() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (s: ImageSettings) => request<ImagesInfo>('/content/images/settings', put(s)), onSuccess: (d) => qc.setQueryData(['content-images'], d) });
+}
+export const shotDirection = (v: ShotInput) => request<ShotDirection>('/content/images/direction', post(v));
+export const makeShot = (v: Omit<ShotInput, 'brief'> & { prompt: string; refs: number[]; provider?: string }) => request<ShotResult>('/content/images/make', post(v));
 export const review = (id: number) => request<Post>(`/content/posts/${id}/review`, post());
 export const overrideReview = (id: number) => request<Post>(`/content/posts/${id}/review/override`, post());
 export const rewrite = (id: number, instruction: string) => request<Post>(`/content/posts/${id}/rewrite`, post({ instruction }));

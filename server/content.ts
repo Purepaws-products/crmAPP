@@ -73,6 +73,16 @@ CREATE TABLE IF NOT EXISTS content_posts (
   updated_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_content_posts_time ON content_posts(status, scheduled_at);
+-- Every call to an image service, to count each day's use against its limit.
+CREATE TABLE IF NOT EXISTS content_image_runs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider    TEXT NOT NULL,
+  model       TEXT NOT NULL,
+  ok          INTEGER NOT NULL,
+  error       TEXT,
+  asset_id    INTEGER,
+  created_at  TEXT NOT NULL
+);
 `;
 
 /** Columns added after the first release. */

@@ -28,6 +28,8 @@ interface Box {
 export interface Cut {
   img: HTMLCanvasElement;
   ribbon: boolean;
+  /** With a baked-in ribbon: the pouch alone, cropped off the ribbon. */
+  pouch?: HTMLCanvasElement;
 }
 export interface Art {
   pack: Cut | null;
@@ -138,7 +140,24 @@ export function cutout(img: HTMLImageElement): Cut {
   if (maxX < 0) return { img: c, ribbon };
   const out = canvas(maxX - minX + 1, maxY - minY + 1);
   out.getContext('2d')!.drawImage(c, minX, minY, out.width, out.height, 0, 0, out.width, out.height);
-  return { img: out, ribbon };
+  if (!ribbon) return { img: out, ribbon };
+  // The pouch alone, for standing it in a photo: the columns it fills top to bottom (the ribbon
+  // only covers a band across the middle, and sits behind the pouch).
+  const tall = (maxY - minY + 1) * 0.82;
+  let p0 = -1;
+  let p1 = -1;
+  for (let i = minX; i <= maxX; i++) {
+    let n = 0;
+    for (let j = minY; j <= maxY; j++) if (px[(j * w + i) * 4 + 3] > 16) n++;
+    if (n > tall) {
+      if (p0 < 0) p0 = i;
+      p1 = i;
+    }
+  }
+  if (p0 < 0 || p1 - p0 < (maxX - minX) * 0.2) return { img: out, ribbon };
+  const pouch = canvas(p1 - p0 + 1, maxY - minY + 1);
+  pouch.getContext('2d')!.drawImage(c, p0, minY, pouch.width, pouch.height, 0, 0, pouch.width, pouch.height);
+  return { img: out, ribbon, pouch };
 }
 
 const cuts = new Map<string, Promise<Cut>>();
@@ -426,6 +445,44 @@ const LAYOUT_FNS: Record<Slide['layout'], LayoutFn> = {
     block(x, s.headline, { x: b.l, y: b.b - subH - hh, w, max: 140, lines: 3, color: WHITE });
     block(x, s.sub, { x: b.l, y: b.b - subH + 18, w, max: 46, min: 34, lines: 2, color: AMBER, family: COND, weight: 800, lead: 1.05 });
     seal(x, art, b.r - 66, b.t + 66, 132);
+  },
+
+  /** A made scene (an empty backdrop) with the real pack standing in it, headline on top. */
+  scene(x, s, b, art) {
+    if (art.photo) {
+      cover(x, art.photo, b);
+      // Calm the top third for the headline.
+      const g = x.createLinearGradient(0, 0, 0, b.H * 0.5);
+      g.addColorStop(0, 'rgba(10,10,10,0.82)');
+      g.addColorStop(1, 'rgba(10,10,10,0)');
+      x.fillStyle = g;
+      x.fillRect(0, 0, b.W, b.H * 0.5);
+    } else ground(x, b, 'black');
+    const w = b.r - b.l;
+    const hh = block(x, s.headline, { x: b.l, y: b.t, w, max: 140, lines: 3, color: WHITE });
+    block(x, s.sub, { x: b.l, y: b.t + hh + 16, w, max: 46, min: 34, lines: 2, color: AMBER, family: COND, weight: 800, lead: 1.05 });
+    if (art.pack) {
+      const h = b.b - b.t;
+      const img = art.pack.pouch ?? art.pack.img;
+      const k = Math.min((b.W * 0.6) / img.width, (h * 0.5) / img.height);
+      const pw = img.width * k;
+      const ph = img.height * k;
+      const cx = b.W / 2;
+      const base = b.b - h * 0.05; // where the pack stands on the surface
+      // A soft contact shadow, so the pack sits in the scene instead of floating on it.
+      x.save();
+      x.translate(cx, base);
+      x.scale(1, 0.14);
+      const sh = x.createRadialGradient(0, 0, 0, 0, 0, pw * 0.65);
+      sh.addColorStop(0, 'rgba(0,0,0,0.6)');
+      sh.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = sh;
+      x.beginPath();
+      x.arc(0, 0, pw * 0.65, 0, Math.PI * 2);
+      x.fill();
+      x.restore();
+      drawFit(x, img, cx, base - ph / 2, pw, ph, 0, 0.4);
+    }
   },
 
   heat(x, s, b, art) {

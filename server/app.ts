@@ -39,6 +39,7 @@ import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet, MetaPost } from './meta-ads.ts';
 import type { AnalysisCaller } from './marketing-analysis.ts';
 import { contentRouter } from './content-routes.ts';
+import { imageServicesFromEnv, type ImageService } from './content-images.ts';
 import { contentDir, mediaHandler } from './content.ts';
 import { httpGraph, socialConfigFromEnv, type Graph } from './content-publish.ts';
 import type { ContentCaller } from './content-ai.ts';
@@ -175,6 +176,8 @@ export interface AppOptions {
   contentCaller?: ContentCaller | null;
   contentFetch?: typeof fetch;
   publicUrl?: string | null;
+  /** Image services for the content studio (tests pass fakes). */
+  contentImages?: ImageService[];
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -416,6 +419,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     storeUrl: woo?.url ?? process.env.WOO_URL?.replace(/\/+$/, '') ?? null,
     caller: opts.contentCaller,
     fetchImpl: opts.contentFetch,
+    images: opts.contentImages ?? imageServicesFromEnv(),
     deps: {
       reviewRequired: opts.contentCaller !== undefined ? !!opts.contentCaller : !!process.env.ANTHROPIC_API_KEY?.trim(),
       graph: opts.contentGraph !== undefined ? opts.contentGraph : social.token && !syncBlocked ? httpGraph(social.base, social.token) : null,

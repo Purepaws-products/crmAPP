@@ -48,6 +48,7 @@ import {
 } from '../content-api.ts';
 import { loadArt, renderJpeg } from '../content/render.ts';
 import { ChannelTags, SlideCanvas, StatusTag, useSlideContext } from '../components/ContentParts.tsx';
+import { ShotMaker } from '../components/ShotMaker.tsx';
 import { useToast } from '../components/Toast.tsx';
 
 const toInput = (p: Post): PostInput => ({
@@ -78,6 +79,7 @@ function Editor({ post }: { post: PostWithBlockers }) {
   const [dirty, setDirty] = useState(false);
   const [sel, setSel] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
+  const [shooting, setShooting] = useState(false);
   const ctx = useSlideContext();
   const { data: brand } = useBrand();
   const { data: status } = useContentStatus();
@@ -169,6 +171,19 @@ function Editor({ post }: { post: PostWithBlockers }) {
 
   return (
     <div className="ct-editor">
+      {shooting && (
+        <ShotMaker
+          format={draft.format}
+          sku={draft.sku}
+          brief={slide.headline ? `A shot for the headline "${slide.headline.replace(/\s+/g, ' ')}"` : ''}
+          onClose={() => setShooting(false)}
+          onDone={(a, mode) => {
+            // Both kinds leave the top third for the headline. A picture that already has the pack in it takes no pack on top.
+            setSlide(sel, { photo_id: a.id, layout: 'scene', ...(mode === 'with_pack' ? { pack_id: null } : {}) });
+            setShooting(false);
+          }}
+        />
+      )}
       <Link to="/content" className="back-link">
         <ArrowLeft size={16} aria-hidden /> Content
       </Link>
@@ -287,7 +302,14 @@ function Editor({ post }: { post: PostWithBlockers }) {
                 )}
               </div>
               {slide.layout !== 'photo' && slide.layout !== 'seal' && <Picker kind="pack" sku={draft.sku} value={slide.pack_id} onPick={(id) => setSlide(sel, { pack_id: id })} />}
-              {(slide.layout === 'photo' || slide.layout === 'seal') && <Picker kind="photo" sku={draft.sku} value={slide.photo_id} onPick={(id) => setSlide(sel, { photo_id: id })} />}
+              {(slide.layout === 'photo' || slide.layout === 'seal' || slide.layout === 'scene') && (
+                <>
+                  <Picker kind={slide.layout === 'scene' ? 'scene' : 'photo'} sku={draft.sku} value={slide.photo_id} onPick={(id) => setSlide(sel, { photo_id: id })} />
+                  <button type="button" className="btn btn-sm ct-make-btn" onClick={() => setShooting(true)}>
+                    <Sparkles aria-hidden /> Make a picture with AI
+                  </button>
+                </>
+              )}
             </fieldset>
           </section>
 
@@ -479,13 +501,19 @@ function Words(props: {
   );
 }
 
-function Picker({ kind, sku, value, onPick }: { kind: 'pack' | 'photo'; sku: string | null; value: number | null; onPick: (id: number | null) => void }) {
+const PICK_LABELS = { pack: 'Pack shot', photo: 'Photo', scene: 'Scene' } as const;
+function Picker({ kind, sku, value, onPick }: { kind: 'pack' | 'photo' | 'scene'; sku: string | null; value: number | null; onPick: (id: number | null) => void }) {
   const { data } = useAssets(kind);
-  const list = useMemo(() => [...(data ?? [])].sort((a, b) => Number(b.sku === sku) - Number(a.sku === sku)), [data, sku]);
+  // A scene can also be an AI picture with the pack already in it (stored with the photos).
+  const { data: photos } = useAssets('photo');
+  const list = useMemo(
+    () => [...(data ?? []), ...(kind === 'scene' ? (photos ?? []).filter((p) => p.source === 'ai') : [])].sort((a, b) => Number(b.sku === sku) - Number(a.sku === sku)),
+    [data, photos, kind, sku],
+  );
   return (
     <div className="field">
-      <span className="field-label">{kind === 'pack' ? 'Pack shot' : 'Photo'}</span>
-      <div className="ct-picker" role="radiogroup" aria-label={kind === 'pack' ? 'Pack shot' : 'Photo'}>
+      <span className="field-label">{PICK_LABELS[kind]}</span>
+      <div className="ct-picker" role="radiogroup" aria-label={PICK_LABELS[kind]}>
         <button type="button" role="radio" aria-checked={value == null} className="ct-pick ct-pick-none" onClick={() => onPick(null)}>
           None
         </button>

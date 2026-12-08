@@ -11,6 +11,7 @@ import { addAsset, createPost, getBrand, getPost, imageSize, saveBrand, setRende
 import { overrideReview, planContent, reviewPost, type ContentCaller, type ContentPart } from './content-ai.ts';
 import { publishPost, readiness, runDue, schedulePost, setConnection, type Graph } from './content-publish.ts';
 import { setOptIn } from './whatsapp.ts';
+import { directShot, geminiImages, imagesInfo, makeShot, openaiImages, saveImageSettings, type ImageService } from './content-images.ts';
 import { blankSlide, checkCopy, type PostInput } from '../shared/content.ts';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
@@ -260,8 +261,11 @@ describe('publishing', () => {
     const deps = { graph: null, publicUrl: 'https://crm.example', reviewRequired: true };
     assert.ok(readiness(db, p, deps).some((b) => /Run the brand check/.test(b)), 'no check yet');
 
+    addAsset(db, dir, PNG, { kind: 'pack', sku: 'FHB' });
     const checked = await reviewPost(db, caller, dir, p.id, NOW);
-    assert.equal(parts.filter((x) => x.type === 'image').length, 3, 'two slides and one example');
+    const imgs = parts.filter((x) => x.type === 'image');
+    assert.equal(imgs.length, 4, 'two slides, the real pack and one example');
+    assert.equal((imgs[2] as { mime?: string }).mime, 'image/png', 'the pack shot goes as PNG');
     assert.match((parts[0] as { text: string }).text, /Type rules:/);
     assert.equal(checked.review!.verdict, 'stop');
     assert.equal(checked.review!.issues[1].slide, null, 'a slide that does not exist becomes the whole post');
@@ -283,5 +287,56 @@ describe('publishing', () => {
     const p2 = readyPost(db, dir);
     const ok = await reviewPost(db, caller, dir, p2.id, NOW);
     assert.equal(ok.review!.verdict, 'ready');
+  });
+
+  test('pictures: Gemini and OpenAI requests, the next service when one is out of credit, daily limits', async () => {
+    const db = openDb(':memory:');
+    const dir = tmp();
+    const pack = addAsset(db, dir, PNG, { kind: 'pack', sku: 'FHB' });
+    const photo = addAsset(db, dir, JPG, { kind: 'photo', sku: 'FHB' });
+
+    // The direction: the pack shot goes first when the AI places the pack.
+    const d = await directShot(db, null, { brief: 'Strips on a banana leaf', mode: 'with_pack', format: 'post', sku: 'FHB' });
+    assert.deepEqual(d.refs, [pack.id, photo.id]);
+    assert.match(d.prompt, /exact pack/);
+    const scene = await directShot(db, null, { brief: 'x', mode: 'scene', format: 'story', sku: 'FHB' });
+    assert.deepEqual(scene.refs, [photo.id], 'a scene only takes style photos');
+
+    // Gemini request and response.
+    const sent: { url: string; body: any; headers: any }[] = [];
+    const gFetch = (async (url: string, init: RequestInit) => {
+      sent.push({ url, body: JSON.parse(init.body as string), headers: init.headers });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'here' }, { inlineData: { mimeType: 'image/png', data: PNG.toString('base64') } }] } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const g = await geminiImages('KEY', 'gemini-3.1-flash-image', gFetch)({ prompt: 'p', refs: [{ data: JPG, mime: 'image/jpeg' }], format: 'story' });
+    assert.equal(g.mime, 'image/png');
+    assert.ok(sent[0].url.endsWith('/models/gemini-3.1-flash-image:generateContent'));
+    assert.equal(sent[0].headers['x-goog-api-key'], 'KEY');
+    assert.equal(sent[0].body.generationConfig.imageConfig.aspectRatio, '9:16');
+    assert.equal(sent[0].body.contents[0].parts[0].inline_data.mime_type, 'image/jpeg');
+
+    // OpenAI: edits with reference images, sizes in multiples of 16.
+    const oFetch = (async (url: string, init: RequestInit) => {
+      sent.push({ url, body: JSON.parse(init.body as string), headers: init.headers });
+      return new Response(JSON.stringify({ data: [{ b64_json: JPG.toString('base64') }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    await openaiImages('SK', 'gpt-image-2.6-sunburst', oFetch)({ prompt: 'p', refs: [{ data: PNG, mime: 'image/png' }], format: 'post' });
+    const o = sent.at(-1)!;
+    assert.ok(o.url.endsWith('/v1/images/edits'));
+    assert.equal(o.body.size, '1088x1360');
+    assert.match(o.body.images[0].image_url, /^data:image[/]png;base64,/);
+
+    // Gemini out of credit: OpenAI makes it; the scene is stored as a scene.
+    const broke: ImageService = { id: 'gemini', model: 'g', gen: async () => { const { QuotaError } = await import('./content-images.ts'); throw new QuotaError('Gemini: RESOURCE_EXHAUSTED (429)'); } };
+    const okGen: ImageService = { id: 'openai', model: 'o', gen: async () => ({ data: JPG, mime: 'image/jpeg' }) };
+    const made = await makeShot(db, [broke, okGen], dir, { prompt: 'a long enough direction for the test', mode: 'scene', format: 'post', sku: 'FHB', refs: [photo.id] }, NOW);
+    assert.equal(made.provider, 'openai');
+    assert.equal(made.asset.kind, 'scene');
+    assert.equal(made.asset.source, 'ai');
+
+    // Daily limit reached: nothing left, and the message points at the free app.
+    saveImageSettings(db, { order: ['gemini', 'openai'], caps: { gemini: 0, openai: 1 } });
+    assert.equal(imagesInfo(db, [broke, okGen], NOW).providers.find((p) => p.id === 'openai')!.used_today, 1);
+    await assert.rejects(makeShot(db, [broke, okGen], dir, { prompt: 'a long enough direction for the test', mode: 'with_pack', format: 'post', sku: 'FHB', refs: [] }, NOW), /free Gemini or ChatGPT app/);
   });
 });

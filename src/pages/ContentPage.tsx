@@ -3,6 +3,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Download, ImagePlus, Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   ASSET_KIND_LABELS,
+  UPLOAD_KINDS,
+  type ImageProvider,
+  type ImageSettings,
+  type UploadKind,
   BRAND_COLOURS,
   CHANNELS,
   CHANNEL_LABELS,
@@ -16,6 +20,8 @@ import {
 } from '../../shared/content.ts';
 import {
   useAssets,
+  useImages,
+  useSaveImageSettings,
   useBrand,
   useContentStatus,
   useCreatePost,
@@ -307,7 +313,7 @@ function PlanModal({ onClose }: { onClose: () => void }) {
 // ---------- library ----------
 
 function Library() {
-  const [kind, setKind] = useState<'pack' | 'photo' | 'logo'>('pack');
+  const [kind, setKind] = useState<UploadKind>('pack');
   const { data: assets, isLoading } = useAssets(kind);
   const { data: products } = useProducts();
   const importStore = useImportStore();
@@ -319,7 +325,7 @@ function Library() {
     <div className="ct-library">
       <div className="toolbar ct-lib-bar">
         <div className="seg" role="group" aria-label="Kind">
-          {(['pack', 'photo', 'logo'] as const).map((k) => (
+          {UPLOAD_KINDS.map((k) => (
             <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
               {ASSET_KIND_LABELS[k]}
             </button>
@@ -418,6 +424,7 @@ function Settings() {
   return (
     <div className="ct-settings">
       <MetaCard />
+      <ImagesCard />
       <div className="card">
         <div className="card-header">
           <h2>WhatsApp</h2>
@@ -649,6 +656,63 @@ function Examples({ ids, onChange }: { ids: number[]; onChange: (ids: number[]) 
         <span className="subtle">No photos or finished posts yet. Import from the store in the Library first.</span>
       )}
       <span className="subtle">Pick your best posts and photos. The brand check compares each new post with the first four.</span>
+    </div>
+  );
+}
+
+/** The image services, in the order they're tried, with each day's limit. */
+function ImagesCard() {
+  const { data } = useImages();
+  const save = useSaveImageSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<ImageSettings | null>(null);
+  if (!data) return null;
+  const v = draft ?? data.settings;
+  const info = (id: ImageProvider) => data.providers.find((p) => p.id === id)!;
+  const move = (i: number, by: number) => {
+    const order = [...v.order];
+    [order[i], order[i + by]] = [order[i + by], order[i]];
+    setDraft({ ...v, order });
+  };
+  return (
+    <div className="card">
+      <div className="card-header">
+        <h2>Pictures with AI</h2>
+        <button className="btn btn-primary btn-sm" disabled={!draft || save.isPending} onClick={() => save.mutate(v, { onSuccess: () => (setDraft(null), toast('Saved')), onError: (e) => toast(e.message) })}>
+          Save
+        </button>
+      </div>
+      <div className="card-body ct-stack">
+        <p className="subtle">
+          Tried in this order. When one is out of credit or reaches its daily limit, the next is used. Each picture is paid to Google or OpenAI; the free Gemini and ChatGPT apps still work from the
+          same direction.
+        </p>
+        <ol className="ct-providers">
+          {v.order.map((id, i) => {
+            const p = info(id);
+            return (
+              <li key={id} className="ct-provider-row">
+                <span className="ct-provider-name">
+                  {p.label}
+                  <span className="subtle">{p.ready ? `${p.model}, ${p.used_today} today` : id === 'gemini' ? 'Set GEMINI_API_KEY on the server' : 'Set OPENAI_API_KEY on the server'}</span>
+                </span>
+                <label className="ct-cap">
+                  <span className="subtle">A day</span>
+                  <input className="input" type="number" min={0} max={100} value={v.caps[id]} onChange={(e) => setDraft({ ...v, caps: { ...v.caps, [id]: Number(e.target.value) } })} />
+                </label>
+                <span className="ct-slide-tools">
+                  <button type="button" className="icon-btn" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Try ${p.label} earlier`}>
+                    <ChevronLeft size={16} style={{ transform: 'rotate(90deg)' }} />
+                  </button>
+                  <button type="button" className="icon-btn" disabled={i === v.order.length - 1} onClick={() => move(i, 1)} aria-label={`Try ${p.label} later`}>
+                    <ChevronRight size={16} style={{ transform: 'rotate(90deg)' }} />
+                  </button>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
     </div>
   );
 }
