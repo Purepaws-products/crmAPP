@@ -54,7 +54,7 @@ import type {
   ZohoSyncResult,
 } from '../shared/orders.ts';
 import type { ShippingStatus, ShippingSyncResult } from '../shared/shipping.ts';
-import type { MarketingOverview, MetaAdsStatus } from '../shared/marketing.ts';
+import type { MarketingAnalysis, MarketingOverview, MarketingSettings, MetaAdsStatus } from '../shared/marketing.ts';
 import type {
   WaAudience,
   WaAutomation,
@@ -907,5 +907,30 @@ export function useSyncMetaAds() {
     mutationFn: () => request<MetaAdsStatus>('/marketing/meta/sync', { method: 'POST' }),
     onSuccess: (s) => qc.setQueryData(['marketing-status'], s),
     onSettled: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
+  });
+}
+
+export function useSaveMarketingSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (s: MarketingSettings) => request<MarketingSettings>('/marketing/settings', { method: 'PUT', body: JSON.stringify(s) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
+  });
+}
+
+export function useSetCampaignCoupon() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, code }: { id: string; code: string | null }) =>
+      request<{ ok: true }>(`/marketing/campaigns/${encodeURIComponent(id)}/coupon`, { method: 'PUT', body: JSON.stringify({ code }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
+  });
+}
+
+export function useWriteAdAnalysis() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (p: { from: string; to: string }) => request<MarketingAnalysis>('/marketing/analysis', { method: 'POST', body: JSON.stringify(p) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
   });
 }

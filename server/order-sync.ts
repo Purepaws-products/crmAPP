@@ -3,7 +3,7 @@
 //    tracking added by the Shipment Tracker plugin) and moves them along when the store moves them.
 //  - processWooOutbox: sends the app's changes back (shipped / completed / processing / cancelled).
 //    Needs a Read/Write API key; with a read-only key the changes wait and the screen says so.
-import { saveAttribution } from './attribution.ts';
+import { saveAttribution, saveCoupons } from './attribution.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { getItemBySku } from './inventory.ts';
 import {
@@ -53,6 +53,7 @@ export interface WooOrderFull {
   shipping?: WooAddr;
   line_items?: { sku?: string; name?: string; quantity?: number; price?: number | string; total?: string }[];
   meta_data?: { key: string; value: unknown }[];
+  coupon_lines?: { code?: string }[];
 }
 
 const HISTORY_DAYS = 14;
@@ -251,6 +252,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
             }),
           });
           saveAttribution(db, id, o.meta_data);
+          saveCoupons(db, id, o.coupon_lines);
           changed++;
           if (history) {
             logEvent(db, id, 'imported', `Imported from the store as history (${o.status})`, 'woocommerce');
@@ -274,6 +276,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
         }
         if (cur.lead_id == null && leadId) db.prepare('UPDATE orders SET lead_id = ? WHERE id = ?').run(leadId, cur.id);
         saveAttribution(db, cur.id, o.meta_data);
+        saveCoupons(db, cur.id, o.coupon_lines);
         if (syncPayment(db, cur, pay, now)) changed++;
         if (cur.history_only) return;
         if (cur.stage === 'new' && (target === 'shipped' || target === 'delivered')) {

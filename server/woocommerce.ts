@@ -10,6 +10,7 @@ import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { addActivity } from './repository.ts';
 import { CLOSED_STAGES, type Stage, type StoreSyncStatus } from '../shared/domain.ts';
 import { importWooOrders, type WooOrderFull } from './order-sync.ts';
+import { syncCoupons } from './store-coupons.ts';
 
 const SOURCE = 'woocommerce';
 const PAID_STATUSES = new Set(['processing', 'completed']);
@@ -269,6 +270,8 @@ export async function runSync(db: Db, cfg: WooConfig, fetcher: Fetcher = httpFet
     const r = await syncWooCommerce(db, fetcher, cfg.defaultOwner);
     const message = `Synced ${r.customers} customers and ${r.orders} orders.`;
     setSetting(db, 'woo_last_sync', JSON.stringify({ at, ok: true, message, ...r }));
+    // Discount codes for the Ads page. A key without coupon access shouldn't fail the store sync.
+    await syncCoupons(db, fetcher).catch((err) => console.error('Store coupons sync failed:', err instanceof Error ? err.message : err));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('WooCommerce sync failed:', message);

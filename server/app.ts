@@ -37,6 +37,7 @@ import { whatsappRouter } from './whatsapp-routes.ts';
 import { marketingRouter } from './marketing-routes.ts';
 import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet } from './meta-ads.ts';
+import type { AnalysisCaller } from './marketing-analysis.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -160,6 +161,8 @@ export interface AppOptions {
   /** Test hooks for the Meta ads connection. */
   metaGet?: MetaGet;
   metaEnv?: NodeJS.ProcessEnv;
+  /** Test hook: replaces the call to Claude for written ad analysis. */
+  analysisCaller?: AnalysisCaller;
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -393,7 +396,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
 
   api.use('/erp', erpRouter(db, opts.dbFile ?? null, uploadsDir));
   api.use('/accounts', accountsRouter(db, uploadsDir));
-  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv }));
+  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv, analysisCaller: opts.analysisCaller }));
 
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');

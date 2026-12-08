@@ -50,6 +50,84 @@ export interface AdRow extends AdMetrics {
   headline: string | null;
   body: string | null;
   children: AdRow[];
+  /** The ad's link carries our URL tags, so its store orders can be counted (any child, for a campaign). */
+  tracked: boolean;
+  /** Campaigns only: the discount code given to it, and the orders that used it. */
+  coupon_code: string | null;
+  coupon_orders: number;
+  /** Last day it spent anything (any period). */
+  last_spend: string | null;
+  verdict: AdVerdict | null;
+}
+
+/** Keep, test or drop: judged on store orders against the cost-per-order goal. */
+export const VERDICTS = ['winner', 'keep', 'testing', 'drop', 'untracked'] as const;
+export type Verdict = (typeof VERDICTS)[number];
+export const VERDICT_LABELS: Record<Verdict, string> = {
+  winner: 'Winner',
+  keep: 'Keep',
+  testing: 'Too early',
+  drop: 'Drop',
+  untracked: 'Not tracked',
+};
+
+export interface AdVerdict {
+  verdict: Verdict;
+  /** One line in plain words: why. */
+  reason: string;
+  cost_per_order: number | null;
+}
+
+/** The owner's numbers for judging ads. */
+export interface MarketingSettings {
+  /** The most to pay in ads for one order (the goal). */
+  target_cpa: number;
+  /** Making the product, as a share of its price (120 of 300 = 40). */
+  product_cost_pct: number;
+  /** Shipping, packing and payment fees paid per order, in rupees. */
+  order_costs: number;
+}
+
+export const DEFAULT_MARKETING_SETTINGS: MarketingSettings = { target_cpa: 40, product_cost_pct: 40, order_costs: 0 };
+
+/** What an order is worth, from the last 90 days of sales. */
+export interface OrderEconomics extends MarketingSettings {
+  orders_90d: number;
+  /** Average order value. */
+  aov: number | null;
+  /** What's left of an average order after product and order costs: the most an ad can cost and still break even. */
+  break_even_cpa: number | null;
+}
+
+export interface AdAlert {
+  ad_id: string;
+  name: string;
+  campaign: string;
+  kind: 'no_orders' | 'cost_jump';
+  message: string;
+}
+
+export interface StoreCoupon {
+  code: string;
+  amount: number;
+  discount_type: string | null;
+  free_shipping: boolean;
+  usage_count: number;
+  usage_limit: number | null;
+  expires: string | null;
+  description: string | null;
+  status: string | null;
+  active: boolean;
+  /** e.g. "20% off + free shipping" */
+  label: string;
+}
+
+/** Claude's written read of the ads, saved until it is asked again. */
+export interface MarketingAnalysis {
+  at: string;
+  from: string;
+  to: string;
+  text: string;
 }
 
 export interface MarketingDay {
@@ -125,6 +203,12 @@ export interface MarketingOverview {
   /** All-time, from the store's full order history (independent of the period picked). */
   bursts: AdBurst[];
   with_without: SalesWithAndWithoutAds | null;
+  economics: OrderEconomics;
+  alerts: AdAlert[];
+  coupons: StoreCoupon[];
+  analysis: MarketingAnalysis | null;
+  /** The server has a Claude API key for written analysis. */
+  analysis_ready: boolean;
 }
 
 /** URL parameters to paste into every Meta ad, so each store order can be traced back to its ad. */

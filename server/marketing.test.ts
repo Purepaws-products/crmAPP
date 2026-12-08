@@ -7,9 +7,11 @@ import { createApp } from './app.ts';
 import { readAttribution } from './attribution.ts';
 import { importWooOrders, type WooOrderFull } from './order-sync.ts';
 import { metaAdsConfigFromEnv, pickAction, syncMetaAds, type MetaGet } from './meta-ads.ts';
-import { adBursts, marketingOverview } from './marketing.ts';
+import { adAlerts, adBursts, judge, marketingOverview, orderEconomics, saveMarketingSettings, setCampaignCoupon } from './marketing.ts';
+import { analysisPrompt } from './marketing-analysis.ts';
+import { syncCoupons } from './store-coupons.ts';
 import { metaAdsStatus } from './meta-ads.ts';
-import type { MarketingOverview } from '../shared/marketing.ts';
+import type { MarketingAnalysis, MarketingOverview, OrderEconomics } from '../shared/marketing.ts';
 
 const attr = (o: Record<string, string>) => Object.entries(o).map(([k, value]) => ({ key: `_wc_order_attribution_${k}`, value }));
 
@@ -43,7 +45,7 @@ function fakeMeta(insights: Record<string, unknown>[]): { get: MetaGet; calls: s
     if (path.startsWith('act_1/ads'))
       return {
         data: [
-          { id: 'a1', name: 'Smoky video', adset_id: 's1', campaign_id: 'c1', effective_status: 'ACTIVE', creative: { thumbnail_url: 'https://scontent.example/a1.jpg', body: 'Real smoked beef' } },
+          { id: 'a1', name: 'Smoky video', adset_id: 's1', campaign_id: 'c1', effective_status: 'ACTIVE', creative: { thumbnail_url: 'https://scontent.example/a1.jpg', body: 'Real smoked beef', url_tags: 'utm_source=meta&utm_content={{ad.id}}' } },
           { id: 'a2', name: 'Static pack shot', adset_id: 's1', campaign_id: 'c1', effective_status: 'PAUSED', creative: {} },
         ],
       };
@@ -139,6 +141,32 @@ describe('Meta ads', () => {
     assert.equal(o.website_orders, 5);
     assert.equal(o.attributed_orders, 4);
     assert.deepEqual(o.channels.find((c) => c.channel === 'direct'), { channel: 'direct', orders: 1, revenue: 250 });
+
+    // Verdicts: a1 carries the URL tags, a2 doesn't.
+    const ads = camp.children[0].children;
+    assert.equal(ads.find((a) => a.id === 'a1')!.tracked, true);
+    assert.equal(ads.find((a) => a.id === 'a2')!.verdict?.verdict, 'untracked');
+    assert.ok(camp.tracked, 'a campaign with a tracked ad is tracked');
+    assert.ok(camp.verdict);
+
+    // A campaign's own discount code: orders using it count once, even without URL tags.
+    setCampaignCoupon(db, 'c1', 'KJC20');
+    importWooOrders(
+      db,
+      [
+        order([], { total: '400', coupon_lines: [{ code: 'KJC20' }] }),
+        order(attr({ source_type: 'utm', utm_source: 'meta', utm_medium: 'paid', utm_content: 'a1' }), { total: '350', coupon_lines: [{ code: 'kjc20' }] }),
+        order(attr({ source_type: 'utm', utm_source: 'meta', utm_medium: 'paid', utm_campaign: 'nothing' }), { total: '200', coupon_lines: [{ code: 'KJC20' }] }),
+      ],
+      NOW,
+    );
+    const o2 = marketingOverview(db, '2026-11-06', '2026-12-05', metaAdsStatus(db, cfg, []));
+    const camp2 = o2.campaigns.find((c) => c.id === 'c1')!;
+    assert.equal(camp2.coupon_code, 'kjc20');
+    assert.equal(camp2.coupon_orders, 3);
+    assert.equal(camp2.store_orders, 2 + 3, 'two from tags before, one tagged with the code, two only by the code');
+    assert.equal(o2.totals.store_orders, 3 + 3, 'the untagged code order joins the totals');
+    assert.equal(o2.unmatched_meta_orders, 1, 'an unmatched ad order with the code now has its campaign');
   });
 });
 
@@ -202,5 +230,123 @@ describe('marketing API', () => {
     const st = (await (await fetch(`${offBase}/status`)).json()) as { connected: boolean; missing: string[] };
     assert.deepEqual(st, { ...st, connected: false, missing: ['META_ADS_TOKEN', 'META_AD_ACCOUNT_ID'] });
     assert.equal((await fetch(`${offBase}/meta/sync`, { method: 'POST' })).status, 400);
+  });
+});
+
+const econ = (over: Partial<OrderEconomics> = {}): OrderEconomics => ({ target_cpa: 40, product_cost_pct: 40, order_costs: 60, orders_90d: 10, aov: 300, break_even_cpa: 120, ...over });
+
+describe('ad verdicts', () => {
+  const row = (spend: number, store_orders: number, more: { add_to_cart?: number; tracked?: boolean; coupon_code?: string | null } = {}) => ({
+    spend,
+    store_orders,
+    add_to_cart: more.add_to_cart ?? 0,
+    tracked: more.tracked ?? true,
+    coupon_code: more.coupon_code ?? null,
+  });
+
+  test('judges cost per store order against the goal and break-even', () => {
+    assert.equal(judge(row(0, 0), econ()), null, 'nothing spent');
+    assert.equal(judge(row(80, 2), econ())!.verdict, 'winner', '₹40 an order');
+    assert.equal(judge(row(200, 2), econ())!.verdict, 'keep', '₹100 an order: above goal, under break-even');
+    assert.equal(judge(row(200, 1), econ())!.verdict, 'testing', '₹200 an order but only ₹200 spent');
+    assert.equal(judge(row(300, 1), econ())!.verdict, 'drop', '₹300 an order after twice break-even');
+    assert.equal(judge(row(100, 0), econ())!.verdict, 'testing', 'under what one order is worth');
+    assert.equal(judge(row(150, 0, { add_to_cart: 3 }), econ())!.verdict, 'testing', 'carts give it more room');
+    assert.equal(judge(row(150, 0), econ())!.verdict, 'drop');
+    assert.equal(judge(row(500, 0, { tracked: false }), econ())!.verdict, 'untracked');
+    assert.equal(judge(row(500, 0, { tracked: false, coupon_code: 'x' }), econ())!.verdict, 'drop', 'a code tracks it');
+    assert.match(judge(row(80, 2), econ())!.reason, /₹40 per order \(2 orders\)/);
+  });
+
+  test('works out the average order and break-even from website sales', () => {
+    const db = openDb(':memory:');
+    db.prepare("INSERT INTO settings (key, value) VALUES ('orders_go_live', '2026-01-01T00:00:00.000Z')").run();
+    importWooOrders(db, [order([], { total: '300', date_created_gmt: '2026-11-20T08:00:00' }), order([], { total: '500', date_created_gmt: '2026-11-21T08:00:00' }), order([], { total: '900', date_created_gmt: '2026-05-01T08:00:00' })], NOW);
+    saveMarketingSettings(db, { target_cpa: 35, product_cost_pct: 40, order_costs: 50 });
+    const e = orderEconomics(db, '2026-12-05');
+    assert.deepEqual(e, { target_cpa: 35, product_cost_pct: 40, order_costs: 50, orders_90d: 2, aov: 400, break_even_cpa: 190 });
+  });
+
+  test('flags running ads that spend without orders', async () => {
+    const db = openDb(':memory:');
+    const recent = [
+      { ad_id: 'a1', ad_name: 'Smoky video', adset_id: 's1', campaign_id: 'c1', date_start: '2026-12-02', spend: '400', impressions: '10000', inline_link_clicks: '100' },
+      { ad_id: 'a2', ad_name: 'Static pack shot', adset_id: 's1', campaign_id: 'c1', date_start: '2026-12-02', spend: '400', impressions: '10000', inline_link_clicks: '100' },
+    ];
+    await syncMetaAds(db, cfg, fakeMeta(recent).get, NOW);
+    const alerts = adAlerts(db, econ(), '2026-12-05');
+    assert.deepEqual(alerts.map((a) => [a.ad_id, a.kind]), [['a1', 'no_orders']], 'a2 is paused and a1 is the tracked one');
+  });
+
+  test('gives Claude the figures in plain text', async () => {
+    const db = openDb(':memory:');
+    await syncMetaAds(db, cfg, fakeMeta(INSIGHTS).get, NOW);
+    const p = analysisPrompt(marketingOverview(db, '2026-11-06', '2026-12-05', metaAdsStatus(db, cfg, [])));
+    assert.match(p, /Period: 2026-11-06 to 2026-12-05/);
+    assert.match(p, /campaign "Beef jerky – sales"/);
+    assert.match(p, /ad "Smoky video".*verdict: drop/);
+  });
+});
+
+describe('store coupons', () => {
+  test('reads the codes and labels the offers', async () => {
+    const db = openDb(':memory:');
+    const fetcher = async () => ({
+      items: [
+        { code: 'KJC20', amount: '20.00', discount_type: 'percent', usage_count: 7, status: 'publish', date_expires_gmt: null },
+        { code: 'FREESHIP', amount: '0', discount_type: 'fixed_cart', free_shipping: true, usage_count: 1, status: 'publish', date_expires_gmt: '2026-01-01T00:00:00' },
+      ],
+      totalPages: 1,
+    });
+    assert.equal(await syncCoupons(db, fetcher), 2);
+    const o = marketingOverview(db, '2026-11-06', '2026-12-05', metaAdsStatus(db, null, []), { today: '2026-12-05' });
+    assert.deepEqual(
+      o.coupons.map((c) => [c.code, c.label, c.active]),
+      [['kjc20', '20% off', true], ['freeship', 'free shipping', false]],
+    );
+  });
+});
+
+describe('marketing settings, codes and analysis API', () => {
+  const servers: Server[] = [];
+  after(() => servers.forEach((s) => s.close()));
+
+  test('saves the goal, gives campaigns codes and writes the analysis', async () => {
+    const db = openDb(':memory:');
+    const prompts: string[] = [];
+    const server = createApp(db, {
+      requirePasswordForSync: false,
+      metaGet: fakeMeta(INSIGHTS).get,
+      metaEnv: { META_ADS_TOKEN: 't', META_AD_ACCOUNT_ID: '1' },
+      analysisCaller: async (_system, user) => (prompts.push(user), '## In short\nKeep the smoky video.'),
+    }).listen(0);
+    servers.push(server);
+    await new Promise((r) => server.once('listening', r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/marketing`;
+    const json = { 'content-type': 'application/json' };
+    await fetch(`${base}/meta/sync`, { method: 'POST' });
+
+    const put = await fetch(`${base}/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ target_cpa: 35, product_cost_pct: 40, order_costs: 60 }) });
+    assert.equal(put.status, 200);
+    assert.equal(((await (await fetch(`${base}/settings`)).json()) as { target_cpa: number }).target_cpa, 35);
+    assert.equal((await fetch(`${base}/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ target_cpa: 0, product_cost_pct: 40, order_costs: 0 }) })).status, 400);
+
+    assert.equal((await fetch(`${base}/campaigns/c1/coupon`, { method: 'PUT', headers: json, body: JSON.stringify({ code: 'KJC20' }) })).status, 200);
+    assert.equal((await fetch(`${base}/campaigns/c9/coupon`, { method: 'PUT', headers: json, body: JSON.stringify({ code: 'kjc20' }) })).status, 409, 'one code per campaign');
+    assert.equal((await fetch(`${base}/campaigns/nope/coupon`, { method: 'PUT', headers: json, body: JSON.stringify({ code: 'x' }) })).status, 404);
+
+    const a = (await (await fetch(`${base}/analysis`, { method: 'POST', headers: json, body: JSON.stringify({ from: '2025-10-01', to: '2026-12-05' }) })).json()) as MarketingAnalysis;
+    assert.equal(a.text, '## In short\nKeep the smoky video.');
+    assert.match(prompts[0], /goal ₹35 per order/);
+    const o = (await (await fetch(`${base}/overview?from=2025-10-01&to=2026-12-05`)).json()) as MarketingOverview;
+    assert.equal(o.analysis?.text, a.text, 'saved for next time');
+    assert.equal(o.analysis_ready, true);
+    assert.equal(o.campaigns.find((c) => c.id === 'c1')!.coupon_code, 'kjc20');
+
+    const off = createApp(openDb(':memory:'), { metaEnv: {} }).listen(0);
+    servers.push(off);
+    await new Promise((r) => off.once('listening', r));
+    const offBase = `http://127.0.0.1:${(off.address() as AddressInfo).port}/api/marketing`;
+    assert.equal((await fetch(`${offBase}/analysis`, { method: 'POST', headers: json, body: JSON.stringify({ from: '2026-12-01', to: '2026-12-05' }) })).status, 400, 'no Claude key');
   });
 });

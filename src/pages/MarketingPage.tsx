@@ -6,6 +6,7 @@ import { useMarketingOverview, useMarketingStatus, useSyncMetaAds } from '../api
 import { fmtCompactCurrency, fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { useToast } from '../components/Toast.tsx';
+import { AdAlerts, AdAnalysis, CampaignCode, DiscountCodes, OrderWorth, VerdictBadge } from './MarketingInsights.tsx';
 
 const ACCENT = '#b9121b'; // store sales
 const INK = '#3f3f3f'; // ad spend
@@ -125,6 +126,7 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
 
   return (
     <>
+      <AdAlerts data={data} />
       <section className="hero" aria-label="Ads summary">
         <div className="hero-label">Store sales from Meta ads, {period}</div>
         <div className="hero-value num">{fmtCurrency(t.store_revenue)}</div>
@@ -213,8 +215,11 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
         </div>
       </div>
 
+      <AdAnalysis data={data} />
       <TrackingHint data={data} />
-      <Campaigns rows={data.campaigns} />
+      <Campaigns rows={data.campaigns} data={data} />
+      <OrderWorth e={data.economics} />
+      <DiscountCodes data={data} />
       <PastBursts data={data} />
     </>
   );
@@ -313,7 +318,7 @@ function TrackingHint({ data }: { data: MarketingOverview }) {
   );
 }
 
-function Campaigns({ rows }: { rows: AdRow[] }) {
+function Campaigns({ rows, data }: { rows: AdRow[]; data: MarketingOverview }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setOpen((cur) => {
@@ -341,10 +346,13 @@ function Campaigns({ rows }: { rows: AdRow[] }) {
                   {r.level === 'campaign' ? 'Campaign' : r.level === 'adset' ? 'Ad set' : 'Ad'}
                   {r.status && ` · ${STATUS[r.status] ?? r.status.toLowerCase().replace(/_/g, ' ')}`}
                   {r.daily_budget != null && ` · ${fmtCurrency(r.daily_budget)}/day`}
+                  {r.level === 'campaign' && <> · <CampaignCode row={r} data={data} /></>}
                 </span>
+                {r.verdict && <span className="cell-secondary verdict-reason">{r.verdict.reason}</span>}
               </span>
             </div>
           </td>
+          <td><VerdictBadge v={r.verdict} /></td>
           <Cells m={r} />
         </tr>
         {isOpen && r.children.map((c) => render(c, depth + 1))}
@@ -356,13 +364,14 @@ function Campaigns({ rows }: { rows: AdRow[] }) {
     <div className="card">
       <div className="card-header">
         <h2>Campaigns</h2>
-        <span className="subtle hide-sm">Open a campaign to see its ad sets and ads</span>
+        <span className="subtle hide-sm">Judged on store orders against your {fmtCurrency(data.economics.target_cpa)} goal. Open a campaign to see its ads</span>
       </div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
               <th>Name</th>
+              <th>Verdict</th>
               <th className="right">Spend</th>
               <th className="right">Store orders</th>
               <th className="right">Store sales</th>
@@ -373,7 +382,7 @@ function Campaigns({ rows }: { rows: AdRow[] }) {
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 && <tr><td colSpan={8} className="subtle">No ads ran in this period</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={9} className="subtle">No ads ran in this period</td></tr>}
             {rows.map((r) => render(r, 0))}
           </tbody>
         </table>

@@ -1020,3 +1020,32 @@ table.batch-lines .select { min-width: 180px; }
 .ad-name > span:last-child { display: flex; flex-direction: column; min-width: 0; }
 .ad-thumb { width: 40px; height: 40px; border-radius: var(--r-tag); object-fit: cover; flex: none; background: var(--raised); }
 .table tr.row-selected td { background: var(--raised); }
+
+/* Ads page, step 2 */
+.badge.verdict-winner { background: var(--good-wash); color: var(--good); }
+.badge.verdict-keep { background: var(--raised); color: var(--ink); }
+.badge.verdict-testing { background: transparent; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.badge.verdict-drop { background: var(--red-wash); color: var(--red); }
+.badge.verdict-untracked { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.verdict-reason { display: block; max-width: 520px; white-space: normal; }
+.alert-list { list-style: none; margin: 0; padding: 0 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+.alert-list li { display: flex; flex-direction: column; gap: 2px; padding-top: 12px; border-top: 1px solid var(--line); }
+.alert-list li:first-child { border-top: none; padding-top: 0; }
+.worth { display: flex; flex-direction: column; gap: 20px; }
+.worth-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.worth-figures div { display: flex; flex-direction: column; gap: 2px; }
+.worth-figures dt { font-size: 13px; color: var(--ink-2); }
+.worth-figures dd { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; }
+.worth-figures .subtle { font-size: 12px; line-height: 16px; }
+.worth-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 16px; align-items: end; }
+.worth-form .field span { font-size: 13px; line-height: 16px; font-weight: 500; color: var(--ink-2); }
+.select-sm { height: 28px; font-size: 13px; padding-top: 0; padding-bottom: 0; }
+.prose-analysis { display: flex; flex-direction: column; gap: 8px; max-width: 72ch; line-height: 24px; }
+.prose-analysis h3 { margin: 12px 0 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.prose-analysis h3:first-child { margin-top: 0; }
+.prose-analysis p, .prose-analysis ul, .prose-analysis ol { margin: 0; }
+.prose-analysis ul, .prose-analysis ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 760px) {
+  .worth-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .worth-form { grid-template-columns: 1fr; }
+}

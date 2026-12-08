@@ -1,6 +1,26 @@
-// Marketing overview: ad spend and results next to the store orders the ads actually brought in.
-import type { Db } from './db.ts';
-import { ORDER_CHANNELS, type AdBurst, type AdLevel, type AdMetrics, type SalesWithAndWithoutAds, type AdRow, type ChannelShare, type MarketingDay, type MarketingOverview, type MetaAdsStatus, type OrderAttrChannel } from '../shared/marketing.ts';
+// Marketing overview: ad spend and results next to the store orders the ads actually brought in,
+// with a keep / test / drop verdict for every campaign, ad set and ad.
+import { getSetting, setSetting, type Db } from './db.ts';
+import { listCoupons } from './store-coupons.ts';
+import {
+  DEFAULT_MARKETING_SETTINGS,
+  ORDER_CHANNELS,
+  type AdAlert,
+  type AdBurst,
+  type AdLevel,
+  type AdMetrics,
+  type AdRow,
+  type AdVerdict,
+  type ChannelShare,
+  type MarketingAnalysis,
+  type MarketingDay,
+  type MarketingOverview,
+  type MarketingSettings,
+  type MetaAdsStatus,
+  type OrderAttrChannel,
+  type OrderEconomics,
+  type SalesWithAndWithoutAds,
+} from '../shared/marketing.ts';
 
 /** Orders that count as sales: paid, cash on delivery or on credit, and not cancelled. */
 const SOLD = "o.payment_status IN ('paid', 'cod', 'credit') AND o.stage != 'cancelled'";
@@ -26,6 +46,9 @@ function add(into: AdMetrics, m: Partial<AdMetrics>) {
   for (const k of METRICS) into[k] += Number(m[k]) || 0;
 }
 
+/** Our URL tags (META_URL_TAGS) on the ad's link: its store orders can be tied back to it. */
+const TAGGED = /utm_(content|campaign|term)=/i;
+
 interface ObjectRow {
   id: string;
   level: AdLevel;
@@ -38,17 +61,118 @@ interface ObjectRow {
   thumbnail_url: string | null;
   headline: string | null;
   body: string | null;
+  url_tags: string | null;
+  link_url: string | null;
 }
 
-export function marketingOverview(db: Db, from: string, to: string, meta: MetaAdsStatus): MarketingOverview {
+// ---------- settings and what an order is worth ----------
+
+export function marketingSettings(db: Db): MarketingSettings {
+  try {
+    return { ...DEFAULT_MARKETING_SETTINGS, ...JSON.parse(getSetting(db, 'marketing_settings') || '{}') };
+  } catch {
+    return { ...DEFAULT_MARKETING_SETTINGS };
+  }
+}
+
+export function saveMarketingSettings(db: Db, s: MarketingSettings) {
+  setSetting(db, 'marketing_settings', JSON.stringify(s));
+}
+
+const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const indiaToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+
+/** Average order value over the last 90 days (website orders; all orders when there are none), and break-even. */
+export function orderEconomics(db: Db, today = indiaToday()): OrderEconomics {
+  const s = marketingSettings(db);
+  const q = (where: string) =>
+    db.prepare(`SELECT COUNT(*) n, AVG(o.total) aov FROM orders o WHERE ${SOLD} AND o.total > 0 AND ${where} AND ${ORDER_DATE} BETWEEN ? AND ?`).get(shift(today, -89), today) as {
+      n: number;
+      aov: number | null;
+    };
+  let r = q("o.channel = 'website'");
+  if (!r.n) r = q('1 = 1');
+  const aov = r.n ? Math.round(r.aov! * 100) / 100 : null;
+  const breakEven = aov == null ? null : Math.max(0, Math.round((aov * (1 - s.product_cost_pct / 100) - s.order_costs) * 100) / 100);
+  return { ...s, orders_90d: r.n, aov, break_even_cpa: breakEven };
+}
+
+// ---------- verdicts ----------
+
+const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+/**
+ * Keep, test or drop, from store orders (UTM-matched, plus the campaign's own discount code):
+ *  - orders at or under the goal cost: Winner; under break-even: Keep; well past break-even: Drop.
+ *  - no orders: too early until it has spent what one order is worth (break-even), then Drop,
+ *    with extra room when people are adding to cart.
+ *  - an ad without our URL tags (and no code) can't be judged on orders: Not tracked.
+ */
+export function judge(row: Pick<AdRow, 'spend' | 'store_orders' | 'add_to_cart' | 'tracked' | 'coupon_code'>, e: OrderEconomics): AdVerdict | null {
+  if (row.spend < 1) return null;
+  const goal = e.target_cpa;
+  // One order is worth at most break-even; without sales data, allow three times the goal.
+  const limit = Math.max(goal, e.break_even_cpa ?? goal * 3);
+  if (row.store_orders > 0) {
+    const cpo = row.spend / row.store_orders;
+    const per = `${rupees(cpo)} per order (${row.store_orders} order${row.store_orders === 1 ? '' : 's'})`;
+    if (cpo <= goal) return { verdict: 'winner', reason: `${per}, within your ${rupees(goal)} goal.`, cost_per_order: cpo };
+    if (cpo <= limit) return { verdict: 'keep', reason: `${per}: above the ${rupees(goal)} goal but still profitable (break-even ${rupees(limit)}).`, cost_per_order: cpo };
+    if (row.spend >= 2 * limit) return { verdict: 'drop', reason: `${per}: more than the ${rupees(limit)} an order leaves you.`, cost_per_order: cpo };
+    return { verdict: 'testing', reason: `${per} so far, above break-even. Decide after ${rupees(2 * limit)} spent.`, cost_per_order: cpo };
+  }
+  if (!row.tracked && !row.coupon_code)
+    return { verdict: 'untracked', reason: "Its link has no tracking tags, so store orders can't be tied to it. See \"Did past ads move sales?\".", cost_per_order: null };
+  if (row.spend < limit) return { verdict: 'testing', reason: `${rupees(row.spend)} spent, no orders yet. Judge it after ${rupees(limit)}.`, cost_per_order: null };
+  if (row.add_to_cart > 0 && row.spend < 2 * limit)
+    return { verdict: 'testing', reason: `${rupees(row.spend)} spent and ${Math.round(row.add_to_cart)} add-to-cart, but no orders yet. Judge it after ${rupees(2 * limit)}.`, cost_per_order: null };
+  return { verdict: 'drop', reason: `${rupees(row.spend)} spent with no orders: more than one order is worth (${rupees(limit)}).`, cost_per_order: null };
+}
+
+// ---------- the campaign tree for a period ----------
+
+interface Built {
+  rows: Map<string, AdRow>;
+  objects: ObjectRow[];
+  campaigns: AdRow[];
+  totals: AdMetrics;
+  storeByDay: Map<string, { revenue: number; orders: number }>;
+  unmatched: number;
+  unmatchedRevenue: number;
+}
+
+function build(db: Db, from: string, to: string): Built {
   const objects = db
-    .prepare("SELECT id, level, parent_id, campaign_id, name, status, objective, daily_budget, thumbnail_url, headline, body FROM ad_objects WHERE platform = 'meta'")
+    .prepare("SELECT id, level, parent_id, campaign_id, name, status, objective, daily_budget, thumbnail_url, headline, body, url_tags, link_url FROM ad_objects WHERE platform = 'meta'")
     .all() as unknown as ObjectRow[];
   const byId = new Map(objects.map((o) => [o.id, o]));
+  const coupons = new Map(
+    (db.prepare("SELECT campaign_id, code FROM ad_coupons WHERE platform = 'meta'").all() as { campaign_id: string; code: string }[]).map((c) => [c.campaign_id, c.code]),
+  );
+  const lastSpend = new Map(
+    (db.prepare("SELECT ad_id, MAX(date) d FROM ad_daily WHERE platform = 'meta' AND spend > 0 GROUP BY ad_id").all() as { ad_id: string; d: string }[]).map((r) => [r.ad_id, r.d]),
+  );
   const rows = new Map<string, AdRow>(
     objects.map((o) => [
       o.id,
-      { ...zero(), id: o.id, level: o.level, name: o.name, status: o.status, daily_budget: o.daily_budget, objective: o.objective, thumbnail_url: o.thumbnail_url, headline: o.headline, body: o.body, children: [] },
+      {
+        ...zero(),
+        id: o.id,
+        level: o.level,
+        name: o.name,
+        status: o.status,
+        daily_budget: o.daily_budget,
+        objective: o.objective,
+        thumbnail_url: o.thumbnail_url,
+        headline: o.headline,
+        body: o.body,
+        children: [],
+        tracked: o.level === 'ad' && (TAGGED.test(o.url_tags ?? '') || TAGGED.test(o.link_url ?? '')),
+        coupon_code: o.level === 'campaign' ? (coupons.get(o.id) ?? null) : null,
+        coupon_orders: 0,
+        last_spend: null,
+        verdict: null,
+      },
     ]),
   );
 
@@ -58,6 +182,11 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
     for (let cur = byId.get(id), n = 0; cur && n < 3; cur = cur.parent_id ? byId.get(cur.parent_id) : undefined, n++) out.push(rows.get(cur.id)!);
     return out;
   };
+  for (const [adId, d] of lastSpend)
+    for (const r of chain(adId)) {
+      if (!r.last_spend || d > r.last_spend) r.last_spend = d;
+      if (rows.get(adId)?.tracked) r.tracked = true;
+    }
 
   const totals = zero();
   const perAd = db
@@ -76,16 +205,20 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
   // Store orders from Meta ads, matched by their UTM tags: ad id, else ad set id, else campaign id or name.
   const campaignByName = new Map(objects.filter((o) => o.level === 'campaign').map((o) => [o.name.trim().toLowerCase(), o.id]));
   const metaOrders = db
-    .prepare(`SELECT o.total, o.attr_campaign, o.attr_term, o.attr_content, ${ORDER_DATE} AS day FROM orders o WHERE o.attr_channel = 'meta_ads' AND ${SOLD} AND ${ORDER_DATE} BETWEEN ? AND ?`)
-    .all(from, to) as { total: number; attr_campaign: string | null; attr_term: string | null; attr_content: string | null; day: string }[];
+    .prepare(`SELECT o.id, o.total, o.attr_campaign, o.attr_term, o.attr_content, ${ORDER_DATE} AS day FROM orders o WHERE o.attr_channel = 'meta_ads' AND ${SOLD} AND ${ORDER_DATE} BETWEEN ? AND ?`)
+    .all(from, to) as { id: number; total: number; attr_campaign: string | null; attr_term: string | null; attr_content: string | null; day: string }[];
   let unmatched = 0;
   let unmatchedRevenue = 0;
   const storeByDay = new Map<string, { revenue: number; orders: number }>();
-  for (const o of metaOrders) {
-    const d = storeByDay.get(o.day) ?? { revenue: 0, orders: 0 };
-    d.revenue += o.total;
+  const countDay = (day: string, total: number) => {
+    const d = storeByDay.get(day) ?? { revenue: 0, orders: 0 };
+    d.revenue += total;
     d.orders++;
-    storeByDay.set(o.day, d);
+    storeByDay.set(day, d);
+  };
+  const campaignOf = new Map<number, string | null>();
+  for (const o of metaOrders) {
+    countDay(o.day, o.total);
     add(totals, { store_orders: 1, store_revenue: o.total });
     const key =
       [o.attr_content, o.attr_term, o.attr_campaign].find((k) => k && byId.has(k)) ??
@@ -93,9 +226,38 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
     if (!key) {
       unmatched++;
       unmatchedRevenue += o.total;
+      campaignOf.set(o.id, null);
       continue;
     }
-    for (const row of chain(key)) add(row, { store_orders: 1, store_revenue: o.total });
+    const path = chain(key);
+    for (const row of path) add(row, { store_orders: 1, store_revenue: o.total });
+    campaignOf.set(o.id, path[path.length - 1]?.id ?? null);
+  }
+
+  // Orders that used a campaign's own discount code count for that campaign too (once).
+  if (coupons.size) {
+    const byCode = new Map([...coupons].map(([cid, code]) => [code, cid]));
+    const withCodes = db
+      .prepare(`SELECT o.id, o.total, o.coupon_codes, ${ORDER_DATE} AS day FROM orders o WHERE o.coupon_codes IS NOT NULL AND ${SOLD} AND ${ORDER_DATE} BETWEEN ? AND ?`)
+      .all(from, to) as { id: number; total: number; coupon_codes: string; day: string }[];
+    for (const o of withCodes) {
+      const cid = o.coupon_codes.split(',').map((c) => byCode.get(c)).find(Boolean);
+      const camp = cid ? rows.get(cid) : undefined;
+      if (!cid || !camp) continue;
+      camp.coupon_orders++;
+      if (campaignOf.get(o.id) === cid) continue; // already counted from its URL tags
+      add(camp, { store_orders: 1, store_revenue: o.total });
+      if (campaignOf.has(o.id)) {
+        // Counted in the totals already, but unmatched: now it has a campaign.
+        if (campaignOf.get(o.id) === null) {
+          unmatched--;
+          unmatchedRevenue -= o.total;
+        }
+        continue;
+      }
+      add(totals, { store_orders: 1, store_revenue: o.total });
+      countDay(o.day, o.total);
+    }
   }
 
   // Tree: campaigns > ad sets > ads, keeping what spent, sold or is running now.
@@ -116,6 +278,70 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
     for (const r of list) sortTree(r.children);
   };
   sortTree(campaigns);
+  return { rows, objects, campaigns, totals, storeByDay, unmatched, unmatchedRevenue };
+}
+
+// ---------- alerts ----------
+
+/**
+ * Running ads that are burning money: no orders in the last 14 days after spending what an order is
+ * worth, or a cost per order this week more than twice the month before.
+ */
+export function adAlerts(db: Db, e: OrderEconomics, today = indiaToday()): AdAlert[] {
+  const limit = Math.max(e.target_cpa, e.break_even_cpa ?? e.target_cpa * 3);
+  const recent = build(db, shift(today, -13), today);
+  const week = build(db, shift(today, -6), today);
+  const before = build(db, shift(today, -34), shift(today, -7));
+  const campaignName = (r: ObjectRow) => (r.campaign_id ? (recent.rows.get(r.campaign_id)?.name ?? '') : '');
+  const out: AdAlert[] = [];
+  for (const o of recent.objects) {
+    if (o.level !== 'ad' || o.status !== 'ACTIVE') continue;
+    const r = recent.rows.get(o.id)!;
+    if (r.spend <= 0) continue;
+    if (r.tracked && r.store_orders === 0 && r.spend >= limit) {
+      out.push({ ad_id: o.id, name: o.name, campaign: campaignName(o), kind: 'no_orders', message: `${rupees(r.spend)} spent in the last 14 days with no store orders (one order is worth ${rupees(limit)}).` });
+      continue;
+    }
+    const w = week.rows.get(o.id)!;
+    const b = before.rows.get(o.id)!;
+    if (b.store_orders >= 2 && w.spend >= e.target_cpa) {
+      const was = b.spend / b.store_orders;
+      const now = w.store_orders ? w.spend / w.store_orders : null;
+      if (now == null ? w.spend > 2 * was : now > 2 * was)
+        out.push({
+          ad_id: o.id,
+          name: o.name,
+          campaign: campaignName(o),
+          kind: 'cost_jump',
+          message: now == null ? `${rupees(w.spend)} this week with no orders; it used to get one per ${rupees(was)}.` : `Cost per order jumped to ${rupees(now)} this week from ${rupees(was)}.`,
+        });
+    }
+  }
+  return out;
+}
+
+// ---------- written analysis (saved) ----------
+
+export function savedAnalysis(db: Db): MarketingAnalysis | null {
+  try {
+    return JSON.parse(getSetting(db, 'marketing_analysis') || 'null');
+  } catch {
+    return null;
+  }
+}
+
+// ---------- the overview ----------
+
+export function marketingOverview(db: Db, from: string, to: string, meta: MetaAdsStatus, opts: { analysisReady?: boolean; today?: string } = {}): MarketingOverview {
+  const b = build(db, from, to);
+  const economics = orderEconomics(db, opts.today);
+  const setVerdicts = (list: AdRow[]) => {
+    for (const r of list) {
+      r.verdict = judge(r, economics);
+      setVerdicts(r.children);
+    }
+  };
+  setVerdicts(b.campaigns);
 
   // Spend and sales per day.
   const daily = new Map(
@@ -128,7 +354,7 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
   const days: MarketingDay[] = [];
   for (let d = from, n = 0; d <= to && n < 800; d = nextDay(d), n++) {
     const a = daily.get(d);
-    const s = storeByDay.get(d);
+    const s = b.storeByDay.get(d);
     days.push({ date: d, spend: a?.spend ?? 0, platform_value: a?.platform_value ?? 0, store_revenue: s?.revenue ?? 0, store_orders: s?.orders ?? 0 });
   }
 
@@ -149,16 +375,31 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
     from,
     to,
     meta,
-    totals,
+    totals: b.totals,
     days,
-    campaigns,
+    campaigns: b.campaigns,
     channels,
     website_orders: website,
     attributed_orders: attributed,
-    unmatched_meta_orders: unmatched,
-    unmatched_meta_revenue: unmatchedRevenue,
+    unmatched_meta_orders: b.unmatched,
+    unmatched_meta_revenue: b.unmatchedRevenue,
     ...adBursts(db),
+    economics,
+    alerts: adAlerts(db, economics, opts.today),
+    coupons: listCoupons(db, opts.today),
+    analysis: savedAnalysis(db),
+    analysis_ready: !!opts.analysisReady,
   };
+}
+
+/** Gives a campaign its own discount code (or takes it away with null). */
+export function setCampaignCoupon(db: Db, campaignId: string, code: string | null) {
+  if (!code) db.prepare("DELETE FROM ad_coupons WHERE platform = 'meta' AND campaign_id = ?").run(campaignId);
+  else
+    db.prepare("INSERT INTO ad_coupons (platform, campaign_id, code) VALUES ('meta', ?, ?) ON CONFLICT(platform, campaign_id) DO UPDATE SET code = excluded.code").run(
+      campaignId,
+      code.trim().toLowerCase(),
+    );
 }
 
 const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -168,7 +409,6 @@ const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_00
 /** Store orders that were real sales (the store's full history, imported with customers). */
 const STORE_SOLD = "status NOT IN ('cancelled', 'failed', 'refunded', 'pending', 'checkout-draft', 'trash', 'on-hold', 'draft')";
 const STORE_DATE = "date(created_at, '+330 minutes')";
-const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const span = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000) + 1;
 const AFTER_DAYS = 3; // orders often come a few days after someone sees an ad
 const BEFORE_DAYS = 14;

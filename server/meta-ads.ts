@@ -150,24 +150,24 @@ export async function syncMetaAds(db: Db, cfg: MetaAdsConfig, get: MetaGet = htt
       all<Record<string, unknown>>(get, `${cfg.accountId}/adsets?fields=id,name,campaign_id,effective_status,optimization_goal,daily_budget,lifetime_budget,created_time&limit=200`),
       all<Record<string, unknown>>(
         get,
-        `${cfg.accountId}/ads?fields=id,name,adset_id,campaign_id,effective_status,created_time,creative.thumbnail_width(320).thumbnail_height(320){thumbnail_url,image_url,title,body,object_story_spec}&limit=100`,
+        `${cfg.accountId}/ads?fields=id,name,adset_id,campaign_id,effective_status,created_time,creative.thumbnail_width(320).thumbnail_height(320){thumbnail_url,image_url,title,body,object_story_spec,url_tags}&limit=100`,
       ),
     ]);
 
     const upsert = db.prepare(
-      `INSERT INTO ad_objects (platform, id, level, parent_id, campaign_id, name, status, objective, daily_budget, lifetime_budget, headline, body, thumbnail_url, link_url, created_time, updated_at)
-       VALUES ('meta', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO ad_objects (platform, id, level, parent_id, campaign_id, name, status, objective, daily_budget, lifetime_budget, headline, body, thumbnail_url, link_url, created_time, updated_at, url_tags)
+       VALUES ('meta', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(platform, id) DO UPDATE SET level = excluded.level, parent_id = excluded.parent_id, campaign_id = excluded.campaign_id, name = excluded.name,
          status = excluded.status, objective = excluded.objective, daily_budget = excluded.daily_budget, lifetime_budget = excluded.lifetime_budget,
          headline = excluded.headline, body = excluded.body, thumbnail_url = excluded.thumbnail_url, link_url = excluded.link_url,
-         created_time = excluded.created_time, updated_at = excluded.updated_at`,
+         created_time = excluded.created_time, updated_at = excluded.updated_at, url_tags = excluded.url_tags`,
     );
     const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
     transaction(db, () => {
       for (const c of campaigns)
-        upsert.run(String(c.id), 'campaign', null, String(c.id), s(c.name) ?? String(c.id), s(c.effective_status), s(c.objective), budget(c.daily_budget, currency), budget(c.lifetime_budget, currency), null, null, null, null, s(c.created_time), at);
+        upsert.run(String(c.id), 'campaign', null, String(c.id), s(c.name) ?? String(c.id), s(c.effective_status), s(c.objective), budget(c.daily_budget, currency), budget(c.lifetime_budget, currency), null, null, null, null, s(c.created_time), at, null);
       for (const a of adsets)
-        upsert.run(String(a.id), 'adset', s(a.campaign_id), s(a.campaign_id), s(a.name) ?? String(a.id), s(a.effective_status), s(a.optimization_goal), budget(a.daily_budget, currency), budget(a.lifetime_budget, currency), null, null, null, null, s(a.created_time), at);
+        upsert.run(String(a.id), 'adset', s(a.campaign_id), s(a.campaign_id), s(a.name) ?? String(a.id), s(a.effective_status), s(a.optimization_goal), budget(a.daily_budget, currency), budget(a.lifetime_budget, currency), null, null, null, null, s(a.created_time), at, null);
       for (const ad of ads) {
         const cr = (ad.creative ?? {}) as Record<string, unknown>;
         const spec = (cr.object_story_spec ?? {}) as { link_data?: Record<string, unknown>; video_data?: Record<string, unknown> };
@@ -177,7 +177,7 @@ export async function syncMetaAds(db: Db, cfg: MetaAdsConfig, get: MetaGet = htt
         upsert.run(
           String(ad.id), 'ad', s(ad.adset_id), s(ad.campaign_id), s(ad.name) ?? String(ad.id), s(ad.effective_status), null, null, null,
           s(cr.title) ?? s(link.name) ?? s(video.title), s(cr.body) ?? s(link.message) ?? s(video.message),
-          s(cr.thumbnail_url) ?? s(cr.image_url), s(link.link) ?? s(cta.value?.link), s(ad.created_time), at,
+          s(cr.thumbnail_url) ?? s(cr.image_url), s(link.link) ?? s(cta.value?.link), s(ad.created_time), at, s(cr.url_tags),
         );
       }
     });
@@ -223,6 +223,7 @@ export async function syncMetaAds(db: Db, cfg: MetaAdsConfig, get: MetaGet = htt
     setSetting(db, 'meta_ads_history_done', cfg.accountId);
     setSetting(db, 'meta_ads_last_sync', at);
     setSetting(db, 'meta_ads_last_error', '');
+    console.log(`Meta ads synced: ${ads.length} ads, ${stored} ad-days from ${historyDone ? 'the last 7 days' : 'the full history'}.`);
     return stored;
   } catch (err) {
     setSetting(db, 'meta_ads_last_error', err instanceof Error ? err.message.slice(0, 500) : String(err));

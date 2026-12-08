@@ -80,3 +80,13 @@ export function saveAttribution(db: Db, orderId: number, meta: Meta) {
      WHERE id = ? AND (attr_channel IS NULL OR attr_channel = 'unknown')`,
   ).run(a.channel, cut(a.source), cut(a.medium), cut(a.campaign), cut(a.term), cut(a.content), orderId);
 }
+
+/** The discount codes used on an order (lower case, comma separated), kept up to date with the store. */
+export function couponCodes(lines: { code?: string }[] | undefined) {
+  const codes = [...new Set((lines ?? []).map((l) => (l.code ?? '').trim().toLowerCase()).filter(Boolean))].sort();
+  return codes.length ? codes.join(',').slice(0, 300) : null;
+}
+
+export function saveCoupons(db: Db, orderId: number, lines: { code?: string }[] | undefined) {
+  db.prepare('UPDATE orders SET coupon_codes = ? WHERE id = ? AND coupon_codes IS NOT ?').run(couponCodes(lines), orderId, couponCodes(lines));
+}

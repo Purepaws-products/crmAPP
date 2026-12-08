@@ -520,6 +520,8 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_WA_USER_IDS);
   db.exec(SCHEMA_WA_CARTS);
   db.exec(SCHEMA_ADS);
+  const adCols = new Set((db.prepare('PRAGMA table_info(ad_objects)').all() as { name: string }[]).map((c) => c.name));
+  if (!adCols.has('url_tags')) db.exec('ALTER TABLE ad_objects ADD COLUMN url_tags TEXT');
   db.exec(SCHEMA_ACC);
   db.exec(SCHEMA_ACC_BANK);
   db.exec(SCHEMA_ACC_RULES);
@@ -571,6 +573,28 @@ CREATE TABLE IF NOT EXISTS ad_daily (
   PRIMARY KEY (platform, ad_id, date)
 );
 CREATE INDEX IF NOT EXISTS idx_ad_daily_date ON ad_daily(platform, date);
+
+-- The store's discount codes (WooCommerce coupons), refreshed with the store sync.
+CREATE TABLE IF NOT EXISTS store_coupons (
+  code          TEXT PRIMARY KEY,             -- lower case
+  amount        REAL NOT NULL DEFAULT 0,
+  discount_type TEXT,                         -- percent | fixed_cart | fixed_product
+  free_shipping INTEGER NOT NULL DEFAULT 0,
+  usage_count   INTEGER NOT NULL DEFAULT 0,
+  usage_limit   INTEGER,
+  expires       TEXT,
+  description   TEXT,
+  status        TEXT,
+  updated_at    TEXT NOT NULL
+);
+
+-- A discount code given to one campaign, so orders using it count for that campaign.
+CREATE TABLE IF NOT EXISTS ad_coupons (
+  platform    TEXT NOT NULL,
+  campaign_id TEXT NOT NULL,
+  code        TEXT NOT NULL,
+  PRIMARY KEY (platform, campaign_id)
+);
 `;
 
 // Stock entered by staff from the stock app: one row per add, remove or count, with who did it.
@@ -650,6 +674,7 @@ const ORDER_COLUMNS: [string, string][] = [
   ['attr_campaign', 'TEXT'], // utm_campaign: the Meta campaign id once the ads' URL tags are set up
   ['attr_term', 'TEXT'], // utm_term: the ad set id
   ['attr_content', 'TEXT'], // utm_content: the ad id
+  ['coupon_codes', 'TEXT'], // discount codes used on the order, lower case, comma separated
 ];
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */
