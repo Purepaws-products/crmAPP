@@ -4,15 +4,23 @@ import type { Db } from './db.ts';
 import { HttpError, parse } from './http.ts';
 import { analysisReady, claudeCaller, writeAnalysis, type AnalysisCaller } from './marketing-analysis.ts';
 import { marketingOverview, marketingSettings, saveMarketingSettings, setCampaignCoupon } from './marketing.ts';
-import { MetaAdsError, httpMetaGet, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet } from './meta-ads.ts';
+import { MetaAdsError, httpMetaGet, httpMetaPost, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet, type MetaPost } from './meta-ads.ts';
+import { REPORT_TEMPLATE, buildWeeklyReport, reportSettings, reportWeek, saveReportSettings, sendReport } from './ads-report.ts';
+import { audienceStatus, createLookalike, sendAudience } from './meta-audiences.ts';
+import { emailConfigFromEnv, resendSender, type Sender } from './email.ts';
+import { cachedTemplates, waConfigFromEnv } from './whatsapp.ts';
+import { AUDIENCE_KEYS, type AdReportStatus, type AudienceKey } from '../shared/marketing.ts';
 
 export interface MarketingRouteOptions {
   /** Why syncing can't run (no app password), or null. */
   blocked: string | null;
   /** Test hooks. */
   metaGet?: MetaGet;
+  metaPost?: MetaPost;
   env?: NodeJS.ProcessEnv;
   analysisCaller?: AnalysisCaller;
+  /** Email sender for the report; defaults to Resend from the environment. */
+  emailSender?: Sender | null;
 }
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
@@ -89,6 +97,86 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     }
     setCampaignCoupon(db, id, code || null);
     res.json({ ok: true });
+  });
+
+  // ---------- weekly report ----------
+
+  const sender = (): Sender | null => {
+    if (opts.emailSender !== undefined) return opts.emailSender;
+    const e = emailConfigFromEnv();
+    return e ? resendSender(e) : null;
+  };
+  const crmUrl = () => env.PUBLIC_URL?.replace(/\/+$/, '') || null;
+  const reportStatus = (): AdReportStatus => ({
+    ...reportSettings(db),
+    email_ready: !!sender(),
+    whatsapp_ready: !!waConfigFromEnv(env).cfg,
+    whatsapp_template: (cachedTemplates(db) ?? []).find((t) => t.name === REPORT_TEMPLATE)?.status ?? null,
+  });
+
+  r.get('/report', (_req, res) => {
+    res.json(reportStatus());
+  });
+
+  r.put('/report', (req, res) => {
+    const s = parse(
+      z.object({
+        enabled: z.boolean(),
+        emails: z.array(z.string().trim().email('Check the email address')).max(5),
+        phones: z.array(z.string().trim().min(10, 'Check the WhatsApp number')).max(5),
+        alerts: z.boolean(),
+      }),
+      req.body,
+    );
+    saveReportSettings(db, s);
+    res.json(reportStatus());
+  });
+
+  /** Sends last week's report now, to check how it looks. */
+  r.post('/report/test', async (_req, res) => {
+    const s = reportSettings(db);
+    if (!s.emails.length && !s.phones.length) throw new HttpError(400, 'Add an email address or WhatsApp number first.');
+    const report = buildWeeklyReport(db, reportWeek(new Date()).monday, crmUrl());
+    try {
+      const sent = await sendReport(db, report, { sender: sender(), crmUrl: crmUrl() }, `test-${Date.now()}`);
+      res.json({ sent, text: report.text });
+    } catch (err) {
+      throw new HttpError(502, `The report couldn't be sent: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  // ---------- customer lists (Meta Custom Audiences) ----------
+
+  const metaPost = () => {
+    const { cfg } = meta();
+    if (!cfg) throw new HttpError(400, 'Connect Meta ads first.');
+    return { cfg, post: opts.metaPost ?? httpMetaPost(cfg) };
+  };
+
+  r.get('/audiences', (_req, res) => {
+    res.json(audienceStatus(db));
+  });
+
+  r.post('/audiences/:key/send', async (req, res) => {
+    const key = String(req.params.key) as AudienceKey;
+    if (!AUDIENCE_KEYS.includes(key)) throw new HttpError(404, 'No such list');
+    const { cfg, post } = metaPost();
+    try {
+      await sendAudience(db, cfg, post, key);
+    } catch (err) {
+      throw new HttpError(502, err instanceof Error ? err.message : String(err));
+    }
+    res.json(audienceStatus(db));
+  });
+
+  r.post('/audiences/lookalike', async (_req, res) => {
+    const { cfg, post } = metaPost();
+    try {
+      await createLookalike(db, cfg, post);
+    } catch (err) {
+      throw new HttpError(502, err instanceof Error ? err.message : String(err));
+    }
+    res.json(audienceStatus(db));
   });
 
   /** Asks Claude for a written read of the period's ads, and saves it. */

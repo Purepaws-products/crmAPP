@@ -76,6 +76,20 @@ export const WA_TEMPLATES: WaTemplateSpec[] = [
     sample: ['Asha'],
     stop_button: true,
   },
+  {
+    name: 'kj_ads_weekly_report',
+    category: 'utility',
+    purpose: 'Weekly ads report (to the owner)',
+    body: 'Kochin Jerky ads, {{1}}: spent {{2}}, {{3}} store orders, {{4}} per order (goal {{5}}).\n\nBest ad: {{6}}\nWorst ad: {{7}}\n\nTo do: {{8}}',
+    sample: ['1 Dec – 7 Dec', '₹3,500', '9', '₹389', '₹40', 'Kochikaar video (₹35/order)', 'Founder story (₹900 spent)', 'Pause "Founder story": ₹900 spent with no orders.'],
+  },
+  {
+    name: 'kj_ads_alert',
+    category: 'utility',
+    purpose: 'Ad overspend alert (to the owner)',
+    body: 'Ad alert for Kochin Jerky: "{{1}}". {{2}} Consider pausing it in Ads Manager. Details: {{3}}',
+    sample: ['Kochikaar video', '₹400 spent in the last 14 days with no store orders.', 'https://crm.example.com/marketing'],
+  },
 ];
 
 /** Order events and the template each one sends. */

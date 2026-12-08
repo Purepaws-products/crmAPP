@@ -6,6 +6,7 @@ import { useMarketingOverview, useMarketingStatus, useSyncMetaAds } from '../api
 import { fmtCompactCurrency, fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { useToast } from '../components/Toast.tsx';
+import { CustomerLists, WeeklyReport } from './MarketingOutreach.tsx';
 import { AdAlerts, AdAnalysis, CampaignCode, DiscountCodes, OrderWorth, VerdictBadge } from './MarketingInsights.tsx';
 
 const ACCENT = '#b9121b'; // store sales
@@ -220,6 +221,10 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
       <Campaigns rows={data.campaigns} data={data} />
       <OrderWorth e={data.economics} />
       <DiscountCodes data={data} />
+      <div className="grid-2">
+        <WeeklyReport />
+        <CustomerLists />
+      </div>
       <PastBursts data={data} />
     </>
   );

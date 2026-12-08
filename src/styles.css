@@ -1050,3 +1050,9 @@ table.batch-lines .select { min-width: 180px; }
   .worth-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .worth-form { grid-template-columns: 1fr; }
 }
+.btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.report-form { display: flex; flex-direction: column; gap: 16px; }
+.report-form .field span { font-size: 13px; line-height: 16px; font-weight: 500; color: var(--ink-2); }
+.report-form .field small { font-size: 12px; line-height: 16px; }
+.grid-2 > .card { margin-bottom: 0; }
+@media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }

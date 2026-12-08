@@ -54,7 +54,7 @@ import type {
   ZohoSyncResult,
 } from '../shared/orders.ts';
 import type { ShippingStatus, ShippingSyncResult } from '../shared/shipping.ts';
-import type { MarketingAnalysis, MarketingOverview, MarketingSettings, MetaAdsStatus } from '../shared/marketing.ts';
+import type { AdReportStatus, AudienceKey, AudienceStatus, MarketingAnalysis, MarketingOverview, MarketingSettings, MetaAdsStatus } from '../shared/marketing.ts';
 import type {
   WaAudience,
   WaAutomation,
@@ -932,5 +932,30 @@ export function useWriteAdAnalysis() {
   return useMutation({
     mutationFn: (p: { from: string; to: string }) => request<MarketingAnalysis>('/marketing/analysis', { method: 'POST', body: JSON.stringify(p) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
+  });
+}
+
+export const useAdReport = () => useQuery({ queryKey: ['ads-report'], queryFn: () => request<AdReportStatus>('/marketing/report') });
+
+export function useSaveAdReport() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (s: { enabled: boolean; emails: string[]; phones: string[]; alerts: boolean }) =>
+      request<AdReportStatus>('/marketing/report', { method: 'PUT', body: JSON.stringify(s) }),
+    onSuccess: (s) => qc.setQueryData(['ads-report'], s),
+  });
+}
+
+export const useSendTestAdReport = () =>
+  useMutation({ mutationFn: () => request<{ sent: string[]; text: string }>('/marketing/report/test', { method: 'POST' }) });
+
+export const useAudiences = () => useQuery({ queryKey: ['meta-audiences'], queryFn: () => request<AudienceStatus[]>('/marketing/audiences') });
+
+export function useSendAudience() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: AudienceKey | 'lookalike') =>
+      request<AudienceStatus[]>(key === 'lookalike' ? '/marketing/audiences/lookalike' : `/marketing/audiences/${key}/send`, { method: 'POST' }),
+    onSuccess: (s) => qc.setQueryData(['meta-audiences'], s),
   });
 }

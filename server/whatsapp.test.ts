@@ -394,7 +394,7 @@ describe('whatsapp', () => {
     const r = await submitTemplates(db, f.t);
     assert.ok(!f.created.includes('kj_order_confirmed'), 'already in the account');
     assert.ok(f.created.includes('kj_order_shipped'));
-    assert.equal(r.length, 7);
+    assert.equal(r.length, 9, 'every template but the one already there, ads report and alert included');
     assert.ok(r.every((x) => x.ok));
   });
 

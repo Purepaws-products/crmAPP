@@ -61,6 +61,33 @@ export function httpMetaGet(cfg: MetaAdsConfig): MetaGet {
   };
 }
 
+/** POSTs JSON to one Graph API path and returns its JSON. */
+export type MetaPost = (path: string, body: Record<string, unknown>) => Promise<unknown>;
+
+export function httpMetaPost(cfg: MetaAdsConfig): MetaPost {
+  return async (path, payload) => {
+    const res = await fetch(`${cfg.base}/${path}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const body = (await res.json().catch(() => null)) as { error?: { message?: string; code?: number; error_subcode?: number; error_user_msg?: string } } | null;
+    if (!res.ok || body?.error) {
+      const e = body?.error;
+      const msg = e?.error_user_msg || e?.message || `Meta answered ${res.status}`;
+      // Customer lists need the ad account to accept Meta's Custom Audience terms once.
+      if (e?.error_subcode === 1870090 || /terms/i.test(msg))
+        throw new MetaAdsError(
+          `Accept Meta's Custom Audience terms for this ad account first: https://business.facebook.com/ads/manage/customaudiences/tos/?act=${cfg.accountId.replace('act_', '')} (${msg})`,
+          e?.code ?? null,
+        );
+      throw new MetaAdsError(friendlyError(e?.code ?? null, msg), e?.code ?? null);
+    }
+    return body;
+  };
+}
+
 function friendlyError(code: number | null, message: string) {
   if (code === 190) return `Meta rejected the access token (expired or revoked). Create a new System User token. (${message})`;
   if (code === 200 || code === 10 || code === 294) return `The token can't read this ad account. Give the System User access to the ad account with the ads_read permission. (${message})`;

@@ -133,6 +133,48 @@ export interface StoreCoupon {
   label: string;
 }
 
+/** Customer lists sent to Meta as Custom Audiences. */
+export const AUDIENCE_KEYS = ['all_buyers', 'repeat_buyers', 'lapsed_buyers'] as const;
+export type AudienceKey = (typeof AUDIENCE_KEYS)[number];
+export const AUDIENCE_LABELS: Record<AudienceKey, string> = {
+  all_buyers: 'All buyers',
+  repeat_buyers: 'Repeat buyers (2+ orders)',
+  lapsed_buyers: 'Lapsed buyers (no order in 90 days)',
+};
+
+export interface AudienceStatus {
+  key: AudienceKey;
+  label: string;
+  /** People on the list in the CRM now. */
+  people: number;
+  audience_id: string | null;
+  /** How many were sent last time, and when. */
+  sent: number | null;
+  sent_at: string | null;
+  /** All buyers only: the lookalike made from it. */
+  lookalike_id: string | null;
+}
+
+/** Who gets the Monday ads report and alerts. */
+export interface AdReportSettings {
+  enabled: boolean;
+  emails: string[];
+  /** WhatsApp numbers, +91XXXXXXXXXX. */
+  phones: string[];
+  /** Also send overspend alerts as they appear. */
+  alerts: boolean;
+  /** The Monday of the last week reported. */
+  last_sent_week: string | null;
+}
+
+/** The report settings plus whether each channel can send. */
+export interface AdReportStatus extends AdReportSettings {
+  email_ready: boolean;
+  whatsapp_ready: boolean;
+  /** Meta's review of the report template: APPROVED, PENDING, REJECTED, or null when not submitted. */
+  whatsapp_template: string | null;
+}
+
 /** Claude's written read of the ads, saved until it is asked again. */
 export interface MarketingAnalysis {
   at: string;

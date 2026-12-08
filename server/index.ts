@@ -15,7 +15,9 @@ import { scheduleZohoSync, zohoConfigFromEnv } from './zoho.ts';
 import { httpTransport, scheduleWhatsApp, waConfigFromEnv } from './whatsapp.ts';
 import { scheduleOrderEmails } from './order-email.ts';
 import { scheduleShippingSync, shippingProvidersFromEnv } from './shipping-sync.ts';
-import { metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-ads.ts';
+import { httpMetaPost, metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-ads.ts';
+import { scheduleAdsReport } from './ads-report.ts';
+import { refreshAudiences } from './meta-audiences.ts';
 
 const port = Number(process.env.PORT ?? 3001);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,7 +85,14 @@ const metaAds = metaAdsConfigFromEnv();
 if (metaAds.cfg && auth.password) {
   scheduleMetaAdsSync(db, metaAds.cfg, Math.max(1, Number(process.env.META_ADS_SYNC_HOURS) || 3));
   console.log(`Meta ads sync enabled (${metaAds.cfg.accountId}).`);
+  // Customer lists already sent to Meta are refreshed once a week.
+  const cfg = metaAds.cfg;
+  const refresh = () => refreshAudiences(db, cfg, httpMetaPost(cfg)).catch((err) => console.error('Meta audiences refresh failed:', err instanceof Error ? err.message : err));
+  setTimeout(refresh, 5 * 60_000).unref();
+  setInterval(refresh, 6 * 3_600_000).unref();
 }
+// The Monday ads report and overspend alerts, once someone is on the list (Ads page).
+if (auth.password) scheduleAdsReport(db, { sender: email ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
 if (!auth.password) console.warn('APP_PASSWORD is not set: anyone who can reach this server can use the CRM.');
 
 const server = app.listen(port, () => {

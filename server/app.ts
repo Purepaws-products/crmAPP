@@ -36,7 +36,7 @@ import { queueLeadFollowup, waWebhook, type WaTransport } from './whatsapp.ts';
 import { whatsappRouter } from './whatsapp-routes.ts';
 import { marketingRouter } from './marketing-routes.ts';
 import { accountsRouter } from './acc-routes.ts';
-import type { MetaGet } from './meta-ads.ts';
+import type { MetaGet, MetaPost } from './meta-ads.ts';
 import type { AnalysisCaller } from './marketing-analysis.ts';
 import {
   SORT_COLUMNS,
@@ -163,6 +163,9 @@ export interface AppOptions {
   metaEnv?: NodeJS.ProcessEnv;
   /** Test hook: replaces the call to Claude for written ad analysis. */
   analysisCaller?: AnalysisCaller;
+  /** Test hooks: Meta writes (customer lists) and the ads report's email sender. */
+  metaPost?: MetaPost;
+  adsReportSender?: Sender | null;
 }
 
 export function createApp(db: Db, opts: AppOptions = {}) {
@@ -396,7 +399,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
 
   api.use('/erp', erpRouter(db, opts.dbFile ?? null, uploadsDir));
   api.use('/accounts', accountsRouter(db, uploadsDir));
-  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv, analysisCaller: opts.analysisCaller }));
+  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');
