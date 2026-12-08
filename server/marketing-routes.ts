@@ -68,7 +68,9 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
       z.object({
         target_cpa: z.number().min(1, 'The goal must be at least ₹1').max(100000),
         product_cost_pct: z.number().min(0).max(100),
-        order_costs: z.number().min(0).max(100000),
+        packing_cost: z.number().min(0).max(100000),
+        payment_fee_pct: z.number().min(0).max(20),
+        free_ship_cost: z.number().min(0).max(100000),
       }),
       req.body,
     );

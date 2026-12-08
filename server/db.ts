@@ -675,6 +675,7 @@ const ORDER_COLUMNS: [string, string][] = [
   ['attr_term', 'TEXT'], // utm_term: the ad set id
   ['attr_content', 'TEXT'], // utm_content: the ad id
   ['coupon_codes', 'TEXT'], // discount codes used on the order, lower case, comma separated
+  ['shipping_total', 'REAL'], // shipping the customer paid (website orders)
 ];
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

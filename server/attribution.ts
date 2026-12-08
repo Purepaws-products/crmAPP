@@ -90,3 +90,9 @@ export function couponCodes(lines: { code?: string }[] | undefined) {
 export function saveCoupons(db: Db, orderId: number, lines: { code?: string }[] | undefined) {
   db.prepare('UPDATE orders SET coupon_codes = ? WHERE id = ? AND coupon_codes IS NOT ?').run(couponCodes(lines), orderId, couponCodes(lines));
 }
+
+/** The shipping the customer paid on a store order. */
+export function saveShipping(db: Db, orderId: number, shipping: string | undefined) {
+  if (shipping == null || shipping === '') return;
+  db.prepare('UPDATE orders SET shipping_total = ? WHERE id = ? AND shipping_total IS NOT ?').run(Number(shipping) || 0, orderId, Number(shipping) || 0);
+}

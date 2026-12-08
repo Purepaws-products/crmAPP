@@ -82,19 +82,34 @@ export function saveMarketingSettings(db: Db, s: MarketingSettings) {
 const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const indiaToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 
-/** Average order value over the last 90 days (website orders; all orders when there are none), and break-even. */
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * What an average order leaves to pay for ads, over the last 90 days (website orders; all orders
+ * when there are none). The shipping a customer pays goes to the courier, so it is taken out first;
+ * then the product cost, packing, the payment fee on online payments, and the courier on
+ * free-shipping orders.
+ */
 export function orderEconomics(db: Db, today = indiaToday()): OrderEconomics {
   const s = marketingSettings(db);
   const q = (where: string) =>
-    db.prepare(`SELECT COUNT(*) n, AVG(o.total) aov FROM orders o WHERE ${SOLD} AND o.total > 0 AND ${where} AND ${ORDER_DATE} BETWEEN ? AND ?`).get(shift(today, -89), today) as {
-      n: number;
-      aov: number | null;
-    };
+    db
+      .prepare(
+        `SELECT COUNT(*) n, AVG(o.total) aov, AVG(o.total - COALESCE(o.shipping_total, 0)) product_aov,
+                AVG(CASE WHEN o.payment_status = 'paid' THEN 1.0 ELSE 0 END) prepaid,
+                AVG(CASE WHEN o.shipping_total = 0 THEN 1.0 ELSE 0 END) free_ship
+         FROM orders o WHERE ${SOLD} AND o.total > 0 AND ${where} AND ${ORDER_DATE} BETWEEN ? AND ?`,
+      )
+      .get(shift(today, -89), today) as { n: number; aov: number | null; product_aov: number | null; prepaid: number | null; free_ship: number | null };
   let r = q("o.channel = 'website'");
   if (!r.n) r = q('1 = 1');
-  const aov = r.n ? Math.round(r.aov! * 100) / 100 : null;
-  const breakEven = aov == null ? null : Math.max(0, Math.round((aov * (1 - s.product_cost_pct / 100) - s.order_costs) * 100) / 100);
-  return { ...s, orders_90d: r.n, aov, break_even_cpa: breakEven };
+  const aov = r.n ? round2(r.aov!) : null;
+  const productAov = r.n ? round2(r.product_aov!) : null;
+  const prepaid = r.prepaid ?? 0;
+  const freeShip = r.free_ship ?? 0;
+  const costs = aov == null ? s.packing_cost : round2(s.packing_cost + (prepaid * aov * s.payment_fee_pct) / 100 + freeShip * s.free_ship_cost);
+  const breakEven = productAov == null ? null : Math.max(0, round2(productAov * (1 - s.product_cost_pct / 100) - costs));
+  return { ...s, orders_90d: r.n, aov, product_aov: productAov, prepaid_share: round2(prepaid), free_ship_share: round2(freeShip), costs_per_order: costs, break_even_cpa: breakEven };
 }
 
 // ---------- verdicts ----------

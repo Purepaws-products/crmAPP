@@ -84,17 +84,28 @@ export interface MarketingSettings {
   target_cpa: number;
   /** Making the product, as a share of its price (120 of 300 = 40). */
   product_cost_pct: number;
-  /** Shipping, packing and payment fees paid per order, in rupees. */
-  order_costs: number;
+  /** Packing per order in rupees (label, covers, oxygen absorber, nitrogen). */
+  packing_cost: number;
+  /** Payment gateway fee on orders paid online, % of the order (Razorpay: 2% + 18% GST = 2.36). */
+  payment_fee_pct: number;
+  /** What the courier costs when the customer paid no shipping (free-shipping orders), in rupees. */
+  free_ship_cost: number;
 }
 
-export const DEFAULT_MARKETING_SETTINGS: MarketingSettings = { target_cpa: 40, product_cost_pct: 40, order_costs: 0 };
+export const DEFAULT_MARKETING_SETTINGS: MarketingSettings = { target_cpa: 40, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2.36, free_ship_cost: 0 };
 
 /** What an order is worth, from the last 90 days of sales. */
 export interface OrderEconomics extends MarketingSettings {
   orders_90d: number;
-  /** Average order value. */
+  /** Average order value, as the customer paid it. */
   aov: number | null;
+  /** Average order without the shipping the customer paid (that goes to the courier). */
+  product_aov: number | null;
+  /** Share of orders paid online (the rest cash on delivery), and with free shipping. */
+  prepaid_share: number;
+  free_ship_share: number;
+  /** Packing, payment fees and free-shipping courier cost, on an average order. */
+  costs_per_order: number;
   /** What's left of an average order after product and order costs: the most an ad can cost and still break even. */
   break_even_cpa: number | null;
 }

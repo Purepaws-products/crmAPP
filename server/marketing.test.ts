@@ -233,7 +233,7 @@ describe('marketing API', () => {
   });
 });
 
-const econ = (over: Partial<OrderEconomics> = {}): OrderEconomics => ({ target_cpa: 40, product_cost_pct: 40, order_costs: 60, orders_90d: 10, aov: 300, break_even_cpa: 120, ...over });
+const econ = (over: Partial<OrderEconomics> = {}): OrderEconomics => ({ target_cpa: 40, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2.36, free_ship_cost: 0, orders_90d: 10, aov: 300, product_aov: 300, prepaid_share: 1, free_ship_share: 0, costs_per_order: 60, break_even_cpa: 120, ...over });
 
 describe('ad verdicts', () => {
   const row = (spend: number, store_orders: number, more: { add_to_cart?: number; tracked?: boolean; coupon_code?: string | null } = {}) => ({
@@ -261,10 +261,22 @@ describe('ad verdicts', () => {
   test('works out the average order and break-even from website sales', () => {
     const db = openDb(':memory:');
     db.prepare("INSERT INTO settings (key, value) VALUES ('orders_go_live', '2026-01-01T00:00:00.000Z')").run();
-    importWooOrders(db, [order([], { total: '300', date_created_gmt: '2026-11-20T08:00:00' }), order([], { total: '500', date_created_gmt: '2026-11-21T08:00:00' }), order([], { total: '900', date_created_gmt: '2026-05-01T08:00:00' })], NOW);
-    saveMarketingSettings(db, { target_cpa: 35, product_cost_pct: 40, order_costs: 50 });
+    importWooOrders(
+      db,
+      [
+        order([], { total: '350', shipping_total: '50', date_created_gmt: '2026-11-20T08:00:00' }), // paid online
+        order([], { total: '450', shipping_total: '0', payment_method: 'cod', transaction_id: '', date_created_gmt: '2026-11-21T08:00:00' }),
+        order([], { total: '900', date_created_gmt: '2026-05-01T08:00:00' }), // too old
+      ],
+      NOW,
+    );
+    saveMarketingSettings(db, { target_cpa: 35, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2, free_ship_cost: 60 });
     const e = orderEconomics(db, '2026-12-05');
-    assert.deepEqual(e, { target_cpa: 35, product_cost_pct: 40, order_costs: 50, orders_90d: 2, aov: 400, break_even_cpa: 190 });
+    // Without shipping: (300 + 450) / 2 = 375. Costs: 26.5 packing + half paid online × 400 × 2% (4) + half free shipping × 60 (30).
+    assert.deepEqual(e, {
+      target_cpa: 35, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2, free_ship_cost: 60,
+      orders_90d: 2, aov: 400, product_aov: 375, prepaid_share: 0.5, free_ship_share: 0.5, costs_per_order: 60.5, break_even_cpa: 164.5,
+    });
   });
 
   test('flags running ads that spend without orders', async () => {
@@ -326,10 +338,10 @@ describe('marketing settings, codes and analysis API', () => {
     const json = { 'content-type': 'application/json' };
     await fetch(`${base}/meta/sync`, { method: 'POST' });
 
-    const put = await fetch(`${base}/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ target_cpa: 35, product_cost_pct: 40, order_costs: 60 }) });
+    const put = await fetch(`${base}/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ target_cpa: 35, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2.36, free_ship_cost: 0 }) });
     assert.equal(put.status, 200);
     assert.equal(((await (await fetch(`${base}/settings`)).json()) as { target_cpa: number }).target_cpa, 35);
-    assert.equal((await fetch(`${base}/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ target_cpa: 0, product_cost_pct: 40, order_costs: 0 }) })).status, 400);
+    assert.equal((await fetch(`${base}/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ target_cpa: 0, product_cost_pct: 40, packing_cost: 0, payment_fee_pct: 0, free_ship_cost: 0 }) })).status, 400);
 
     assert.equal((await fetch(`${base}/campaigns/c1/coupon`, { method: 'PUT', headers: json, body: JSON.stringify({ code: 'KJC20' }) })).status, 200);
     assert.equal((await fetch(`${base}/campaigns/c9/coupon`, { method: 'PUT', headers: json, body: JSON.stringify({ code: 'kjc20' }) })).status, 409, 'one code per campaign');

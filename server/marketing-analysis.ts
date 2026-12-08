@@ -80,7 +80,7 @@ export function analysisPrompt(o: MarketingOverview): string {
   const lines: string[] = [];
   lines.push(`Period: ${o.from} to ${o.to}.`);
   lines.push(
-    `Order economics: average order ₹${e.aov ?? 'unknown'} over the last 90 days (${e.orders_90d} orders); product cost ${e.product_cost_pct}% of price; other costs per order ₹${e.order_costs}; break-even ad cost per order ₹${e.break_even_cpa ?? 'unknown'}; owner's goal ₹${e.target_cpa} per order.`,
+    `Order economics: average order ₹${e.aov ?? 'unknown'} over the last 90 days (${e.orders_90d} orders), ₹${e.product_aov ?? 'unknown'} without the shipping customers pay; product cost ${e.product_cost_pct}% of price; packing, payment fees and free-shipping courier ₹${e.costs_per_order} per order; break-even ad cost per order ₹${e.break_even_cpa ?? 'unknown'}; owner's goal ₹${e.target_cpa} per order.`,
   );
   lines.push(
     `Totals: spent ₹${r0(t.spend)}, ${r0(t.impressions)} impressions, ${r0(t.link_clicks)} clicks, ${r0(t.add_to_cart)} add-to-cart, ${t.store_orders} store orders from Meta ads (₹${r0(t.store_revenue)}), Meta counted ${r0(t.platform_purchases)} purchases.`,

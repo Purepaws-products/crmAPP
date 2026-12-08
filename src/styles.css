@@ -1037,7 +1037,8 @@ table.batch-lines .select { min-width: 180px; }
 .worth-figures dt { font-size: 13px; color: var(--ink-2); }
 .worth-figures dd { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; }
 .worth-figures .subtle { font-size: 12px; line-height: 16px; }
-.worth-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 16px; align-items: end; }
+.worth-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; align-items: start; }
+.worth-form .field small { font-size: 12px; line-height: 16px; }
 .worth-form .field span { font-size: 13px; line-height: 16px; font-weight: 500; color: var(--ink-2); }
 .select-sm { height: 28px; font-size: 13px; padding-top: 0; padding-bottom: 0; }
 .prose-analysis { display: flex; flex-direction: column; gap: 8px; max-width: 72ch; line-height: 24px; }

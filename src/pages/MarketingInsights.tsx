@@ -42,16 +42,20 @@ export function AdAlerts({ data }: { data: MarketingOverview }) {
 export function OrderWorth({ e }: { e: OrderEconomics }) {
   const save = useSaveMarketingSettings();
   const toast = useToast();
-  const [goal, setGoal] = useState(String(e.target_cpa));
-  const [pct, setPct] = useState(String(e.product_cost_pct));
-  const [costs, setCosts] = useState(String(e.order_costs));
-  useEffect(() => {
-    setGoal(String(e.target_cpa));
-    setPct(String(e.product_cost_pct));
-    setCosts(String(e.order_costs));
-  }, [e.target_cpa, e.product_cost_pct, e.order_costs]);
-  const changed = goal !== String(e.target_cpa) || pct !== String(e.product_cost_pct) || costs !== String(e.order_costs);
-  const margin = e.aov == null ? null : e.aov * (1 - e.product_cost_pct / 100);
+  const fields = [
+    { key: 'target_cpa', label: 'Goal: most to pay in ads per order (₹)', step: '1', min: 1 },
+    { key: 'product_cost_pct', label: 'Making the product, % of its price', step: '0.1', min: 0, max: 100 },
+    { key: 'packing_cost', label: 'Packing per order (₹)', step: '0.5', min: 0, hint: 'label, covers, oxygen absorber, nitrogen' },
+    { key: 'payment_fee_pct', label: 'Payment fee on online payments (%)', step: '0.01', min: 0, max: 20, hint: 'Razorpay standard: 2% + GST = 2.36' },
+    { key: 'free_ship_cost', label: 'Courier cost on free-shipping orders (₹)', step: '1', min: 0, hint: 'customers pay shipping otherwise' },
+  ] as const;
+  type Key = (typeof fields)[number]['key'];
+  const initial = () => Object.fromEntries(fields.map((f) => [f.key, String(e[f.key])])) as Record<Key, string>;
+  const [form, setForm] = useState(initial);
+  useEffect(() => setForm(initial()), [e.target_cpa, e.product_cost_pct, e.packing_cost, e.payment_fee_pct, e.free_ship_cost]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = fields.some((f) => form[f.key] !== String(e[f.key]));
+  const margin = e.product_aov == null ? null : e.product_aov * (1 - e.product_cost_pct / 100);
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
 
   return (
     <div className="card">
@@ -64,12 +68,12 @@ export function OrderWorth({ e }: { e: OrderEconomics }) {
           <div>
             <dt>Average order</dt>
             <dd className="num">{money(e.aov)}</dd>
-            <span className="subtle">{fmtNumber(e.orders_90d)} orders</span>
+            <span className="subtle">{fmtNumber(e.orders_90d)} orders · {money(e.product_aov)} without shipping</span>
           </div>
           <div>
             <dt>Left after making it</dt>
             <dd className="num">{money(margin)}</dd>
-            <span className="subtle">{e.order_costs > 0 ? `then ${money(e.order_costs)} shipping and fees` : 'before shipping and fees'}</span>
+            <span className="subtle">then {money(e.costs_per_order)} packing and fees ({pct(e.prepaid_share)} paid online)</span>
           </div>
           <div>
             <dt>Break-even ad cost per order</dt>
@@ -86,29 +90,33 @@ export function OrderWorth({ e }: { e: OrderEconomics }) {
           className="worth-form"
           onSubmit={(ev) => {
             ev.preventDefault();
-            save.mutate(
-              { target_cpa: Number(goal), product_cost_pct: Number(pct), order_costs: Number(costs) },
-              { onSuccess: () => toast('Saved. Verdicts updated'), onError: (err) => toast(err.message) },
-            );
+            const s = Object.fromEntries(fields.map((f) => [f.key, Number(form[f.key])])) as Record<Key, number>;
+            save.mutate(s, { onSuccess: () => toast('Saved. Verdicts updated'), onError: (err) => toast(err.message) });
           }}
         >
-          <label className="field">
-            <span>Goal: most to pay in ads per order (₹)</span>
-            <input className="input" type="number" min={1} step="1" required value={goal} onChange={(ev) => setGoal(ev.target.value)} />
-          </label>
-          <label className="field">
-            <span>Making the product, % of its price</span>
-            <input className="input" type="number" min={0} max={100} step="0.1" required value={pct} onChange={(ev) => setPct(ev.target.value)} />
-          </label>
-          <label className="field">
-            <span>Shipping, packing and payment fees per order (₹)</span>
-            <input className="input" type="number" min={0} step="1" required value={costs} onChange={(ev) => setCosts(ev.target.value)} />
-          </label>
+          {fields.map((f) => (
+            <label className="field" key={f.key}>
+              <span>{f.label}</span>
+              <input
+                className="input"
+                type="number"
+                required
+                min={f.min}
+                max={'max' in f ? f.max : undefined}
+                step={f.step}
+                value={form[f.key]}
+                onChange={(ev) => setForm((cur) => ({ ...cur, [f.key]: ev.target.value }))}
+              />
+              {'hint' in f && <small className="subtle">{f.hint}</small>}
+            </label>
+          ))}
           <div>
             <button className="btn btn-primary" disabled={!changed || save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</button>
           </div>
         </form>
-        {e.order_costs === 0 && <p className="subtle">Add what you pay per order for shipping, packing and payment fees: until then break-even looks higher than it is.</p>}
+        {e.free_ship_share > 0 && e.free_ship_cost === 0 && (
+          <p className="subtle">{pct(e.free_ship_share)} of orders had free shipping. Add what the courier costs you on those, or break-even looks higher than it is.</p>
+        )}
       </div>
     </div>
   );
