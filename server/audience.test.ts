@@ -85,7 +85,11 @@ describe('who buys', () => {
     await syncAudience(db, cfg, fakeMeta([row({ age: '18-24', gender: 'male' }, 500, 1, 0), row({ age: '25-34', gender: 'female' }, 500, 0, 0)]).get, { now: NOW });
     const p = audienceProfile(db);
     assert.equal(p.goal, 'clicks');
-    assert.deepEqual([p.suggestion!.confidence, p.suggestion!.gender], ['thin', 'all'], 'clicks never leave a gender out');
+    assert.equal(p.suggestion, null, 'clicks alone never suggest an age or gender');
+    assert.deepEqual(p.meta_totals, { clicks: 100, add_to_cart: 1, purchases: 0 });
+    orders(db, Array.from({ length: 12 }, (_, i): [string, string] => ['KL', `a${i}@x.com`]));
+    const s = audienceProfile(db).suggestion!;
+    assert.deepEqual([s.age_min, s.age_max, s.gender, s.states, s.confidence], [18, 65, 'all', ['Kerala'], 'thin']);
   });
 
   test('a Meta error is kept for the page and does not throw', async () => {

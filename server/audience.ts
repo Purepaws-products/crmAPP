@@ -106,6 +106,12 @@ const STATES: Record<string, string> = {
   CH: 'Chandigarh', DN: 'Dadra and Nagar Haveli', DD: 'Daman and Diu', DL: 'Delhi', LD: 'Lakshadweep', PY: 'Puducherry',
 };
 const ALIASES: Record<string, string> = { orissa: 'Odisha', 'new delhi': 'Delhi', pondicherry: 'Puducherry', uttaranchal: 'Uttarakhand', 'jammu & kashmir': 'Jammu and Kashmir' };
+/** Old and alternative names buyers type, so one city isn't counted as two. */
+const CITY_ALIASES: Record<string, string> = {
+  bangalore: 'bengaluru', 'bangalore urban': 'bengaluru', 'bengaluru urban': 'bengaluru', banglore: 'bengaluru', bombay: 'mumbai', madras: 'chennai', cochin: 'kochi', ernakulam: 'kochi',
+  trivandrum: 'thiruvananthapuram', calicut: 'kozhikode', trichur: 'thrissur', quilon: 'kollam', alleppey: 'alappuzha', palghat: 'palakkad', cannanore: 'kannur',
+  delhi: 'new delhi', gurgaon: 'gurugram', mysore: 'mysuru', mangalore: 'mangaluru', calcutta: 'kolkata', poona: 'pune',
+};
 const BY_NAME = new Map(Object.values(STATES).map((n) => [n.toLowerCase(), n]));
 
 /** "KL", "kerala" and Meta's "Kerala" all become "Kerala"; anything unknown is kept as written. */
@@ -217,7 +223,8 @@ export function audienceProfile(db: Db): AudienceProfile {
       s.revenue += o.total;
       s.who.add(o.who);
     }
-    const c = o.city?.trim().toLowerCase();
+    const typed = o.city?.trim().toLowerCase().replace(/[.,]+$/, '');
+    const c = typed && (CITY_ALIASES[typed] ?? typed);
     if (c) cities.set(c, (cities.get(c) ?? 0) + 1);
   }
   for (const r of raw.filter((x) => x.breakdown === 'region')) {
@@ -238,6 +245,7 @@ export function audienceProfile(db: Db): AudienceProfile {
     error: getSetting(db, 'ad_audience_error') || null,
     goal,
     goal_total: goal ? sum(goal) : 0,
+    meta_totals: { clicks: sum('clicks'), add_to_cart: sum('add_to_cart'), purchases: sum('purchases') },
     spend: sum('spend'),
     ages,
     genders,
@@ -254,7 +262,8 @@ function suggest(p: Omit<AudienceProfile, 'suggestion'>): AudienceSuggestion | n
   const reasons: string[] = [];
   let [age_min, age_max] = [18, 65];
   let gender: AdGender = 'all';
-  if (p.goal && p.goal_total >= ENOUGH) {
+  // Clicks say who is curious (and cheap to reach), not who buys: they never narrow ages or gender.
+  if (p.goal && p.goal !== 'clicks' && p.goal_total >= ENOUGH) {
     const word = AUDIENCE_GOAL_LABELS[p.goal];
     const run = bestAges(p.ages);
     age_min = ageBounds(run[0].key).lo;
@@ -265,7 +274,7 @@ function suggest(p: Omit<AudienceProfile, 'suggestion'>): AudienceSuggestion | n
     const men = p.genders.find((g) => g.key === 'male');
     const women = p.genders.find((g) => g.key === 'female');
     // Only leave half the country out when one side is clearly weaker on real buying signals.
-    if (p.goal !== 'clicks' && men && women) {
+    if (men && women) {
       if (women.verdict === 'weak' && men.index > women.index) gender = 'men';
       if (men.verdict === 'weak' && women.index > men.index) gender = 'women';
     }
@@ -304,6 +313,7 @@ export function audienceText(p: AudienceProfile): string[] {
     out.push(
       `Store buyers since ${p.buyers.since}: ${p.buyers.customers} people, ${p.buyers.orders} orders, ${p.buyers.repeat_customers} bought more than once. By state: ${sold.map((s) => `${s.name} ${s.orders} orders (ads spent ₹${Math.round(s.ad_spend)})`).join('; ')}.`,
     );
+  if (p.goal === 'clicks') out.push(`Meta recorded only ${p.meta_totals.purchases} purchases and ${p.meta_totals.add_to_cart} add-to-carts from ${p.meta_totals.clicks} clicks, so ages and gender of buyers are not known. Do not name a buying age or gender.`);
   if (p.cities.length) out.push(`Top cities: ${p.cities.slice(0, 6).map((c) => `${c.name} ${c.orders}`).join(', ')}.`);
   if (p.suggestion) out.push(`Suggested audience (${p.suggestion.confidence} evidence): ages ${p.suggestion.age_min}-${p.suggestion.age_max}, ${p.suggestion.gender}, ${p.suggestion.states.join(', ') || 'all India'}.`);
   return out;

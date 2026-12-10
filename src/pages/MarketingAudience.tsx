@@ -5,13 +5,13 @@ import { Link } from 'react-router-dom';
 import { Target } from 'lucide-react';
 import { AD_GENDER_LABELS, AUDIENCE_GOAL_LABELS, SEGMENT_VERDICT_LABELS, type AudienceProfile, type AudienceSegment, type AudienceSuggestion } from '../../shared/audience.ts';
 import { useWhoBuys } from '../api.ts';
-import { fmtCurrency, fmtDate, fmtMonth, fmtNumber } from '../format.ts';
+import { fmtCurrency, fmtPrice, fmtDate, fmtMonth, fmtNumber } from '../format.ts';
 
 const money = (n: number | null) => (n == null ? '–' : fmtCurrency(Math.round(n)));
 const CONFIDENCE = {
   strong: 'Based on purchases.',
   some: 'Based on add-to-carts: there are too few purchases to compare groups on yet.',
-  thin: 'Thin evidence: based on clicks or store orders only. Confirm it with a test before spending more.',
+  thin: 'States come from your store orders. Ages and gender are left open until Meta records enough purchases or add-to-carts.',
 } as const;
 const VIEWS = { ages: 'Age', genders: 'Gender', groups: 'Age and gender', placements: 'Placement' } as const;
 
@@ -43,6 +43,11 @@ export function WhoBuys() {
         ) : (
           <p className="subtle">Not enough ads or store orders yet to tell who buys.</p>
         )}
+        {p.goal === 'clicks' && (
+          <p className="warn">
+            Meta recorded only {fmtNumber(p.meta_totals.purchases)} purchases and {fmtNumber(p.meta_totals.add_to_cart)} add-to-carts from {fmtNumber(p.meta_totals.clicks)} clicks, so it can't say yet which ages or gender buy. The figures below only show who clicks.
+          </p>
+        )}
         {p.goal ? <Segments p={p} /> : !p.error && <p className="subtle">{p.synced_at ? 'Meta has no ad results by age or gender for this account.' : 'Press Sync now to read ages, gender and places from Meta. The first time can take a few minutes.'}</p>}
         <States p={p} />
       </div>
@@ -65,15 +70,15 @@ function Segments({ p }: { p: AudienceProfile }) {
       </div>
       <div className="table-wrap">
         <table className="table">
-          <thead><tr><th>{VIEWS[view]}</th><th className="right">Spent</th><th className="right">Clicks</th><th>{word[0].toUpperCase() + word.slice(1)}</th><th className="right">Cost each</th><th>For the money</th></tr></thead>
+          <thead><tr><th>{VIEWS[view]}</th><th className="right">Spent</th>{p.goal !== 'clicks' && <th className="right">Clicks</th>}<th>{word[0].toUpperCase() + word.slice(1)}</th><th className="right">Cost each</th><th>For the money</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.key}>
                 <td>{r.label}</td>
                 <td className="right num">{money(r.spend)}</td>
-                <td className="right num">{fmtNumber(r.clicks)}</td>
+                {p.goal !== 'clicks' && <td className="right num">{fmtNumber(r.clicks)}</td>}
                 <td className="num"><div className="who-bar"><span>{fmtNumber(Math.round(r.results))}</span><div className="bar-track"><span className="bar-inline" style={{ display: 'block', width: `${(r.results / max) * 100}%` }} /></div></div></td>
-                <td className="right num">{money(r.cost_per_result)}</td>
+                <td className="right num">{r.cost_per_result == null ? '–' : r.cost_per_result < 20 ? fmtPrice(r.cost_per_result) : money(r.cost_per_result)}</td>
                 <td><span className={`badge verdict-${r.verdict === 'strong' ? 'winner' : r.verdict === 'weak' ? 'drop' : 'untracked'}`}>{SEGMENT_VERDICT_LABELS[r.verdict]}</span></td>
               </tr>
             ))}

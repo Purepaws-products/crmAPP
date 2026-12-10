@@ -57,6 +57,8 @@ export interface AudienceProfile {
   error: string | null;
   goal: AudienceGoal | null;
   goal_total: number;
+  /** What Meta recorded over the whole history, to spot missing tracking. */
+  meta_totals: { clicks: number; add_to_cart: number; purchases: number };
   spend: number;
   ages: AudienceSegment[];
   genders: AudienceSegment[];
