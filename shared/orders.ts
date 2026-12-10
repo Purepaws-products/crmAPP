@@ -165,6 +165,25 @@ export interface OrderDetail extends OrderCard {
   emails: OrderEmailRecord[];
 }
 
+/** What a printed shipping label shows. */
+export interface OrderLabel {
+  id: number;
+  number: string;
+  customer_name: string;
+  phone: string | null;
+  address_1: string | null;
+  address_2: string | null;
+  city: string | null;
+  state: string | null;
+  postcode: string | null;
+  payment_status: PaymentStatus;
+  total: number;
+  placed_at: string;
+  courier: string | null;
+  awb: string | null;
+  items: { name: string; quantity: number }[];
+}
+
 export interface OrderEmailRecord {
   id: number;
   event: 'order_shipped' | 'out_for_delivery' | 'ndr_alert';

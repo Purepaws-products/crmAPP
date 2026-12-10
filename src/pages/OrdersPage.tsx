@@ -40,6 +40,7 @@ import {
 } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtQty, fmtRelative } from '../format.ts';
 import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, TrackingFields, ZohoBadge, courierText, trackingValues } from '../components/OrderParts.tsx';
+import { LabelButton } from '../components/LabelButton.tsx';
 import { useOpenLead } from '../components/LeadDrawer.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -268,6 +269,14 @@ export function OrdersPage() {
                       <span className="stage-swatch" aria-hidden />
                       <span>{ORDER_STAGE_LABELS[stage]}</span>
                       <span className="column-count num">{items.length}</span>
+                      {stage === 'new' && items.some((o) => !awaitingPayment(o)) && (
+                        <LabelButton
+                          className="btn btn-sm column-labels"
+                          ids={items.filter((o) => !awaitingPayment(o)).slice(0, 200).map((o) => o.id)}
+                          text="Labels"
+                          title="Download shipping labels for every order here that is ready to ship"
+                        />
+                      )}
                     </div>
                     <div className="column-value num">{fmtCurrency(total)}{stage === 'delivered' ? ' · last 30 days' : ''}</div>
                   </header>
@@ -799,8 +808,15 @@ function OrderActions({
     if (note !== null) run('cancel', { note }, `#${o.number} cancelled`);
   };
 
-  if (o.stage === 'delivered' || o.stage === 'cancelled')
-    return <p className="subtle">{o.stage === 'delivered' ? 'Delivered. Nothing left to do.' : `Cancelled ${o.cancelled_at ? fmtRelative(o.cancelled_at) : ''}.`}</p>;
+  if (o.stage === 'cancelled') return <p className="subtle">{`Cancelled ${o.cancelled_at ? fmtRelative(o.cancelled_at) : ''}.`}</p>;
+  const label = <LabelButton ids={[o.id]} text="Shipping label" title="Download a 150 × 100 mm label (PDF)" />;
+  if (o.stage === 'delivered')
+    return (
+      <div className="order-actions">
+        {label}
+        <p className="subtle" style={{ flexBasis: '100%' }}>Delivered. Nothing left to do.</p>
+      </div>
+    );
 
   return (
     <div className="order-actions">
@@ -832,6 +848,7 @@ function OrderActions({
           )}
         </>
       )}
+      {label}
       <button className="btn btn-danger" disabled={busy} onClick={cancel}>
         <Ban aria-hidden /> Cancel order
       </button>
