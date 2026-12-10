@@ -95,6 +95,7 @@ describe('creative tests: in Meta', () => {
     const id = draft(db);
     const meta = fakeMeta();
     await assert.rejects(createInMeta(db, cfg, meta.post, draft(db, 1)), /at least two/);
+    await assert.rejects(createInMeta(db, cfg, meta.post, draft(db, 2, { pixel_id: '' })), /no pixel/);
 
     meta.failNext('/adcreatives');
     await assert.rejects(createInMeta(db, cfg, meta.post, id, NOW), /Meta refused the creative "C1"/);

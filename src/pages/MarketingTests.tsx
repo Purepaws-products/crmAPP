@@ -132,7 +132,7 @@ function NewTest({ onCancel }: { onCancel: () => void }) {
   const nav = useNavigate();
   const toast = useToast();
   if (assets.isLoading) return <div className="loading">Reading your pages and pixels from Meta…</div>;
-  if (assets.isError) return <div className="card alert-card"><div className="card-body"><p className="warn">Couldn't read your pages from Meta: {assets.error.message}</p></div></div>;
+  if (assets.isError && !assets.data) return <div className="card alert-card"><div className="card-body"><p className="warn">Couldn't read your pages from Meta: {assets.error.message}</p></div></div>;
   return (
     <div className="card">
       <div className="card-header"><h2>New creative test</h2></div>
@@ -153,6 +153,17 @@ function NewTest({ onCancel }: { onCancel: () => void }) {
 
 // ---------- settings form ----------
 
+/** The pixel exists on the store but Meta hasn't connected it to this ad account. */
+function PixelHelp() {
+  const again = useMetaAssets();
+  return (
+    <small className="warn">
+      Meta hasn't connected the store's pixel to this ad account. In Meta Business settings, open Data sources, Datasets, pick the pixel, then Connected assets, and add the ad account. You can save and make the ads now; the pixel is only needed before Create in Meta.{' '}
+      <button type="button" className="link-btn" disabled={again.isFetching} onClick={() => again.refetch()}>{again.isFetching ? 'Checking…' : 'Check again'}</button>
+    </small>
+  );
+}
+
 function TestForm({
   assets,
   initial,
@@ -172,6 +183,11 @@ function TestForm({
 }) {
   const [s, setS] = useState(initial);
   const set = <K extends keyof AdTestInput>(k: K, v: AdTestInput[K]) => setS((x) => ({ ...x, [k]: v }));
+  // Picks the store's pixel as soon as Meta lists it.
+  const pixel = assets.pixels[0]?.id;
+  useEffect(() => {
+    if (pixel) setS((x) => (x.pixel_id ? x : { ...x, pixel_id: pixel }));
+  }, [pixel]);
   const n = Math.max(2, variants);
   const total = s.daily_budget * n;
   const who = useWhoBuys().data?.suggestion;
@@ -279,10 +295,11 @@ function TestForm({
       </label>
       <label className="field">
         <span>Pixel</span>
-        <select className="input" required value={s.pixel_id} onChange={(e) => set('pixel_id', e.target.value)}>
-          {!assets.pixels.length && <option value="">No pixels found</option>}
+        <select className="input" value={s.pixel_id} onChange={(e) => set('pixel_id', e.target.value)}>
+          {!s.pixel_id && <option value="">{assets.pixels.length ? 'Pick the pixel' : 'No pixels found'}</option>}
           {assets.pixels.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
+        {!assets.pixels.length && <PixelHelp />}
       </label>
       <label className="field wide">
         <span>Shop link</span>

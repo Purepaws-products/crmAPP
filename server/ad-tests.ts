@@ -234,6 +234,7 @@ export async function createInMeta(db: Db, cfg: MetaAdsConfig, post: MetaPost, i
   if (!t) throw new HttpError(404, 'No such test');
   if (t.status !== 'draft') throw new HttpError(409, 'Already created in Meta');
   if (t.variants.length < 2) throw new HttpError(400, 'Add at least two creatives to compare.');
+  if (!t.pixel_id) throw new HttpError(400, 'This test has no pixel, so Meta could not count orders. Press Change under Settings, pick the pixel and save.');
   checkTest(t, t.variants.length);
   const { start, end, endDate } = times(t, now);
   const step = async <T>(action: string, detail: string, fn: () => Promise<T>) => {

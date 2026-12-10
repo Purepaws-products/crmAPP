@@ -225,7 +225,8 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     optimize_for: z.enum(OPTIMIZE_FOR),
     page_id: z.string().min(1, 'Pick the Facebook page'),
     instagram_id: z.string().nullable(),
-    pixel_id: z.string().min(1, 'Pick the pixel'),
+    // Empty until Meta shares the pixel with the ad account; needed before Create in Meta.
+    pixel_id: z.string().max(40),
     link: z.string().url('Use the full shop link, starting https://'),
     coupon_code: z.string().trim().toLowerCase().max(60).nullable(),
   });
