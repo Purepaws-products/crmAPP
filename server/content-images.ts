@@ -40,7 +40,7 @@ export interface ImageService {
 /** Out of credit, over quota or billing not set up: try the next service. */
 export class QuotaError extends Error {}
 
-const GEMINI_MODEL = 'gemini-3.1-flash-image'; // Nano Banana 2; gemini-3-pro-image is Nano Banana Pro
+const GEMINI_MODEL = 'gemini-nano-banana-3'; // half the price of gemini-3.1-flash-image; gemini-3-pro-image is Nano Banana Pro
 const OPENAI_MODEL = 'gpt-image-2.6-sunburst';
 
 const QUOTA = /quota|billing|RESOURCE_EXHAUSTED|rate.?limit|insufficient|credit|limit: 0|exceeded/i;

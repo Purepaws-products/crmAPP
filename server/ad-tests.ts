@@ -20,6 +20,7 @@ import {
   type AdTestStatus,
   type AdVariant,
   type AdVariantInput,
+  type AdVariantWords,
   type MetaAssets,
 } from '../shared/ad-tests.ts';
 
@@ -154,6 +155,13 @@ export function addVariant(db: Db, testId: number, v: AdVariantInput) {
   if (v.source === 'page_post' && !v.post_id) throw new HttpError(400, 'Paste the Facebook post link or id.');
   if (v.source === 'content' && !v.image_hash) throw new HttpError(400, 'Pick a post from the content studio first.');
   db.prepare('INSERT INTO ad_test_variants (test_id, creative) VALUES (?, ?)').run(testId, JSON.stringify(v));
+}
+
+export function updateVariant(db: Db, testId: number, variantId: number, w: AdVariantWords) {
+  draftOnly(getTest(db, testId));
+  const v = db.prepare('SELECT creative FROM ad_test_variants WHERE id = ? AND test_id = ?').get(variantId, testId) as { creative: string } | undefined;
+  if (!v) throw new HttpError(404, 'No such creative');
+  db.prepare('UPDATE ad_test_variants SET creative = ? WHERE id = ?').run(JSON.stringify({ ...(JSON.parse(v.creative) as AdVariantInput), ...w }), variantId);
 }
 
 export function removeVariant(db: Db, testId: number, variantId: number) {

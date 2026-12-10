@@ -11,7 +11,7 @@ import { REPORT_TEMPLATE, buildWeeklyReport, reportSettings, reportWeek, saveRep
 import { audienceStatus, createLookalike, sendAudience } from './meta-audiences.ts';
 import { emailConfigFromEnv, resendSender, type Sender } from './email.ts';
 import { cachedTemplates, waConfigFromEnv } from './whatsapp.ts';
-import { addVariant, createInMeta, createTest, deleteTest, getTest, listActions, listTests, metaAssets, pauseVariant, removeVariant, runAutopilot, searchLocations, setAutopilot, startTest, stopTest, updateTest, uploadImage } from './ad-tests.ts';
+import { addVariant, createInMeta, createTest, deleteTest, getTest, listActions, listTests, metaAssets, pauseVariant, removeVariant, runAutopilot, searchLocations, setAutopilot, startTest, stopTest, updateTest, updateVariant, uploadImage } from './ad-tests.ts';
 import { MAX_DAILY_TOTAL, OPTIMIZE_FOR } from '../shared/ad-tests.ts';
 import { AUDIENCE_KEYS, type AdReportStatus, type AudienceKey } from '../shared/marketing.ts';
 
@@ -240,6 +240,7 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
       .nullable()
       .transform((s) => (s ? (/(\d+)_(\d+)/.exec(s)?.[0] ?? s) : null)),
     primary_text: z.string().trim().max(2000),
+    content_post_id: z.number().int().positive().nullable().optional(),
     headline: z.string().trim().max(255),
     description: z.string().trim().max(255).nullable(),
     link: z.string().url().nullable(),
@@ -303,6 +304,12 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     const id = testId(req.params.id);
     addVariant(db, id, parse(variantInput, req.body));
     res.status(201).json(getTest(db, id));
+  });
+
+  r.put('/tests/:id/variants/:variant', (req, res) => {
+    const id = testId(req.params.id);
+    updateVariant(db, id, Number(req.params.variant), parse(variantInput.pick({ label: true, primary_text: true, headline: true, description: true }), req.body));
+    res.json(getTest(db, id));
   });
 
   r.delete('/tests/:id/variants/:variant', (req, res) => {

@@ -65,7 +65,12 @@ export interface AdVariantInput {
   description: string | null;
   /** Overrides the test's link for this creative. */
   link: string | null;
+  /** content: the studio post it came from. */
+  content_post_id?: number | null;
 }
+
+/** The words of a creative, which can be changed until it is in Meta. */
+export type AdVariantWords = Pick<AdVariantInput, 'label' | 'primary_text' | 'headline' | 'description'>;
 
 export interface AdVariant extends AdVariantInput {
   id: number;

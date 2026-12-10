@@ -1245,3 +1245,12 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .who-best .btn { margin-top: 6px; }
 .who-bar { display: grid; grid-template-columns: 48px minmax(48px, 1fr); align-items: center; gap: 8px; }
 .who-buys td:first-child { white-space: nowrap; }
+/* Ads made by the content studio */
+.variant img.big { width: 112px; height: auto; max-height: 160px; }
+.variant { align-items: flex-start; }
+.variant-text { white-space: pre-wrap; max-width: 60ch; }
+.variant-edit { display: flex; flex-direction: column; gap: 8px; width: min(52ch, 100%); }
+.variant-edit textarea.input { height: auto; padding-top: 8px; padding-bottom: 8px; }
+.studio-done { margin-bottom: 16px; }
+.studio-done p, .studio-done ul { margin: 0 0 8px; }
+.variant > :last-child { flex: 1; min-width: 0; }

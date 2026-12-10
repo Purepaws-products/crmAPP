@@ -79,7 +79,7 @@ export function claudeContentCaller(apiKey: string): ContentCaller {
 
 // ---------- what Claude returns ----------
 
-const SlideOut = z.object({
+export const SlideOut = z.object({
   layout: z.enum(LAYOUTS),
   headline: z.string(),
   sub: z.string(),
@@ -153,7 +153,7 @@ function salesBySku(db: Db) {
     .all() as { sku: string; name: string; units: number }[];
 }
 
-function context(db: Db, today: string) {
+export function context(db: Db, today: string) {
   const b = getBrand(db);
   const products = storeProducts(db);
   const packs = new Set((db.prepare("SELECT DISTINCT sku FROM content_assets WHERE kind = 'pack' AND sku IS NOT NULL").all() as { sku: string }[]).map((r) => r.sku));
@@ -219,7 +219,7 @@ function context(db: Db, today: string) {
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() : s);
 
-function toInput(db: Db, out: CopyOut, brandTags: string, shopLink: string, skus: Map<string, string | null>, used: Map<number, number>, keep?: Post): PostInput {
+export function toInput(db: Db, out: CopyOut, brandTags: string, shopLink: string, skus: Map<string, string | null>, used: Map<number, number>, keep?: Post): PostInput {
   const sku = out.sku && skus.has(out.sku) ? out.sku : null;
   const count = out.format === 'carousel' ? Math.min(6, Math.max(2, out.slides.length)) : 1;
   const raw = out.slides.slice(0, count);

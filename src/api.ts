@@ -56,7 +56,7 @@ import type {
 import type { ShippingStatus, ShippingSyncResult } from '../shared/shipping.ts';
 import type { AdReportStatus, AudienceKey, AudienceStatus, MarketingAnalysis, MarketingOverview, MarketingSettings, MetaAdsStatus } from '../shared/marketing.ts';
 import type { AudienceProfile } from '../shared/audience.ts';
-import type { AdAction, AdTest, AdTestInput, AdVariantInput, GeoPick, MetaAssets } from '../shared/ad-tests.ts';
+import type { AdAction, AdTest, AdTestInput, AdVariantInput, AdVariantWords, GeoPick, MetaAssets } from '../shared/ad-tests.ts';
 import type {
   WaAudience,
   WaAutomation,
@@ -1007,6 +1007,8 @@ function useTestMutation<V>(fn: (v: V) => Promise<AdTest>) {
 export const useCreateAdTest = () => useTestMutation((s: AdTestInput) => request<AdTest>('/marketing/tests', { method: 'POST', body: JSON.stringify(s) }));
 export const useUpdateAdTest = (id: number) => useTestMutation((s: AdTestInput) => request<AdTest>(`/marketing/tests/${id}`, { method: 'PUT', body: JSON.stringify(s) }));
 export const useAddVariant = (id: number) => useTestMutation((v: AdVariantInput) => request<AdTest>(`/marketing/tests/${id}/variants`, { method: 'POST', body: JSON.stringify(v) }));
+export const useUpdateVariant = (id: number) =>
+  useTestMutation(({ variant, words }: { variant: number; words: AdVariantWords }) => request<AdTest>(`/marketing/tests/${id}/variants/${variant}`, { method: 'PUT', body: JSON.stringify(words) }));
 export const useRemoveVariant = (id: number) => useTestMutation((variant: number) => request<AdTest>(`/marketing/tests/${id}/variants/${variant}`, { method: 'DELETE' }));
 export const useTestAction = (id: number) =>
   useTestMutation((action: 'create' | 'start' | 'stop') => request<AdTest>(`/marketing/tests/${id}/${action}`, { method: 'POST' }));

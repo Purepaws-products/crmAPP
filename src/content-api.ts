@@ -1,4 +1,5 @@
 // Hooks for the content studio (/api/content).
+import type { AdIdeasInput, AdIdeasResult } from '../shared/ad-ideas.ts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, request } from './api.ts';
 import type { Asset, AssetKind, BrandKit, ContentStatus, ImageSettings, ImagesInfo, MetaPage, PlanInput, PlanResult, Post, PostInput, ShotDirection, ShotInput, ShotResult, StoreProductInfo, UploadKind } from '../shared/content.ts';
@@ -112,3 +113,4 @@ export const makeShot = (v: Omit<ShotInput, 'brief'> & { prompt: string; refs: n
 export const review = (id: number) => request<Post>(`/content/posts/${id}/review`, post());
 export const overrideReview = (id: number) => request<Post>(`/content/posts/${id}/review/override`, post());
 export const rewrite = (id: number, instruction: string) => request<Post>(`/content/posts/${id}/rewrite`, post({ instruction }));
+export const adIdeas = (v: AdIdeasInput) => request<AdIdeasResult>('/content/ad-ideas', post(v));

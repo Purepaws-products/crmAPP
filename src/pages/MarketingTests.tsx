@@ -36,6 +36,7 @@ import {
 import { fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { useToast } from '../components/Toast.tsx';
 import { AD_GENDERS, AD_GENDER_LABELS } from '../../shared/audience.ts';
+import { StudioAds, VariantWords } from './MarketingStudio.tsx';
 import { suggestionText } from './MarketingAudience.tsx';
 import { VerdictBadge } from './MarketingInsights.tsx';
 
@@ -371,6 +372,7 @@ export function AdTestPage() {
         <div className="card alert-card"><div className="card-body"><p className="warn">Meta stopped part way: {t.error} Fix it and press Create in Meta again; what's already made is kept.</p></div></div>
       )}
       {t.status === 'draft' ? <DraftSettings t={t} /> : <Autopilot t={t} />}
+      {t.status === 'draft' && n < 5 && <StudioAds t={t} />}
       <Variants t={t} />
       {t.status === 'draft' && n < 5 && <AddVariant t={t} />}
       <ActionLog actions={t.actions} />
@@ -502,10 +504,11 @@ function Variants({ t }: { t: AdTest }) {
             <tr key={v.id}>
               <td>
                 <div className="variant">
-                  {v.image_url && <img src={v.image_url} alt="" />}
+                  {v.image_url && <a href={v.image_url} target="_blank" rel="noreferrer" title="See the picture"><img src={v.image_url} alt={v.label} className={inMeta ? undefined : 'big'} /></a>}
                   <div>
                     <strong>{v.label}</strong>
                     <span className="subtle">{v.source === 'page_post' ? `Facebook post ${v.post_id}` : v.headline}</span>
+                    {!inMeta && v.source !== 'page_post' && <VariantWords t={t} v={v} />}
                     {v.paused_reason && <span className="subtle warn">{v.paused_reason}</span>}
                   </div>
                 </div>
@@ -576,6 +579,7 @@ function AddVariant({ t }: { t: AdTest }) {
       setV((x) => ({
         ...x,
         source: 'content',
+        content_post_id: p.id,
         label: x.label || p.title.slice(0, 60),
         image_hash: r.hash,
         image_url: r.url ?? url,
@@ -599,7 +603,7 @@ function AddVariant({ t }: { t: AdTest }) {
 
   return (
     <div className="card">
-      <div className="card-header"><h2>Add a creative</h2><span className="subtle">{t.variants.length} of 5</span></div>
+      <div className="card-header"><h2>Add one yourself</h2><span className="subtle">{t.variants.length} of 5</span></div>
       <div className="card-body">
         <form className="test-form" onSubmit={submit}>
           <label className="field">
