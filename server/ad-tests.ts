@@ -211,6 +211,7 @@ export function targeting(s: AdTestInput) {
     geo_locations: { ...(regions.length ? { regions } : {}), ...(cities.length ? { cities } : {}), ...(countries.length ? { countries } : {}), location_types: ['home', 'recent'] },
     age_min: s.age_min,
     age_max: s.age_max,
+    ...(s.gender === 'men' ? { genders: [1] } : s.gender === 'women' ? { genders: [2] } : {}),
     // Keep Meta to the ages and places chosen, so the creatives are compared on the same people.
     targeting_automation: { advantage_audience: 0 },
   };

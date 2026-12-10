@@ -95,6 +95,9 @@ function friendlyError(code: number | null, message: string) {
   return message;
 }
 
+/** Reads every page of a Graph API list. */
+export const metaPages = <T>(get: MetaGet, first: string) => all<T>(get, first);
+
 async function all<T>(get: MetaGet, first: string): Promise<T[]> {
   const out: T[] = [];
   let next: string | null = first;
@@ -139,6 +142,12 @@ export function pickAction(list: Action[] | undefined, types: string[]) {
 const PURCHASE = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase', 'onsite_web_purchase'];
 const ADD_TO_CART = ['omni_add_to_cart', 'add_to_cart', 'offsite_conversion.fb_pixel_add_to_cart'];
 const CHECKOUT = ['omni_initiated_checkout', 'initiate_checkout', 'offsite_conversion.fb_pixel_initiate_checkout'];
+
+/** Purchases and add-to-carts from an insights row's actions. */
+export const metaActions = (actions: unknown) => {
+  const list = Array.isArray(actions) ? (actions as Action[]) : undefined;
+  return { purchases: pickAction(list, PURCHASE), add_to_cart: pickAction(list, ADD_TO_CART) };
+};
 
 // Currencies Meta counts in whole units; the rest (INR included) come in paise / cents.
 const NO_MINOR_UNITS = new Set(['CLP', 'COP', 'CRC', 'HUF', 'ISK', 'IDR', 'JPY', 'KRW', 'PYG', 'TWD', 'VND']);

@@ -1,4 +1,6 @@
 import express from 'express';
+import { audienceProfile, audienceText, stateName, syncAudience } from './audience.ts';
+import { AD_GENDERS } from '../shared/audience.ts';
 import { z } from 'zod';
 import type { Db } from './db.ts';
 import { HttpError, parse } from './http.ts';
@@ -55,6 +57,7 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
       // The first sync reads up to two years and can take a while: answer quickly, the page polls the status.
       const run = syncMetaAds(db, cfg, opts.metaGet ?? httpMetaGet(cfg))
         .then(() => runAutopilot(db, opts.metaPost ?? httpMetaPost(cfg)))
+        .then(() => syncAudience(db, cfg, opts.metaGet ?? httpMetaGet(cfg), { force: true }))
         .catch((err) => {
         if (!(err instanceof MetaAdsError)) console.error('Meta ads sync failed:', err);
       });
@@ -69,6 +72,11 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     const p = parse(period, req.query);
     checkPeriod(p);
     res.json(overview(p.from, p.to));
+  });
+
+  /** Who buys: ad results by age, gender and placement, and store orders by state. */
+  r.get('/who-buys', (_req, res) => {
+    res.json(audienceProfile(db));
   });
 
   r.get('/settings', (_req, res) => {
@@ -213,6 +221,7 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     age_min: z.number().int().min(18).max(65),
     age_max: z.number().int().min(18).max(65),
     locations: z.array(geo).max(25),
+    gender: z.enum(AD_GENDERS).default('all'),
     optimize_for: z.enum(OPTIMIZE_FOR),
     page_id: z.string().min(1, 'Pick the Facebook page'),
     instagram_id: z.string().nullable(),
@@ -246,6 +255,15 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     if (q.length < 2) return void res.json([]);
     const { get } = metaWrite();
     res.json(await meta502(() => searchLocations(get, q)));
+  });
+
+  /** The suggested audience as Meta's own location keys, ready for a new test. */
+  r.get('/who-buys/places', async (_req, res) => {
+    const states = audienceProfile(db).suggestion?.states ?? [];
+    if (!states.length) return void res.json([]);
+    const { get } = metaWrite();
+    const found = await meta502(() => Promise.all(states.map(async (n) => (await searchLocations(get, n)).find((l) => l.type === 'region' && stateName(l.name) === n))));
+    res.json(found.filter(Boolean));
   });
 
   /** An image for a creative, uploaded to the ad account's image library. */
@@ -331,7 +349,7 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     const call = opts.analysisCaller ?? (analysisReady(env) ? claudeCaller(env.ANTHROPIC_API_KEY!.trim()) : null);
     if (!call) throw new HttpError(400, 'Add a Claude API key on the server (ANTHROPIC_API_KEY) to get written analysis.');
     try {
-      res.json(await writeAnalysis(db, overview(p.from, p.to), call));
+      res.json(await writeAnalysis(db, overview(p.from, p.to), call, new Date(), audienceText(audienceProfile(db))));
     } catch (err) {
       console.error('Ad analysis failed:', err instanceof Error ? err.message : err);
       throw new HttpError(502, `The analysis couldn't be written: ${err instanceof Error ? err.message : String(err)}`);

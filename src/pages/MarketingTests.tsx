@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { usePosts } from '../content-api.ts';
 import { istDate, type Post } from '../../shared/content.ts';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, FlaskConical, ImageUp, Pause, Play, Plus, Square, Trash2, X } from 'lucide-react';
 import {
   MAX_DAILY_TOTAL,
@@ -16,6 +16,7 @@ import {
   type MetaAssets,
 } from '../../shared/ad-tests.ts';
 import {
+  fetchWhoBuysPlaces,
   uploadAdImage,
   useAddVariant,
   useAdTest,
@@ -30,9 +31,12 @@ import {
   useSetAutopilot,
   useTestAction,
   useUpdateAdTest,
+  useWhoBuys,
 } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { useToast } from '../components/Toast.tsx';
+import { AD_GENDERS, AD_GENDER_LABELS } from '../../shared/audience.ts';
+import { suggestionText } from './MarketingAudience.tsx';
 import { VerdictBadge } from './MarketingInsights.tsx';
 
 const money = (n: number | null) => (n == null ? '–' : fmtCurrency(Math.round(n)));
@@ -48,6 +52,7 @@ function blankTest(assets: MetaAssets | undefined): AdTestInput {
     start_date: indiaToday(),
     age_min: 22,
     age_max: 55,
+    gender: 'all',
     locations: [{ key: 'IN', type: 'country', name: 'India' }],
     optimize_for: 'PURCHASE',
     page_id: page?.id ?? '',
@@ -63,7 +68,8 @@ function blankTest(assets: MetaAssets | undefined): AdTestInput {
 export function AdTestsPage() {
   const status = useMarketingStatus();
   const tests = useAdTests();
-  const [adding, setAdding] = useState(false);
+  const [params] = useSearchParams();
+  const [adding, setAdding] = useState(params.has('who'));
   const connected = status.data?.connected;
 
   return (
@@ -81,7 +87,7 @@ export function AdTestsPage() {
         )}
       </div>
       {status.data && !connected && <div className="empty">Connect Meta ads on the Ads page first.</div>}
-      {adding && <NewTest onCancel={() => setAdding(false)} />}
+      {adding && connected && <NewTest onCancel={() => setAdding(false)} />}
       {tests.isLoading && <div className="loading">Loading…</div>}
       {tests.data && tests.data.length === 0 && !adding && connected && (
         <div className="card"><div className="card-body">
@@ -167,6 +173,27 @@ function TestForm({
   const set = <K extends keyof AdTestInput>(k: K, v: AdTestInput[K]) => setS((x) => ({ ...x, [k]: v }));
   const n = Math.max(2, variants);
   const total = s.daily_budget * n;
+  const who = useWhoBuys().data?.suggestion;
+  const toast = useToast();
+  const [params] = useSearchParams();
+  const [filling, setFilling] = useState(false);
+  const fillWho = async () => {
+    if (!who) return;
+    setFilling(true);
+    try {
+      const places = await fetchWhoBuysPlaces();
+      setS((x) => ({ ...x, age_min: who.age_min, age_max: who.age_max, gender: who.gender, locations: places.length ? places : [{ key: 'IN', type: 'country', name: 'India' }] }));
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFilling(false);
+    }
+  };
+  // Arriving from "Test ads on this audience": fill it in once.
+  const fillOnOpen = params.has('who') && !initial.name && !!who;
+  useEffect(() => {
+    if (fillOnOpen) void fillWho();
+  }, [fillOnOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   const submit = (e: FormEvent) => {
     e.preventDefault();
     onSubmit({ ...s, coupon_code: s.coupon_code?.trim() || null });
@@ -194,6 +221,24 @@ function TestForm({
         <span>First day</span>
         <input className="input" type="date" min={indiaToday()} value={s.start_date} onChange={(e) => set('start_date', e.target.value)} />
       </label>
+      {who && (
+        <div className="field wide">
+          <span>Best audience so far</span>
+          <div className="btn-row">
+            {suggestionText(who)}
+            <button type="button" className="btn btn-sm" disabled={filling} onClick={fillWho}>{filling ? 'Filling in…' : 'Use it'}</button>
+          </div>
+          <small className="subtle">From Who buys on the Ads page. You can change any of it below.</small>
+        </div>
+      )}
+      <div className="field">
+        <span>Show to</span>
+        <div className="seg" role="group" aria-label="Show to">
+          {AD_GENDERS.map((g) => (
+            <button key={g} type="button" aria-pressed={(s.gender ?? 'all') === g} onClick={() => set('gender', g)}>{AD_GENDER_LABELS[g]}</button>
+          ))}
+        </div>
+      </div>
       <div className="field">
         <span>Ages</span>
         <div className="btn-row">
@@ -395,7 +440,7 @@ function DraftSettings({ t }: { t: AdTest }) {
       <div className="card-body">
         {!open ? (
           <p className="subtle">
-            Ages {t.age_min}–{t.age_max} in {t.locations.map((g) => g.name).join(', ')} · looking for {t.optimize_for === 'PURCHASE' ? 'purchases' : 'add to carts'} · sends people to {t.link}
+            {AD_GENDER_LABELS[t.gender ?? 'all']}, ages {t.age_min}–{t.age_max} in {t.locations.map((g) => g.name).join(', ')} · looking for {t.optimize_for === 'PURCHASE' ? 'purchases' : 'add to carts'} · sends people to {t.link}
             {t.coupon_code && ` · code ${t.coupon_code.toUpperCase()}`}
           </p>
         ) : assets.data ? (

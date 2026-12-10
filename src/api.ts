@@ -55,6 +55,7 @@ import type {
 } from '../shared/orders.ts';
 import type { ShippingStatus, ShippingSyncResult } from '../shared/shipping.ts';
 import type { AdReportStatus, AudienceKey, AudienceStatus, MarketingAnalysis, MarketingOverview, MarketingSettings, MetaAdsStatus } from '../shared/marketing.ts';
+import type { AudienceProfile } from '../shared/audience.ts';
 import type { AdAction, AdTest, AdTestInput, AdVariantInput, GeoPick, MetaAssets } from '../shared/ad-tests.ts';
 import type {
   WaAudience,
@@ -907,7 +908,10 @@ export function useSyncMetaAds() {
   return useMutation({
     mutationFn: () => request<MetaAdsStatus>('/marketing/meta/sync', { method: 'POST' }),
     onSuccess: (s) => qc.setQueryData(['marketing-status'], s),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['marketing-overview'] });
+      qc.invalidateQueries({ queryKey: ['who-buys'] });
+    },
   });
 }
 
@@ -960,6 +964,12 @@ export function useSendAudience() {
     onSuccess: (s) => qc.setQueryData(['meta-audiences'], s),
   });
 }
+
+// ---------- Who buys ----------
+
+export const useWhoBuys = () => useQuery({ queryKey: ['who-buys'], queryFn: () => request<AudienceProfile>('/marketing/who-buys') });
+/** The suggested states as Meta location keys (empty: all India). */
+export const fetchWhoBuysPlaces = () => request<GeoPick[]>('/marketing/who-buys/places');
 
 // ---------- Creative tests (Ads step 4) ----------
 

@@ -1233,3 +1233,15 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .ct-cap .input { width: 64px; }
 .test-form .seg { align-self: flex-start; max-width: 100%; }
 .test-form .seg button { white-space: nowrap; }
+/* Who buys */
+.who-buys { display: flex; flex-direction: column; gap: 24px; }
+.who-buys h3 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.who-buys section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.who-buys p { margin: 0; }
+.who-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.who-best { display: flex; flex-direction: column; gap: 6px; }
+.who-best strong { font-size: 20px; line-height: 28px; font-weight: 600; }
+.who-best ul { margin: 0; padding-left: 18px; }
+.who-best .btn { margin-top: 6px; }
+.who-bar { display: grid; grid-template-columns: 48px minmax(48px, 1fr); align-items: center; gap: 8px; }
+.who-buys td:first-child { white-space: nowrap; }

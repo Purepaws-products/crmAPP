@@ -4,6 +4,7 @@
 //
 // Settings (environment):
 //   ANTHROPIC_API_KEY   a Claude API key (console.anthropic.com), shared with the ads analysis
+import { audienceProfile, audienceText } from './audience.ts';
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
@@ -165,6 +166,7 @@ function context(db: Db, today: string) {
     slides: string;
     scheduled_at: string | null;
   }[];
+  const who = audienceText(audienceProfile(db));
   const lines = [
     `Today in India: ${today}.`,
     '',
@@ -197,6 +199,9 @@ function context(db: Db, today: string) {
     '',
     'Best sellers, last 60 days (units):',
     ...(salesBySku(db).map((s) => `- ${s.sku} ${s.name}: ${s.units}`) || []),
+    '',
+    'Who buys (write for these people; never mention ages, gender or these figures in a post):',
+    ...(who.length ? who : ['- (not known yet)']),
     '',
     'Active discount codes:',
     ...(coupons.length ? coupons.map((c) => `- ${c.code.toUpperCase()}: ${c.label}${c.expires ? `, ends ${c.expires}` : ''}`) : ['- (none)']),

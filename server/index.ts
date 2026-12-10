@@ -19,6 +19,7 @@ import { httpMetaPost, metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-
 import { scheduleAdsReport } from './ads-report.ts';
 import { refreshAudiences } from './meta-audiences.ts';
 import { runAutopilot } from './ad-tests.ts';
+import { syncAudience } from './audience.ts';
 import { httpGraph, scheduleContent, socialConfigFromEnv } from './content-publish.ts';
 
 const port = Number(process.env.PORT ?? 3001);
@@ -86,10 +87,13 @@ if (shipping.length && auth.password) {
 const metaAds = metaAdsConfigFromEnv();
 if (metaAds.cfg && auth.password) {
   // After each sync, creative tests in test mode may pause their losing creatives.
-  const autopilotPost = httpMetaPost(metaAds.cfg);
+  // Who the ads reach and who responds (age, gender, state, placement) is re-read once a day.
+  const adsCfg = metaAds.cfg;
+  const autopilotPost = httpMetaPost(adsCfg);
   scheduleMetaAdsSync(db, metaAds.cfg, Math.max(1, Number(process.env.META_ADS_SYNC_HOURS) || 3), async () => {
     const paused = await runAutopilot(db, autopilotPost);
     if (paused.length) console.log(`Test mode paused: ${paused.join(', ')}`);
+    await syncAudience(db, adsCfg);
   });
   console.log(`Meta ads sync enabled (${metaAds.cfg.accountId}).`);
   // Customer lists already sent to Meta are refreshed once a week.

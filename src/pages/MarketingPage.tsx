@@ -7,6 +7,7 @@ import { useMarketingOverview, useMarketingStatus, useSyncMetaAds } from '../api
 import { fmtCompactCurrency, fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { useToast } from '../components/Toast.tsx';
+import { WhoBuys } from './MarketingAudience.tsx';
 import { CustomerLists, WeeklyReport } from './MarketingOutreach.tsx';
 import { AdAlerts, AdAnalysis, CampaignCode, DiscountCodes, OrderWorth, VerdictBadge } from './MarketingInsights.tsx';
 
@@ -220,6 +221,7 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
         </div>
       </div>
 
+      <WhoBuys />
       <AdAnalysis data={data} />
       <TrackingHint data={data} />
       <Campaigns rows={data.campaigns} data={data} />

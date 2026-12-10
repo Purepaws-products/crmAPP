@@ -591,6 +591,21 @@ CREATE TABLE IF NOT EXISTS store_coupons (
   updated_at    TEXT NOT NULL
 );
 
+-- Meta results by age/gender, state and placement, per month (see server/audience.ts).
+CREATE TABLE IF NOT EXISTS ad_audience (
+  platform    TEXT NOT NULL,
+  breakdown   TEXT NOT NULL,               -- age_gender | region | placement
+  seg_a       TEXT NOT NULL,
+  seg_b       TEXT NOT NULL DEFAULT '',
+  month       TEXT NOT NULL,               -- YYYY-MM
+  spend       REAL NOT NULL DEFAULT 0,
+  impressions INTEGER NOT NULL DEFAULT 0,
+  clicks      INTEGER NOT NULL DEFAULT 0,
+  add_to_cart REAL NOT NULL DEFAULT 0,
+  purchases   REAL NOT NULL DEFAULT 0,     -- as Meta counts them
+  PRIMARY KEY (platform, breakdown, seg_a, seg_b, month)
+);
+
 -- A discount code given to one campaign, so orders using it count for that campaign.
 CREATE TABLE IF NOT EXISTS ad_coupons (
   platform    TEXT NOT NULL,

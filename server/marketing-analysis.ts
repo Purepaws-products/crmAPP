@@ -45,10 +45,12 @@ Rules:
 - Judge ads on cost per store order against the owner's goal and break-even. An ad marked "Not tracked" ran without tracking tags: don't call it a loser for having no orders; use the past-ads check instead.
 - Be specific: name the ads and campaigns, give the numbers that matter.
 
-Format (Markdown, under 350 words):
+Format (Markdown, under 420 words):
 ## In short
 One or two sentences.
 ## What's working
+## Who buys
+The ages, gender and states that respond best, only from the group figures given; say when the evidence is clicks rather than purchases. Meta shows ads to whoever is cheapest to reach, so treat small gaps as noise.
 ## What to stop
 ## What to try next
 Three numbered actions at most, the most valuable first, each something the owner can do this week.`;
@@ -122,8 +124,8 @@ export function analysisPrompt(o: MarketingOverview): string {
   return lines.join('\n');
 }
 
-export async function writeAnalysis(db: Db, o: MarketingOverview, call: AnalysisCaller, now = new Date()): Promise<MarketingAnalysis> {
-  const text = await call(SYSTEM, analysisPrompt(o));
+export async function writeAnalysis(db: Db, o: MarketingOverview, call: AnalysisCaller, now = new Date(), audience: string[] = []): Promise<MarketingAnalysis> {
+  const text = await call(SYSTEM, [analysisPrompt(o), ...(audience.length ? ['', 'Who responds and who buys (whole history, not just this period):', ...audience] : [])].join('\n'));
   const a: MarketingAnalysis = { at: now.toISOString(), from: o.from, to: o.to, text };
   setSetting(db, 'marketing_analysis', JSON.stringify(a));
   return a;

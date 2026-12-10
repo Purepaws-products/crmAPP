@@ -2,6 +2,8 @@
 // can't starve one, judged on store orders. Built in the CRM, created in Meta paused, started by
 // the owner. An optional test mode (autopilot) may pause losing ad sets on its own, never more.
 
+import type { AdGender } from './audience.ts';
+
 export const TEST_STATUSES = ['draft', 'created', 'running', 'stopped', 'finished'] as const;
 export type AdTestStatus = (typeof TEST_STATUSES)[number];
 export const TEST_STATUS_LABELS: Record<AdTestStatus, string> = {
@@ -33,6 +35,8 @@ export interface AdTestInput {
   start_date: string; // YYYY-MM-DD (India)
   age_min: number;
   age_max: number;
+  /** Missing on tests made before this setting: everyone. */
+  gender?: AdGender;
   locations: GeoPick[];
   optimize_for: OptimizeFor;
   page_id: string;
