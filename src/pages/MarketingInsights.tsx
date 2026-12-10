@@ -25,7 +25,7 @@ export function AdAlerts({ data }: { data: MarketingOverview }) {
       <div className="card-header">
         <h2><AlertTriangle aria-hidden className="warn" style={{ width: 18, height: 18 }} /> Needs attention</h2>
       </div>
-      <ul className="alert-list">
+      <ul className="ad-list">
         {data.alerts.map((a) => (
           <li key={a.ad_id + a.kind}>
             <span className="cell-primary">{a.name}</span>

@@ -144,7 +144,8 @@ describe('creative tests: in Meta', () => {
     const meta = fakeMeta();
     await assert.rejects(startTest(db, meta.post, id), /Create the test in Meta first/);
     await createInMeta(db, cfg, meta.post, id, NOW);
-    let t = await startTest(db, meta.post, id);
+    await assert.rejects(startTest(db, meta.post, id, new Date('2026-12-12T06:00:00Z')), /end date has passed/);
+    let t = await startTest(db, meta.post, id, NOW);
     assert.equal(t.status, 'running');
     assert.ok(t.started_at);
     assert.deepEqual(meta.calls.at(-1), { path: t.campaign_id, body: { status: 'ACTIVE' } });
@@ -167,7 +168,7 @@ describe('creative tests: test mode', () => {
     const id = draft(db, variants);
     const meta = fakeMeta();
     await createInMeta(db, cfg, meta.post, id, NOW);
-    await startTest(db, meta.post, id);
+    await startTest(db, meta.post, id, NOW);
     db.prepare('UPDATE ad_tests SET started_at = ? WHERE id = ?').run(NOW.toISOString(), id);
     return { id, meta, t: getTest(db, id)! };
   }

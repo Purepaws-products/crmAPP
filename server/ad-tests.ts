@@ -230,11 +230,11 @@ export async function createInMeta(db: Db, cfg: MetaAdsConfig, post: MetaPost, i
   const step = async <T>(action: string, detail: string, fn: () => Promise<T>) => {
     try {
       const r = await fn();
-      log(db, { test_id: id, by: 'owner', action, object_id: (r as { id?: string })?.id ?? null, detail, ok: true });
+      log(db, { test_id: id, by: 'owner', action, object_id: (r as { id?: string })?.id ?? null, detail: `Created ${detail}`, ok: true });
       return r;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      log(db, { test_id: id, by: 'owner', action, object_id: null, detail: `${detail}: ${msg}`, ok: false });
+      log(db, { test_id: id, by: 'owner', action, object_id: null, detail: `creating ${detail}: ${msg}`, ok: false });
       db.prepare('UPDATE ad_tests SET error = ? WHERE id = ?').run(msg.slice(0, 500), id);
       throw new HttpError(502, `Meta refused ${detail}: ${msg}`);
     }
@@ -330,10 +330,13 @@ async function setStatus(db: Db, post: MetaPost, testId: number, objectId: strin
   }
 }
 
-export async function startTest(db: Db, post: MetaPost, id: number) {
+export async function startTest(db: Db, post: MetaPost, id: number, now = new Date()) {
   const t = getTest(db, id);
   if (!t?.campaign_id || (t.status !== 'created' && t.status !== 'stopped')) throw new HttpError(409, 'Create the test in Meta first.');
-  await setStatus(db, post, id, t.campaign_id, 'ACTIVE', 'owner', 'start', `Started "${t.name}": ${t.variants.length} creatives at ₹${t.daily_budget} a day each`);
+  if (t.end_date && t.end_date < indiaToday(now)) throw new HttpError(409, "This test's end date has passed, so Meta wouldn't show it. Make a new test.");
+  const live = t.variants.filter((v) => !v.paused_reason).length;
+  if (!live) throw new HttpError(409, 'Every creative is paused. Resume at least one first.');
+  await setStatus(db, post, id, t.campaign_id, 'ACTIVE', 'owner', 'start', `Started "${t.name}": ${live} creative${live === 1 ? '' : 's'} at ₹${t.daily_budget} a day each`);
   db.prepare("UPDATE ad_tests SET status = 'running', started_at = COALESCE(started_at, ?) WHERE id = ?").run(iso(), id);
   return getTest(db, id)!;
 }

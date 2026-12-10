@@ -91,7 +91,7 @@ export function AdTestsPage() {
       )}
       {tests.data && tests.data.length > 0 && (
         <div className="card">
-          <table className="table">
+          <div className="table-wrap"><table className="table">
             <thead>
               <tr><th>Test</th><th>Status</th><th className="right">Creatives</th><th className="right">A day</th><th>Runs</th><th className="right">Spent</th><th className="right">Store orders</th></tr>
             </thead>
@@ -112,7 +112,7 @@ export function AdTestsPage() {
                 );
               })}
             </tbody>
-          </table>
+          </table></div>
         </div>
       )}
     </>
@@ -339,7 +339,10 @@ function TestButtons({ t }: { t: AdTest }) {
   const nav = useNavigate();
   const toast = useToast();
   const n = t.variants.length;
-  const daily = t.daily_budget * n;
+  // Creatives paused one by one stay paused when the test starts again.
+  const live = t.variants.filter((v) => !v.paused_reason).length;
+  const daily = t.daily_budget * live;
+  const ended = !!t.end_date && t.end_date < indiaToday();
   const run = (a: 'create' | 'start' | 'stop', ok: string) => act.mutate(a, { onSuccess: () => toast(ok), onError: (e) => toast(e.message) });
   const busy = act.isPending;
 
@@ -358,10 +361,11 @@ function TestButtons({ t }: { t: AdTest }) {
       {(t.status === 'created' || t.status === 'stopped') && (
         <button
           className="btn btn-primary"
-          disabled={busy}
+          disabled={busy || ended || !live}
+          title={ended ? 'Its end date has passed: make a new test' : !live ? 'Every creative is paused: resume one first' : undefined}
           onClick={() =>
             window.confirm(
-              `Start "${t.name}"? This spends money: up to ${fmtCurrency(daily)} a day (${n} creatives × ${fmtCurrency(t.daily_budget)})${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}.`,
+              `Start "${t.name}"? This spends money: up to ${fmtCurrency(daily)} a day (${live} creative${live === 1 ? '' : 's'} × ${fmtCurrency(t.daily_budget)})${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}.`,
             ) && run('start', 'Started: the ads go live once Meta approves them')
           }
         >
@@ -440,7 +444,7 @@ function Variants({ t }: { t: AdTest }) {
   return (
     <div className="card">
       <div className="card-header"><h2>Creatives</h2>{inMeta && <span className="subtle">Results since the start</span>}</div>
-      <table className="table">
+      <div className="table-wrap"><table className="table">
         <thead>
           <tr>
             <th>Creative</th>
@@ -487,7 +491,7 @@ function Variants({ t }: { t: AdTest }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </div>
   );
 }
@@ -557,7 +561,7 @@ function AddVariant({ t }: { t: AdTest }) {
             <span>Name it</span>
             <input className="input" required maxLength={60} placeholder="Gift box photo" value={v.label} onChange={(e) => set('label', e.target.value)} />
           </label>
-          <div className="field">
+          <div className="field wide">
             <span>From</span>
             <div className="seg" role="group" aria-label="Creative from">
               <button type="button" aria-pressed={v.source === 'image'} onClick={() => set('source', 'image')}>An image</button>
@@ -648,7 +652,7 @@ function ActionLog({ actions }: { actions: { id: number; at: string; by: string;
   return (
     <div className="card">
       <div className="card-header"><h2>What changed in Meta</h2></div>
-      <ul className="alert-list">
+      <ul className="ad-list">
         {actions.map((a) => (
           <li key={a.id}>
             <span className={a.ok ? undefined : 'warn'}>{a.ok ? '' : 'Failed: '}{a.detail}</span>
