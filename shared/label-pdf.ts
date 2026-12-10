@@ -1,8 +1,9 @@
 // Shipping labels as a PDF: one 150 × 100 mm page per order, with the company letterhead on top.
-// No browser or server APIs here: fonts and the logo are passed in, so it can be tested anywhere.
+// No browser or server APIs here: fonts are passed in, so it can be tested anywhere.
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import type { OrderLabel } from './orders.ts';
+import { SEAL_PATH, SEAL_SIZE } from './seal-path.ts';
 
 export const LABEL_MM = { width: 150, height: 100 } as const;
 
@@ -25,7 +26,6 @@ export interface TextFallback {
 export interface LabelAssets {
   regular: Uint8Array;
   bold: Uint8Array;
-  logo: Uint8Array;
   fallback?: TextFallback;
 }
 
@@ -70,7 +70,6 @@ export async function labelsPdf(labels: OrderLabel[], assets: LabelAssets): Prom
   pdf.setTitle(labels.length === 1 ? `Shipping label ${labels[0].number}` : `${labels.length} shipping labels`);
   const regular = await pdf.embedFont(assets.regular, { subset: true });
   const bold = await pdf.embedFont(assets.bold, { subset: true });
-  const logo = await pdf.embedPng(assets.logo);
   const charsets = new Map<PDFFont, Set<number>>([regular, bold].map((f) => [f, new Set(f.getCharacterSet())]));
 
   const canDraw = (s: string, f: PDFFont) => [...s].every((c) => charsets.get(f)!.has(c.codePointAt(0)!));
@@ -106,7 +105,8 @@ export async function labelsPdf(labels: OrderLabel[], assets: LabelAssets): Prom
       page.drawLine({ start: { x: x1 * MM, y: (100 - y1) * MM }, end: { x: x2 * MM, y: (100 - y2) * MM }, thickness, color: INK });
 
     // Letterhead: the seal on the left, the company address beside it.
-    page.drawImage(logo, { x: 5 * MM, y: (100 - 3.5 - 39) * MM, width: 39 * MM, height: 39 * MM });
+    // The seal is a solid black shape, not a picture, so a thermal printer has no greys to guess at.
+    page.drawSvgPath(SEAL_PATH, { x: 5 * MM, y: (100 - 3.5) * MM, scale: (39 * MM) / SEAL_SIZE, color: INK });
     for (const [i, t] of LETTERHEAD.entries()) await put(page, t, 48, 14 + i * 5.2, bold, 12);
     line(5, 45, 145, 45, 1.2);
 
@@ -153,21 +153,31 @@ export async function labelsPdf(labels: OrderLabel[], assets: LabelAssets): Prom
       }
       ry += 5;
     };
-    await field('Order', o.number.replace(/^#/, ''), 14);
-    await field('Date', new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(o.placed_at)), 10);
+    const placed = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(o.placed_at));
+    await field(`Order placed ${placed}`, o.number.replace(/^#/, ''), 14);
     if (o.payment_status === 'cod') await field('Cash on delivery', `Collect Rs ${Math.round(o.total).toLocaleString('en-IN')}`, 12);
     else if (o.payment_status === 'paid') await field('Payment', 'Prepaid', 10);
     if (o.awb) await field(o.courier ?? 'Tracking number', o.awb, 10);
     if (o.items.length) {
       await put(page, 'Contents', X, ry, regular, 8);
-      const size = 8.5;
-      const step = (size * 1.2) / MM;
-      const lines = o.items.flatMap((i) => wrap(clean(`${i.quantity} × ${tidy(i.name)}`, regular), RW, (s) => measure(s, regular, size)));
-      const room = Math.max(1, Math.floor((bottom - ry) / step));
+      // One SKU to a line; too many and they run on, then shrink, each quantity staying with its SKU.
+      const each = o.items.map((i) => `${i.quantity} × ${tidy(i.sku)}`);
+      const runOn = [o.items.map((i) => `${i.quantity}×${tidy(i.sku)}`).join(', ')];
+      let size = 10;
+      let step = 0;
+      let room = 0;
+      let lines: string[] = [];
+      for (const [texts, pt] of [[each, 10], [runOn, 10], [runOn, 9], [runOn, 8], [runOn, 7]] as const) {
+        size = pt;
+        step = (size * 1.2) / MM;
+        room = Math.max(1, Math.floor((bottom - ry) / step));
+        lines = texts.flatMap((t) => wrap(clean(t, bold), RW, (s) => measure(s, bold, size)));
+        if (lines.length <= room) break;
+      }
       const shown = lines.length > room ? [...lines.slice(0, room - 1), 'and more'] : lines;
       for (const t of shown) {
         ry += step;
-        await put(page, t, X, ry, regular, size);
+        await put(page, t, X, ry, bold, size);
       }
     }
   }

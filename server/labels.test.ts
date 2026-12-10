@@ -12,7 +12,6 @@ const asset = (p: string) => new Uint8Array(fs.readFileSync(new URL(p, import.me
 const assets = {
   regular: asset('../node_modules/@fontsource/barlow/files/barlow-latin-500-normal.woff'),
   bold: asset('../node_modules/@fontsource/barlow/files/barlow-latin-700-normal.woff'),
-  logo: asset('../src/assets/kj-seal.png'),
 };
 
 function setup() {
@@ -32,12 +31,13 @@ describe('shipping labels', () => {
   test('label details: full state name, items, and the order asked for', () => {
     const { db, add } = setup();
     const a = add('4801');
-    const b = add('4802', { state: 'OR' });
+    const b = add('4802', { state: 'OR', items: [{ item_id: null, sku: '', name: 'Gift card', quantity: 1, unit_price: 0, line_total: 0 }] });
     const l = orderLabels(db, [b, a, b, 9999]);
     assert.deepEqual(l.map((x) => x.number), ['4802', '4801']);
     assert.equal(l[0].state, 'Odisha');
     assert.equal(l[1].state, 'Kerala');
-    assert.deepEqual({ ...l[1].items[0] }, { name: 'Original Smoked Beef Jerky', quantity: 2 });
+    assert.equal(l[0].items[0].sku, 'Gift card'); // no SKU on record
+    assert.deepEqual({ ...l[1].items[0] }, { sku: 'OGB', quantity: 2 });
   });
 
   test('one 150 × 100 mm page per order, even with a very long address', async () => {

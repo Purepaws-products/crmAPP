@@ -181,7 +181,8 @@ export interface OrderLabel {
   placed_at: string;
   courier: string | null;
   awb: string | null;
-  items: { name: string; quantity: number }[];
+  /** SKUs only; an item saved without one shows its name. */
+  items: { sku: string; quantity: number }[];
 }
 
 export interface OrderEmailRecord {

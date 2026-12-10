@@ -3,8 +3,6 @@ import { labelsPdf, type TextFallback } from '../shared/label-pdf.ts';
 import type { OrderLabel } from '../shared/orders.ts';
 import regularUrl from '@fontsource/barlow/files/barlow-latin-500-normal.woff?url';
 import boldUrl from '@fontsource/barlow/files/barlow-latin-700-normal.woff?url';
-// Built into this file: Hostinger's CDN can turn PNGs into WebP on the way, which a PDF can't hold.
-import logoData from './assets/kj-seal.png?inline';
 
 const bytes = async (url: string) => {
   const res = await fetch(url);
@@ -40,8 +38,7 @@ function canvasText(): TextFallback {
 
 export async function downloadLabels(labels: OrderLabel[]) {
   const [regular, bold] = await Promise.all([bytes(regularUrl), bytes(boldUrl)]);
-  const logo = Uint8Array.from(atob(logoData.slice(logoData.indexOf(',') + 1)), (c) => c.charCodeAt(0));
-  const pdf = await labelsPdf(labels, { regular, bold, logo, fallback: canvasText() });
+  const pdf = await labelsPdf(labels, { regular, bold, fallback: canvasText() });
   const url = URL.createObjectURL(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }));
   const a = document.createElement('a');
   a.href = url;

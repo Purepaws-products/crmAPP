@@ -7,7 +7,7 @@ import type { OrderLabel } from '../shared/orders.ts';
 
 /** Labels in the order asked for; ids that don't exist are left out. */
 export function orderLabels(db: Db, ids: number[]): OrderLabel[] {
-  const items = db.prepare('SELECT name, quantity FROM order_items WHERE order_id = ? ORDER BY id');
+  const items = db.prepare("SELECT COALESCE(NULLIF(TRIM(sku), ''), name) AS sku, quantity FROM order_items WHERE order_id = ? ORDER BY id");
   return [...new Set(ids)].flatMap((id) => {
     const o = getOrderRow(db, id);
     if (!o) return [];
