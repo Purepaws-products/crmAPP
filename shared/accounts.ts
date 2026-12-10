@@ -164,6 +164,32 @@ export interface ImportResult {
   categorized?: number;
 }
 
+export interface StatementMonth { month: string; money_in: number; money_out: number; opening: number | null; closing: number | null; count: number; complete: boolean; gap: boolean }
+export interface StatementPayee { name: string; direction: 'debit' | 'credit'; amount: number; count: number; account_id: number | null; category: string | null }
+export interface StatementCategory { account_id: number | null; name: string; amount: number; count: number; previous: number | null }
+export interface StatementDetail {
+  from: string;
+  to: string;
+  money_in: number;
+  money_out: number;
+  opening: number | null;
+  closing: number | null;
+  count: number;
+  lowest: { date: string; balance: number } | null;
+  previous: { money_in: number; money_out: number } | null;
+  previous_label: string | null;
+  summary: string[];
+  in_categories: StatementCategory[];
+  out_categories: StatementCategory[];
+  paid: StatementPayee[];
+  received: StatementPayee[];
+  unsorted: StatementPayee[];
+  largest: { id: number; date: string; name: string; debit: number; credit: number; category: string | null }[];
+  daily: { date: string; balance: number }[];
+}
+/** Monthly analysis of a bank account's statements. `due` is the last full month if its statement isn't in yet. */
+export interface StatementView { months: StatementMonth[]; month: string | null; due: string | null; detail: StatementDetail | null }
+
 export const BANK_LINE_STATUSES = ['new', 'categorized', 'posted', 'matched', 'ignored'] as const;
 export type BankLineStatus = (typeof BANK_LINE_STATUSES)[number];
 

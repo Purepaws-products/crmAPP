@@ -25,6 +25,7 @@ import { ReportsTab } from './AccountsReports.tsx';
 import { DocsTab } from './AccountsDocs.tsx';
 import { AssetsTab } from './AccountsAssets.tsx';
 import { TaxTab } from './AccountsTax.tsx';
+import { StatementsTab } from './AccountsStatements.tsx';
 import { InsightsTab } from './AccountsInsights.tsx';
 import { AccountSelect } from '../components/AccountSelect.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -38,6 +39,7 @@ const TYPE_LABEL: Record<AccountType, string> = { asset: 'Assets', liability: 'L
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
 const TABS = [
+  ['statements', 'Monthly statement'],
   ['insights', 'Insights'],
   ['reports', 'Reports'],
   ['docs', 'Sales & bills'],
@@ -65,7 +67,7 @@ export function AccountsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => runSync(true), []);
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') ?? 'insights';
+  const tab = params.get('tab') ?? 'statements';
   return (
     <>
       <div className="page-header">
@@ -78,13 +80,14 @@ export function AccountsPage() {
         </div>
         <div className="header-actions">
           <button className="btn btn-sm" disabled={sync.isPending} onClick={() => runSync(false)} title="Book new orders and purchases"><RefreshCw aria-hidden /> {sync.isPending ? 'Syncing…' : 'Sync orders & purchases'}</button>
-          <div className="seg" role="group" aria-label="Section">
+          <div className="seg" role="group" aria-label="Section" style={{ flexWrap: 'wrap', whiteSpace: 'nowrap' }}>
             {TABS.map(([k, label]) => (
               <button key={k} aria-pressed={tab === k} onClick={() => setParams({ tab: k })}>{label}</button>
             ))}
           </div>
         </div>
       </div>
+      {tab === 'statements' && <StatementsTab />}
       {tab === 'insights' && <InsightsTab />}
       {tab === 'reports' && <ReportsTab />}
       {tab === 'docs' && <DocsTab />}

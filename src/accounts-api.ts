@@ -1,7 +1,7 @@
 // React Query hooks for /api/accounts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api.ts';
-import type { Insights, Gstr4, TdsSummary, Asset, AssetInput, BudgetRow, DepreciationLine, Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
+import type { StatementPayee, StatementView, Insights, Gstr4, TdsSummary, Asset, AssetInput, BudgetRow, DepreciationLine, Attachment, Expense, ExpenseInput, AutopostResult, AgeingRow, Doc, DocInput, Party, PartyInput, PaymentInput, Account, AccountLedger, AccountsSettings, AuditEntry, BankAccount, BankLine, ImportResult, Journal, JournalInput, ReconCandidate, ReconSummary, Report, Rule, Statement, TrialBalanceRow } from '../shared/accounts.ts';
 
 const qs = (o: Record<string, string | number | null | undefined>) => {
   const p = new URLSearchParams();
@@ -56,6 +56,16 @@ export const useImportStatement = () =>
     if (!res.ok) throw new Error(body.error ?? res.statusText);
     return body as ImportResult;
   });
+export const useStatementView = (bankId: number | null, month: string | null) =>
+  useQuery({
+    queryKey: ['acc', 'statement-view', bankId, month],
+    enabled: bankId != null,
+    placeholderData: (prev: StatementView | undefined) => prev,
+    queryFn: () => request<StatementView>(`/accounts/banks/${bankId}/analysis${qs({ month })}`),
+  });
+export const useSortPayee = () =>
+  useAccMutation((v: { bankId: number; account_id: number } & Pick<StatementPayee, 'name' | 'direction'>) =>
+    request<{ updated: number }>(`/accounts/banks/${v.bankId}/payee`, json('POST', { name: v.name, direction: v.direction, account_id: v.account_id })));
 export const statementUrl = (id: number) => `/api/accounts/statements/${id}/file`;
 
 // ---------- categorisation ----------

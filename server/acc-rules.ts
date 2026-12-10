@@ -99,7 +99,7 @@ interface RuleRow {
   origin: string;
 }
 
-function loadRules(db: Db): RuleRow[] {
+export function loadRules(db: Db): RuleRow[] {
   const rows = db.prepare('SELECT id, pattern, direction, min_amount, max_amount, account_id, party_id, origin FROM acc_rules WHERE active = 1').all() as unknown as RuleRow[];
   return rows.sort((a, b) => Number(a.origin === 'builtin') - Number(b.origin === 'builtin') || b.pattern.length - a.pattern.length);
 }
@@ -116,6 +116,9 @@ function findRule(rules: RuleRow[], l: Pick<BankLine, 'description' | 'debit' | 
       text.includes(` ${r.pattern} `),
   );
 }
+
+/** The category the rules would give a line, without changing it. */
+export const categoryFor = (rules: RuleRow[], l: Pick<BankLine, 'description' | 'debit' | 'credit'>) => findRule(rules, l)?.account_id ?? null;
 
 /** Applies rules to uncategorised lines (or to the given lines that aren't posted). Returns how many changed. */
 export function autoCategorize(db: Db, ids?: number[]): number {

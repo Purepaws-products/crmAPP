@@ -3,6 +3,7 @@ import express from 'express';
 import { z } from 'zod';
 import type { Db } from './db.ts';
 import { HttpError, parse, parseId } from './http.ts';
+import { sortPayee, statementView } from './acc-statement-view.ts';
 import { autoCategorize, ensureBuiltinRules, ignoreLines, listRules, postLines, saveRule, setCategory, unpostLine } from './acc-rules.ts';
 import { balanceSheet, cashFlow, profitAndLoss } from './acc-reports.ts';
 import { autoMatch, matchLine, reconSummary, suggestMatches, unmatchLine } from './acc-recon.ts';
@@ -137,6 +138,14 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
     } catch (e) {
       next(e);
     }
+  });
+  r.get('/banks/:id/analysis', (req, res) => {
+    const q = parse(z.object({ month: z.string().regex(/^(\d{4}-\d{2}|all)$/).optional() }), req.query);
+    res.json(statementView(db, parseId(req), q.month ?? null, new Date().toISOString().slice(0, 10)));
+  });
+  r.post('/banks/:id/payee', (req, res) => {
+    const b = parse(z.object({ name: z.string().min(1).max(200), direction: z.enum(['debit', 'credit']), account_id: z.number().int().positive() }), req.body);
+    res.json(sortPayee(db, parseId(req), b, ACTOR));
   });
   r.get('/statements/:id/file', (req, res) => {
     if (!uploadsDir) throw new HttpError(503, 'File storage is not set up');

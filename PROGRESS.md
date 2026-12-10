@@ -38,6 +38,8 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 
 9. Company books (7 Dec 2026): the business is an OPC private limited company. The chart uses 3000 Share capital and 2210 Director's loan account (liability, key `director_loan`). Older charts are migrated in `ensureChart`: capital is renamed, 2210 is added, and Drawings is archived if unused. The TDS note is written for a company. Bank lines dated before the books start (1 Apr 2026) are imported as `ignored` history, because the opening balance covers them (`ignoreBeforeStart` in `server/acc-bank.ts`, also run when the start date is set).
 
+10. Monthly statement tab (default tab, 10 Dec 2026): `server/acc-statement-view.ts` + `src/pages/AccountsStatements.tsx`. Upload a PDF/CSV (the first upload creates the bank account), then see each month straight from the bank lines, before anything is posted. Includes a plain-words summary, comparison with the month before (a part month is compared with the same days), categories, payees, largest transactions and daily balance. "Sort these names" sets a category per payee for all months and saves a rule. It flags gaps in the running balance between months and the last full month if it isn't uploaded. Tests: `server/acc-statement-view.test.ts`.
+
 ## Next (ideas, not started)
 - Settle an invoice or bill straight from a bank line (today: record the payment on the document, then match the line in Reconcile).
 - Asset disposal; RCM inward supplies in CMP-08; Excel (.xls/.xlsx) statement import; more bank-specific parsers (SBI/ICICI/Axis/Federal use the generic reader today).
