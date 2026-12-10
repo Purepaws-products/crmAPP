@@ -3,6 +3,7 @@
 // one that is out of credit, over its daily limit or not set up is skipped. Neither API has a free
 // tier for images, so the same direction can be pasted into the free Gemini or ChatGPT app instead,
 // and the picture uploaded back.
+import { claudeProblem } from './claude-errors.ts';
 import fs from 'node:fs';
 import { z } from 'zod';
 import type { Db } from './db.ts';
@@ -198,8 +199,8 @@ export async function directShot(db: Db, call: ContentCaller | null, input: Shot
   const product = storeProducts(db).find((p) => p.sku === input.sku);
   const refs = refsFor(db, input.mode, input.sku);
   const frame = input.format === 'story' ? 'tall 9:16 Instagram story' : 'portrait 4:5 Instagram post';
-  if (!call) {
-    // No Claude on the server: a plain brief from the look rules.
+  // Without Claude: a plain brief from the look rules, so a picture can still be made.
+  const plain = (why: string): ShotDirection => {
     const look = b.look.split('\n').filter(Boolean).join(' ');
     const prompt = [
       `A ${frame} food photograph for Kochin Jerky, a jerky brand from Kochi, Kerala. ${input.brief.trim()}.`,
@@ -209,8 +210,9 @@ export async function directShot(db: Db, call: ContentCaller | null, input: Shot
       `Look: ${look}`,
       'Real, believable, high-end food photography: low-key light, real texture, shallow depth of field, natural imperfections. No text, logos, watermarks or faces.',
     ].join('\n\n');
-    return { prompt, notes: 'Written from the brand guide (Claude is not set up on the server).', refs };
-  }
+    return { prompt, notes: `Written from the brand guide. ${why}`, refs };
+  };
+  if (!call) return plain('Claude is not set up on the server.');
   const user = [
     `Frame: ${frame}. Mode: ${input.mode}.`,
     `What the owner wants: ${input.brief.trim() || 'a hero shot of the product in the brand look'}`,
@@ -221,8 +223,15 @@ export async function directShot(db: Db, call: ContentCaller | null, input: Shot
     '',
     `Attached images: ${refs.length ? (input.mode === 'with_pack' ? `the real pack first, then ${refs.length - 1} of the brand's own photos` : `${refs.length} of the brand's own photos`) : 'none'}.`,
   ].join('\n');
-  const out = await call(DIRECTION_SYSTEM, user, DirectionOut);
-  return { prompt: out.prompt.trim(), notes: out.notes.trim(), refs };
+  try {
+    const out = await call(DIRECTION_SYSTEM, user, DirectionOut);
+    return { prompt: out.prompt.trim(), notes: out.notes.trim(), refs };
+  } catch (err) {
+    const why = claudeProblem(err);
+    if (!why) throw err;
+    console.error('Picture direction without Claude:', why);
+    return plain(why);
+  }
 }
 
 // ---------- making it ----------

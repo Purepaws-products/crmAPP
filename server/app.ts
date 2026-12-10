@@ -39,6 +39,7 @@ import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet, MetaPost } from './meta-ads.ts';
 import type { AnalysisCaller } from './marketing-analysis.ts';
 import { contentRouter } from './content-routes.ts';
+import { claudeProblem } from './claude-errors.ts';
 import { imageServicesFromEnv, type ImageService } from './content-images.ts';
 import { contentDir, mediaHandler } from './content.ts';
 import { httpGraph, socialConfigFromEnv, type Graph } from './content-publish.ts';
@@ -457,6 +458,11 @@ export function createApp(db: Db, opts: AppOptions = {}) {
       return;
     }
     console.error(err);
+    const claude = claudeProblem(err);
+    if (claude) {
+      res.status(502).json({ error: claude });
+      return;
+    }
     res.status(500).json({ error: 'Internal server error' });
   });
 
