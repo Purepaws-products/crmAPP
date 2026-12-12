@@ -596,7 +596,7 @@ export const DEFAULT_WORKFLOWS: WorkflowInput[] = [
         body: [
           'Hi {{first_name}},',
           'Trying a new snack can raise a few questions: how spicy is it, how long does it keep, how quickly will it arrive?',
-          "We're happy to help. Just reply to this email, or message us on WhatsApp at +91 99959 50088, and someone from our team will get back to you.",
+          "We're happy to help. Just reply to this email, or message us on WhatsApp at +91 99959 50087. If it still isn't solved, call or WhatsApp +91 99959 60088.",
           'This is the last email in this short series. We hope to see you in the store soon.',
           SIGN_OFF('Warm regards'),
         ].join('\n\n'),

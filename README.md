@@ -82,7 +82,7 @@ Copy `.env.example` to `.env` (or set real environment variables):
 | `NIMBUSPOST_EMAIL` / `NIMBUSPOST_PASSWORD` | (none) | Nimbuspost API login. Turns on Nimbuspost tracking checks. |
 | `SHIPPING_SYNC_MINUTES` | `15` | How often Shiprocket / Nimbuspost are checked. |
 | `EMAIL_DAILY_CAP` | `100` | Most emails sent in 24 hours (shipping and workflow emails together; Resend's free plan allows 100 a day). |
-| `SUPPORT_WHATSAPP` | `919995950088` | Number behind the "Message us on WhatsApp" link on tracking pages. |
+| (none) | `919995950087` | Tracking pages link to the WhatsApp bot; the escalation number is in `shared/contact.ts`. |
 
 ### WhatsApp
 

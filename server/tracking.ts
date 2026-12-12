@@ -10,6 +10,7 @@ import { DEFAULT_BRAND } from './email.ts';
 import { HttpError } from './http.ts';
 import { MAX_BILL_BYTES, sniffBill } from './bills.ts';
 import { courierByName, safeLink } from '../shared/shipping.ts';
+import { BOT_WHATSAPP, ESCALATION_PHONE, ESCALATION_DISPLAY } from '../shared/contact.ts';
 import { COURIER_LABELS, type Courier } from '../shared/orders.ts';
 
 export const awbDir = (uploadsRoot: string) => path.join(uploadsRoot, 'awb');
@@ -180,7 +181,7 @@ export function trackingPage(db: Db, o: PageOrder) {
   const courier = courierLabel(o);
   const site = !o.tracking_url && courier ? courierByName(courier)?.site : null;
   const first = esc(o.customer_name.trim().split(/\s+/)[0] || 'there');
-  const help = process.env.SUPPORT_WHATSAPP?.replace(/\D/g, '') || '919995950088';
+  const help = BOT_WHATSAPP;
   const headline = cancelled
     ? 'This order was cancelled'
     : o.stage === 'delivered'
@@ -241,14 +242,14 @@ ${
   safeLink(o.tracking_url)
     ? `<a class="btn" href="${esc(safeLink(o.tracking_url)!)}" rel="noopener">Track with ${esc(courier ?? 'the courier')}</a>`
     : site
-      ? `<a class="btn" href="${esc(site)}" rel="noopener">Open ${esc(courier!)}’s website</a><p class="note">Enter the tracking number above on their tracking page.</p>`
+      ? `<a class="btn" href="${esc(site)}" rel="noopener">Open ${esc(courier!)}’s tracking page</a><p class="note">Enter the tracking number above on their tracking page.</p>`
       : ''
 }
 ${o.tracking_photo ? `<img src="/t/${encodeURIComponent(o.track_code)}/slip" alt="The courier slip for this order">` : ''}</div>`
     : ''
 }
 ${items.length ? `<div class="card"><p class="items">${items.map((i) => `${i.quantity}× ${esc(i.name)}`).join('<br>')}</p></div>` : ''}
-<p class="note">Questions? <a href="https://wa.me/${help}">Message us on WhatsApp</a>.</p>
+<p class="note">Questions? <a href="https://wa.me/${help}">Message us on WhatsApp</a>. Still not solved? Call or WhatsApp <a href="tel:+${ESCALATION_PHONE}">${ESCALATION_DISPLAY}</a>.</p>
 </main></body></html>`;
 }
 

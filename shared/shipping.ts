@@ -3,25 +3,27 @@
 export interface CourierCompany {
   key: string;
   name: string;
-  /** The courier's own website, where customers can enter the AWB. */
+  /** The courier's own tracking page, where customers enter the AWB (none takes the AWB in the link; checked Dec 2026). */
   site: string;
   /** Words on a slip or message that identify this courier (lower case). */
   words: string[];
 }
 
 export const COURIER_COMPANIES: CourierCompany[] = [
-  { key: 'dtdc', name: 'DTDC', site: 'https://www.dtdc.in', words: ['dtdc'] },
-  { key: 'delhivery', name: 'Delhivery', site: 'https://www.delhivery.com', words: ['delhivery'] },
-  { key: 'bluedart', name: 'Blue Dart', site: 'https://www.bluedart.com', words: ['blue dart', 'bluedart'] },
-  { key: 'indiapost', name: 'India Post', site: 'https://www.indiapost.gov.in', words: ['india post', 'indiapost', 'speed post', 'speedpost'] },
+  { key: 'dtdc', name: 'DTDC', site: 'https://www.dtdc.com/track-your-shipment/', words: ['dtdc'] },
+  { key: 'delhivery', name: 'Delhivery', site: 'https://www.delhivery.com/track', words: ['delhivery'] },
+  { key: 'bluedart', name: 'Blue Dart', site: 'https://www.bluedart.com/tracking', words: ['blue dart', 'bluedart'] },
+  { key: 'indiapost', name: 'India Post', site: 'https://www.indiapost.gov.in/_layouts/15/dop.portal.tracking/trackconsignment.aspx', words: ['india post', 'indiapost', 'speed post', 'speedpost'] },
   { key: 'professional', name: 'The Professional Couriers', site: 'https://www.tpcindia.com', words: ['professional courier', 'tpc'] },
-  { key: 'stcourier', name: 'ST Courier', site: 'https://stcourier.com', words: ['st courier', 'stcourier'] },
+  { key: 'stcourier', name: 'ST Courier', site: 'https://www.stcourier.com/#track_shipment', words: ['st courier', 'stcourier'] },
   { key: 'trackon', name: 'Trackon', site: 'https://trackon.in', words: ['trackon'] },
-  { key: 'shreemaruti', name: 'Shree Maruti', site: 'https://www.shreemaruti.com', words: ['maruti'] },
+  { key: 'shreemaruti', name: 'Shree Maruti', site: 'https://shreemaruti.com/track-shipment/', words: ['maruti'] },
   { key: 'ekart', name: 'Ekart', site: 'https://ekartlogistics.com', words: ['ekart'] },
-  { key: 'xpressbees', name: 'Xpressbees', site: 'https://www.xpressbees.com', words: ['xpressbees', 'xpress bees'] },
-  { key: 'shadowfax', name: 'Shadowfax', site: 'https://www.shadowfax.in', words: ['shadowfax'] },
+  { key: 'xpressbees', name: 'Xpressbees', site: 'https://www.xpressbees.com/shipment/tracking', words: ['xpressbees', 'xpress bees'] },
+  { key: 'shadowfax', name: 'Shadowfax', site: 'https://tracker.shadowfax.in/', words: ['shadowfax'] },
   { key: 'amazon', name: 'Amazon Shipping', site: 'https://track.amazon.in', words: ['amazon'] },
+  { key: 'shiprocket', name: 'Shiprocket', site: 'https://www.shiprocket.in/shipment-tracking/', words: ['shiprocket'] },
+  { key: 'nimbuspost', name: 'Nimbuspost', site: 'https://ship.nimbuspost.com/tracking', words: ['nimbuspost', 'nimbus post'] },
   { key: 'ecom',name: 'Ecom Express', site: 'https://ecomexpress.in', words: ['ecom express', 'ecomexpress'] },
 ];
 
