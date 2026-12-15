@@ -65,15 +65,18 @@ const code = await new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error('No answer from Google within 10 minutes. Run the command again.')), 10 * 60_000);
   // The address pasted from another device, when the browser here never came back.
   rl.on('line', (line) => {
-    let q;
-    try {
-      q = new URL(line.trim()).searchParams;
-    } catch {
-      return console.log('That is not the address. Copy the whole address from the error page (http://127.0.0.1…).');
-    }
-    if (q.get('state') !== state || !q.get('code')) return console.log(q.get('error') ? `Google said: ${q.get('error')}` : 'That address is from an older try. Use the newest one, or run the command again.');
+    // Phones and chat apps wrap long addresses, add spaces or encode them again: undo all of that.
+    const flat = line.replace(/\s+/g, '');
+    const pick = (k) => {
+      let v = new RegExp(`[?&]${k}=([^&#]+)`).exec(flat)?.[1] ?? null;
+      for (let i = 0; v && /%[0-9A-Fa-f]{2}/.test(v) && i < 3; i++) v = decodeURIComponent(v);
+      return v;
+    };
+    const got = pick('code');
+    if (!got) return console.log(pick('error') ? `Google said: ${pick('error')}` : 'No sign-in code in that. Copy the whole address from the error page (http://127.0.0.1…).');
+    if (pick('state') !== state) return console.log('That address is from an older try. Use the one from this run, or run the command again.');
     clearTimeout(timer);
-    resolve(q.get('code'));
+    resolve(got);
   });
   server.on('request', (req, res) => {
     const q = new URL(req.url, redirect).searchParams;
@@ -96,7 +99,11 @@ const res = await fetch('https://oauth2.googleapis.com/token', {
   body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, code, code_verifier: verifier, grant_type: 'authorization_code', redirect_uri: redirect }),
 });
 const tok = await res.json();
-if (!tok.refresh_token) throw new Error(`Google gave no refresh token: ${tok.error_description ?? tok.error ?? res.status}`);
+if (!tok.refresh_token) {
+  console.error(`Google refused the code: ${tok.error_description ?? tok.error ?? res.status}.`);
+  console.error('Codes work once and only for a few minutes. Run the command again and paste the new address straight away.');
+  process.exit(1);
+}
 
 const out = path.join(path.dirname(file), 'google-ads-refresh-token.txt');
 fs.writeFileSync(
