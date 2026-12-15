@@ -54,7 +54,7 @@ import type {
   ZohoSyncResult,
 } from '../shared/orders.ts';
 import type { ShippingStatus, ShippingSyncResult } from '../shared/shipping.ts';
-import type { AdReportStatus, AudienceKey, AudienceStatus, MarketingAnalysis, MarketingOverview, MarketingSettings, MetaAdsStatus } from '../shared/marketing.ts';
+import type { AdPlatform, AdReportStatus, AudienceKey, AudienceStatus, MarketingAnalysis, MarketingOverview, MarketingSettings, MetaAdsStatus } from '../shared/marketing.ts';
 import type { AudienceProfile } from '../shared/audience.ts';
 import type { AdAction, AdTest, AdTestInput, AdVariantInput, AdVariantWords, GeoPick, MetaAssets } from '../shared/ad-tests.ts';
 import type {
@@ -896,12 +896,27 @@ export const useMarketingStatus = () =>
     refetchInterval: (q) => (q.state.data?.running ? 4000 : false),
   });
 
-export const useMarketingOverview = (from: string, to: string) =>
+export const useMarketingOverview = (from: string, to: string, platform: AdPlatform = 'meta') =>
   useQuery({
-    queryKey: ['marketing-overview', from, to],
-    queryFn: () => request<MarketingOverview>(`/marketing/overview?from=${from}&to=${to}`),
+    queryKey: ['marketing-overview', from, to, platform],
+    queryFn: () => request<MarketingOverview>(`/marketing/overview?from=${from}&to=${to}&platform=${platform}`),
     placeholderData: keepPreviousData,
   });
+
+export const useGoogleAdsStatus = () =>
+  useQuery({
+    queryKey: ['google-ads-status'],
+    queryFn: () => request<MetaAdsStatus>('/marketing/google/status'),
+    refetchInterval: (q) => (q.state.data?.running ? 4000 : false),
+  });
+export function useSyncGoogleAds() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<MetaAdsStatus>('/marketing/google/sync', { method: 'POST' }),
+    onSuccess: (s) => qc.setQueryData(['google-ads-status'], s),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
+  });
+}
 
 export function useSyncMetaAds() {
   const qc = useQueryClient();

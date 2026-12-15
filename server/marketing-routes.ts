@@ -6,6 +6,7 @@ import type { Db } from './db.ts';
 import { HttpError, parse } from './http.ts';
 import { analysisReady, claudeCaller, writeAnalysis, type AnalysisCaller } from './marketing-analysis.ts';
 import { marketingOverview, marketingSettings, saveMarketingSettings, setCampaignCoupon } from './marketing.ts';
+import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleSearch, syncGoogleAds, type GoogleSearch } from './google-ads.ts';
 import { MetaAdsError, httpMetaGet, httpMetaPost, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet, type MetaPost } from './meta-ads.ts';
 import { REPORT_TEMPLATE, buildWeeklyReport, reportSettings, reportWeek, saveReportSettings, sendReport } from './ads-report.ts';
 import { audienceStatus, createLookalike, sendAudience } from './meta-audiences.ts';
@@ -20,6 +21,8 @@ export interface MarketingRouteOptions {
   blocked: string | null;
   /** Test hooks. */
   metaGet?: MetaGet;
+  /** Test hook: Google Ads queries. */
+  googleSearch?: GoogleSearch;
   metaPost?: MetaPost;
   env?: NodeJS.ProcessEnv;
   analysisCaller?: AnalysisCaller;
@@ -43,7 +46,13 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     if (Date.parse(to) - Date.parse(from) > 800 * 86_400_000) throw new HttpError(400, 'Pick at most two years');
   };
   const ready = () => !!opts.analysisCaller || analysisReady(env);
-  const overview = (from: string, to: string) => marketingOverview(db, from, to, status(), { analysisReady: ready() });
+  const google = () => googleAdsConfigFromEnv(env);
+  const gStatus = () => {
+    const { cfg, missing } = google();
+    return googleAdsStatus(db, cfg, missing);
+  };
+  const overview = (from: string, to: string, platform: 'meta' | 'google' = 'meta') =>
+    marketingOverview(db, from, to, platform === 'google' ? gStatus() : status(), { analysisReady: ready(), platform });
 
   r.get('/status', (_req, res) => {
     res.json(status());
@@ -69,9 +78,28 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
   });
 
   r.get('/overview', (req, res) => {
-    const p = parse(period, req.query);
+    const p = parse(period.extend({ platform: z.enum(['meta', 'google']).default('meta') }), req.query);
     checkPeriod(p);
-    res.json(overview(p.from, p.to));
+    res.json(overview(p.from, p.to, p.platform));
+  });
+
+  // ---------- Google Ads (read-only) ----------
+  r.get('/google/status', (_req, res) => {
+    res.json(gStatus());
+  });
+  r.post('/google/sync', async (_req, res) => {
+    const { cfg, missing } = google();
+    if (!cfg) throw new HttpError(400, `Connect Google Ads first. Missing on the server: ${missing.join(', ')}.`);
+    if (opts.blocked) throw new HttpError(403, opts.blocked);
+    if (!googleSyncRunning()) {
+      const run = syncGoogleAds(db, cfg, opts.googleSearch ?? httpGoogleSearch(cfg)).catch((err) => {
+        if (!(err instanceof GoogleAdsError)) console.error('Google ads sync failed:', err);
+      });
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([run, new Promise((ok) => (timer = setTimeout(ok, 8000)))]);
+      clearTimeout(timer);
+    }
+    res.json(gStatus());
   });
 
   /** Who buys: ad results by age, gender and placement, and store orders by state. */

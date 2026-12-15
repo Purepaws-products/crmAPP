@@ -3,6 +3,7 @@
 import { getSetting, setSetting, type Db } from './db.ts';
 import { listCoupons } from './store-coupons.ts';
 import {
+  type AdPlatform,
   DEFAULT_MARKETING_SETTINGS,
   ORDER_CHANNELS,
   type AdAlert,
@@ -156,16 +157,16 @@ interface Built {
   unmatchedRevenue: number;
 }
 
-function build(db: Db, from: string, to: string): Built {
+function build(db: Db, from: string, to: string, platform: AdPlatform = 'meta'): Built {
   const objects = db
-    .prepare("SELECT id, level, parent_id, campaign_id, name, status, objective, daily_budget, thumbnail_url, headline, body, url_tags, link_url FROM ad_objects WHERE platform = 'meta'")
-    .all() as unknown as ObjectRow[];
+    .prepare("SELECT id, level, parent_id, campaign_id, name, status, objective, daily_budget, thumbnail_url, headline, body, url_tags, link_url FROM ad_objects WHERE platform = ?")
+    .all(platform) as unknown as ObjectRow[];
   const byId = new Map(objects.map((o) => [o.id, o]));
   const coupons = new Map(
-    (db.prepare("SELECT campaign_id, code FROM ad_coupons WHERE platform = 'meta'").all() as { campaign_id: string; code: string }[]).map((c) => [c.campaign_id, c.code]),
+    (db.prepare('SELECT campaign_id, code FROM ad_coupons WHERE platform = ?').all(platform) as { campaign_id: string; code: string }[]).map((c) => [c.campaign_id, c.code]),
   );
   const lastSpend = new Map(
-    (db.prepare("SELECT ad_id, MAX(date) d FROM ad_daily WHERE platform = 'meta' AND spend > 0 GROUP BY ad_id").all() as { ad_id: string; d: string }[]).map((r) => [r.ad_id, r.d]),
+    (db.prepare('SELECT ad_id, MAX(date) d FROM ad_daily WHERE platform = ? AND spend > 0 GROUP BY ad_id').all(platform) as { ad_id: string; d: string }[]).map((r) => [r.ad_id, r.d]),
   );
   const rows = new Map<string, AdRow>(
     objects.map((o) => [
@@ -182,7 +183,8 @@ function build(db: Db, from: string, to: string): Built {
         headline: o.headline,
         body: o.body,
         children: [],
-        tracked: o.level === 'ad' && (TAGGED.test(o.url_tags ?? '') || TAGGED.test(o.link_url ?? '')),
+        // Meta tags each ad; Google tags the campaign or the whole account (final URL suffix).
+        tracked: (o.level === 'ad' || platform === 'google') && (TAGGED.test(o.url_tags ?? '') || TAGGED.test(o.link_url ?? '')),
         coupon_code: o.level === 'campaign' ? (coupons.get(o.id) ?? null) : null,
         coupon_orders: 0,
         last_spend: null,
@@ -208,9 +210,9 @@ function build(db: Db, from: string, to: string): Built {
     .prepare(
       `SELECT ad_id, SUM(spend) spend, SUM(impressions) impressions, SUM(reach) reach, SUM(link_clicks) link_clicks, SUM(purchases) platform_purchases,
               SUM(purchase_value) platform_value, SUM(add_to_cart) add_to_cart, SUM(checkouts) checkouts
-       FROM ad_daily WHERE platform = 'meta' AND date BETWEEN ? AND ? GROUP BY ad_id`,
+       FROM ad_daily WHERE platform = ? AND date BETWEEN ? AND ? GROUP BY ad_id`,
     )
-    .all(from, to) as unknown as (Partial<AdMetrics> & { ad_id: string })[];
+    .all(platform, from, to) as unknown as (Partial<AdMetrics> & { ad_id: string })[];
   for (const r of perAd) {
     const { ad_id, ...m } = r;
     add(totals, m);
@@ -220,8 +222,8 @@ function build(db: Db, from: string, to: string): Built {
   // Store orders from Meta ads, matched by their UTM tags: ad id, else ad set id, else campaign id or name.
   const campaignByName = new Map(objects.filter((o) => o.level === 'campaign').map((o) => [o.name.trim().toLowerCase(), o.id]));
   const metaOrders = db
-    .prepare(`SELECT o.id, o.total, o.attr_campaign, o.attr_term, o.attr_content, ${ORDER_DATE} AS day FROM orders o WHERE o.attr_channel = 'meta_ads' AND ${SOLD} AND ${ORDER_DATE} BETWEEN ? AND ?`)
-    .all(from, to) as { id: number; total: number; attr_campaign: string | null; attr_term: string | null; attr_content: string | null; day: string }[];
+    .prepare(`SELECT o.id, o.total, o.attr_campaign, o.attr_term, o.attr_content, ${ORDER_DATE} AS day FROM orders o WHERE o.attr_channel = ? AND ${SOLD} AND ${ORDER_DATE} BETWEEN ? AND ?`)
+    .all(`${platform}_ads`, from, to) as { id: number; total: number; attr_campaign: string | null; attr_term: string | null; attr_content: string | null; day: string }[];
   let unmatched = 0;
   let unmatchedRevenue = 0;
   const storeByDay = new Map<string, { revenue: number; orders: number }>();
@@ -347,12 +349,21 @@ export function savedAnalysis(db: Db): MarketingAnalysis | null {
 
 // ---------- the overview ----------
 
-export function marketingOverview(db: Db, from: string, to: string, meta: MetaAdsStatus, opts: { analysisReady?: boolean; today?: string } = {}): MarketingOverview {
-  const b = build(db, from, to);
+export function marketingOverview(
+  db: Db,
+  from: string,
+  to: string,
+  meta: MetaAdsStatus,
+  opts: { analysisReady?: boolean; today?: string; platform?: AdPlatform } = {},
+): MarketingOverview {
+  const platform = opts.platform ?? 'meta';
+  const isMeta = platform === 'meta';
+  const b = build(db, from, to, platform);
   const economics = orderEconomics(db, opts.today);
   const setVerdicts = (list: AdRow[]) => {
     for (const r of list) {
       r.verdict = judge(r, economics);
+      if (!isMeta && r.verdict?.verdict === 'untracked') r.verdict.reason = "No tracking on this campaign yet, so store orders can't be tied to it. Set the Final URL suffix below.";
       setVerdicts(r.children);
     }
   };
@@ -362,8 +373,8 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
   const daily = new Map(
     (
       db
-        .prepare("SELECT date, SUM(spend) spend, SUM(purchase_value) platform_value FROM ad_daily WHERE platform = 'meta' AND date BETWEEN ? AND ? GROUP BY date")
-        .all(from, to) as { date: string; spend: number; platform_value: number }[]
+        .prepare('SELECT date, SUM(spend) spend, SUM(purchase_value) platform_value FROM ad_daily WHERE platform = ? AND date BETWEEN ? AND ? GROUP BY date')
+        .all(platform, from, to) as { date: string; spend: number; platform_value: number }[]
     ).map((d) => [d.date, d]),
   );
   const days: MarketingDay[] = [];
@@ -389,6 +400,7 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
   return {
     from,
     to,
+    platform,
     meta,
     totals: b.totals,
     days,
@@ -398,12 +410,13 @@ export function marketingOverview(db: Db, from: string, to: string, meta: MetaAd
     attributed_orders: attributed,
     unmatched_meta_orders: b.unmatched,
     unmatched_meta_revenue: b.unmatchedRevenue,
-    ...adBursts(db),
+    // Past bursts, alerts, codes and the written analysis are Meta's for now.
+    ...(isMeta ? adBursts(db) : { bursts: [], with_without: null }),
     economics,
-    alerts: adAlerts(db, economics, opts.today),
-    coupons: listCoupons(db, opts.today),
-    analysis: savedAnalysis(db),
-    analysis_ready: !!opts.analysisReady,
+    alerts: isMeta ? adAlerts(db, economics, opts.today) : [],
+    coupons: isMeta ? listCoupons(db, opts.today) : [],
+    analysis: isMeta ? savedAnalysis(db) : null,
+    analysis_ready: isMeta && !!opts.analysisReady,
   };
 }
 

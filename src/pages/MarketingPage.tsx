@@ -1,9 +1,9 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ChevronDown, ChevronRight, Copy, FlaskConical, RefreshCw } from 'lucide-react';
-import { META_URL_TAGS, ORDER_CHANNEL_LABELS, type AdMetrics, type AdRow, type MarketingOverview, type MetaAdsStatus } from '../../shared/marketing.ts';
-import { useMarketingOverview, useMarketingStatus, useSyncMetaAds } from '../api.ts';
+import { GOOGLE_URL_SUFFIX, META_URL_TAGS, type AdPlatform, ORDER_CHANNEL_LABELS, type AdMetrics, type AdRow, type MarketingOverview, type MetaAdsStatus } from '../../shared/marketing.ts';
+import { useGoogleAdsStatus, useMarketingOverview, useMarketingStatus, useSyncGoogleAds, useSyncMetaAds } from '../api.ts';
 import { fmtCompactCurrency, fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -41,11 +41,18 @@ export function MarketingPage() {
   const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
   const to = localDay(new Date());
   const from = localDay(new Date(Date.now() - (days - 1) * 86_400_000));
-  const status = useMarketingStatus();
-  const overview = useMarketingOverview(from, to);
-  const sync = useSyncMetaAds();
+  const [params, setParams] = useSearchParams();
+  const platform: AdPlatform = params.get('platform') === 'google' ? 'google' : 'meta';
+  const isMeta = platform === 'meta';
+  const name = isMeta ? 'Meta' : 'Google';
+  const metaStatus = useMarketingStatus();
+  const googleStatus = useGoogleAdsStatus();
+  const overview = useMarketingOverview(from, to, platform);
+  const metaSync = useSyncMetaAds();
+  const googleSync = useSyncGoogleAds();
+  const sync = isMeta ? metaSync : googleSync;
   const toast = useToast();
-  const s = status.data;
+  const s = (isMeta ? metaStatus : googleStatus).data;
 
   return (
     <>
@@ -53,11 +60,18 @@ export function MarketingPage() {
         <div>
           <h1>Ads</h1>
           <p className="muted">
-            {s?.account_name ? `Meta ad account: ${s.account_name}` : 'Meta ads and the store orders they bring in'}
+            {s?.account_name ? `${name} ad account: ${s.account_name}` : `${name} ads and the store orders they bring in`}
             {s?.last_sync_at && <> · synced {fmtRelative(s.last_sync_at)}</>}
           </p>
         </div>
         <div className="header-actions">
+          <div className="seg" role="group" aria-label="Ad platform">
+            {(['meta', 'google'] as const).map((p) => (
+              <button key={p} aria-pressed={platform === p} onClick={() => setParams(p === 'meta' ? {} : { platform: p }, { replace: true })}>
+                {p === 'meta' ? 'Meta' : 'Google'}
+              </button>
+            ))}
+          </div>
           <div className="seg" role="group" aria-label="Period">
             {PERIODS.map((p) => (
               <button key={p} aria-pressed={days === p} onClick={() => setDays(p)}>
@@ -65,7 +79,7 @@ export function MarketingPage() {
               </button>
             ))}
           </div>
-          {s?.connected && (
+          {isMeta && s?.connected && (
             <Link className="btn" to="/marketing/tests"><FlaskConical aria-hidden /> Creative tests</Link>
           )}
           {s?.connected && (
@@ -81,22 +95,34 @@ export function MarketingPage() {
         </div>
       </div>
 
-      {s && !s.connected && <ConnectMeta status={s} />}
+      {s && !s.connected && (isMeta ? <ConnectMeta status={s} /> : <ConnectGoogle status={s} />)}
       {s?.connected && s.last_sync_error && (
         <div className="card alert-card">
           <div className="card-body">
-            <p className="warn"><AlertTriangle aria-hidden style={{ width: 16, height: 16, verticalAlign: '-3px' }} /> The last Meta sync failed: {s.last_sync_error}</p>
+            <p className="warn"><AlertTriangle aria-hidden style={{ width: 16, height: 16, verticalAlign: '-3px' }} /> The last {name} sync failed: {s.last_sync_error}</p>
           </div>
         </div>
       )}
       {s?.connected && !s.last_sync_at && !s.last_sync_error && (
-        <div className="card"><div className="card-body"><p className="subtle">{s.running ? 'Reading your ad history from Meta. The first sync reads up to two years and can take a few minutes.' : 'Connected. Press Sync now to read your ads.'}</p></div></div>
+        <div className="card"><div className="card-body"><p className="subtle">{s.running ? `Reading your ad history from ${name}. The first sync reads up to two years and can take a few minutes.` : 'Connected. Press Sync now to read your ads.'}</p></div></div>
       )}
 
       {overview.isLoading && <div className="loading">Loading…</div>}
       {overview.isError && <div className="empty">The ads overview couldn't be loaded. Check your connection, then refresh</div>}
-      {overview.data && <Overview data={overview.data} days={days} />}
+      {overview.data && overview.data.platform === platform && (!isMeta && !s?.last_sync_at ? null : <Overview data={overview.data} days={days} />)}
     </>
+  );
+}
+
+function ConnectGoogle({ status }: { status: MetaAdsStatus }) {
+  return (
+    <div className="card">
+      <div className="card-header"><h2>Connect your Google Ads account</h2></div>
+      <div className="card-body">
+        <p>The app reads your Google campaigns and their results, and matches them to store orders. It only reads; nothing in your ad account changes.</p>
+        <p className="subtle">Missing on the server: {status.missing.join(', ')}</p>
+      </div>
+    </div>
   );
 }
 
@@ -128,13 +154,15 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
   const chart = data.days.map((d) => ({ ...d, label: shortDay(d.date) }));
   const period = days === 365 ? 'last 12 months' : `last ${days} days`;
   const coverage = ratio(data.attributed_orders, data.website_orders);
+  const isMeta = data.platform === 'meta';
+  const says = isMeta ? 'Meta says' : 'Google says';
   const maxChannel = Math.max(1, ...data.channels.map((c) => c.revenue));
 
   return (
     <>
       <AdAlerts data={data} />
       <section className="hero" aria-label="Ads summary">
-        <div className="hero-label">Store sales from Meta ads, {period}</div>
+        <div className="hero-label">Store sales from {isMeta ? 'Meta' : 'Google'} ads, {period}</div>
         <div className="hero-value num">{fmtCurrency(t.store_revenue)}</div>
         <div className="hero-sub">
           <strong className="num">{fmtNumber(t.store_orders)}</strong> {t.store_orders === 1 ? 'order' : 'orders'} on <strong className="num">{fmtCurrency(t.spend)}</strong> ad spend
@@ -149,9 +177,9 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
 
       <div className="kpis">
         <Kpi label="Ad spend" value={fmtCurrency(t.spend)} sub={`${fmtNumber(t.impressions)} views`} />
-        <Kpi label="Return on ad spend" value={fmtRoas(roas)} sub={`Meta says ${fmtRoas(metaRoas)}`} />
-        <Kpi label="Cost per store order" value={fmtMoneyOrDash(cpo)} sub={`Meta says ${fmtMoneyOrDash(metaCpp)} per purchase`} />
-        <Kpi label="Click rate" value={fmtRate(ctr)} sub={`${fmtNumber(t.link_clicks)} link clicks`} />
+        <Kpi label="Return on ad spend" value={fmtRoas(roas)} sub={`${says} ${fmtRoas(metaRoas)}`} />
+        <Kpi label="Cost per store order" value={fmtMoneyOrDash(cpo)} sub={`${says} ${fmtMoneyOrDash(metaCpp)} per ${isMeta ? 'purchase' : 'conversion'}`} />
+        <Kpi label="Click rate" value={fmtRate(ctr)} sub={`${fmtNumber(t.link_clicks)} ${isMeta ? 'link clicks' : 'clicks'}`} />
       </div>
 
       <div className="grid-main">
@@ -164,7 +192,7 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
             </span>
           }
           table={{
-            head: ['Day', 'Ad spend', 'Orders', 'Store sales', 'Meta-reported sales'],
+            head: ['Day', 'Ad spend', 'Orders', 'Store sales', isMeta ? 'Meta-reported sales' : 'Google-reported value'],
             rows: [...data.days].reverse().map((d) => [fmtDate(d.date), fmtCurrency(d.spend), fmtNumber(d.store_orders), fmtCurrency(d.store_revenue), fmtCurrency(d.platform_value)]),
           }}
         >
@@ -221,17 +249,21 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
         </div>
       </div>
 
-      <WhoBuys />
-      <AdAnalysis data={data} />
-      <TrackingHint data={data} />
+      {isMeta && <WhoBuys />}
+      {isMeta && <AdAnalysis data={data} />}
+      {isMeta ? <TrackingHint data={data} /> : <GoogleTracking data={data} />}
       <Campaigns rows={data.campaigns} data={data} />
       <OrderWorth e={data.economics} />
-      <DiscountCodes data={data} />
-      <div className="grid-2">
-        <WeeklyReport />
-        <CustomerLists />
-      </div>
-      <PastBursts data={data} />
+      {isMeta && (
+        <>
+          <DiscountCodes data={data} />
+          <div className="grid-2">
+            <WeeklyReport />
+            <CustomerLists />
+          </div>
+          <PastBursts data={data} />
+        </>
+      )}
     </>
   );
 }
@@ -301,6 +333,33 @@ function PastBursts({ data }: { data: MarketingOverview }) {
   );
 }
 
+/** Google: until the account's Final URL suffix is set, store orders can't name their campaign. */
+function GoogleTracking({ data }: { data: MarketingOverview }) {
+  const toast = useToast();
+  const untagged = data.campaigns.filter((c) => !c.tracked && c.spend > 0).length;
+  if (!untagged && !data.unmatched_meta_orders) return null;
+  return (
+    <div className="card">
+      <div className="card-header"><h2>Trace every order to its campaign</h2></div>
+      <div className="card-body">
+        <p>
+          {data.unmatched_meta_orders > 0
+            ? `${fmtNumber(data.unmatched_meta_orders)} ${data.unmatched_meta_orders === 1 ? 'order' : 'orders'} (${fmtCurrency(data.unmatched_meta_revenue)}) came from Google ads but can't be matched to a campaign.`
+            : `${untagged} ${untagged === 1 ? 'campaign spends' : 'campaigns spend'} without tracking, so their store orders can't be counted.`}{' '}
+          In Google Ads, open <strong>Admin → Account settings → Tracking</strong>, and paste this into <strong>Final URL suffix</strong>:
+        </p>
+        <div className="test-row" style={{ marginTop: 8 }}>
+          <input className="input" readOnly value={GOOGLE_URL_SUFFIX} onFocus={(e) => e.currentTarget.select()} aria-label="Final URL suffix" />
+          <button className="btn" onClick={() => navigator.clipboard.writeText(GOOGLE_URL_SUFFIX).then(() => toast('Final URL suffix copied'))}>
+            <Copy aria-hidden /> Copy
+          </button>
+        </div>
+        <p className="subtle" style={{ marginTop: 8 }}>It counts from the next click; past orders stay unmatched.</p>
+      </div>
+    </div>
+  );
+}
+
 /** Shown when ad orders can't be traced to their ads: the URL tags to add to every Meta ad. */
 function TrackingHint({ data }: { data: MarketingOverview }) {
   const toast = useToast();
@@ -357,7 +416,8 @@ function Campaigns({ rows, data }: { rows: AdRow[]; data: MarketingOverview }) {
                   {r.level === 'campaign' ? 'Campaign' : r.level === 'adset' ? 'Ad set' : 'Ad'}
                   {r.status && ` · ${STATUS[r.status] ?? r.status.toLowerCase().replace(/_/g, ' ')}`}
                   {r.daily_budget != null && ` · ${fmtCurrency(r.daily_budget)}/day`}
-                  {r.level === 'campaign' && <> · <CampaignCode row={r} data={data} /></>}
+                  {r.level === 'campaign' && r.objective && data.platform === 'google' && ` · ${r.objective.toLowerCase().replace(/_/g, ' ')}`}
+                  {r.level === 'campaign' && data.platform === 'meta' && <> · <CampaignCode row={r} data={data} /></>}
                 </span>
                 {r.verdict && <span className="cell-secondary verdict-reason">{r.verdict.reason}</span>}
               </span>
@@ -388,7 +448,7 @@ function Campaigns({ rows, data }: { rows: AdRow[]; data: MarketingOverview }) {
               <th className="right">Store sales</th>
               <th className="right">Return</th>
               <th className="right hide-sm">Cost per order</th>
-              <th className="right hide-sm">Meta purchases</th>
+              <th className="right hide-sm">{data.platform === 'meta' ? 'Meta purchases' : 'Google conversions'}</th>
               <th className="right hide-sm">Click rate</th>
             </tr>
           </thead>

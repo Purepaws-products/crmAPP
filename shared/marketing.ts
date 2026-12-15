@@ -242,6 +242,8 @@ export interface SalesWithAndWithoutAds {
 export interface MarketingOverview {
   from: string;
   to: string;
+  platform: AdPlatform;
+  /** The connection of the platform shown (Meta or Google). */
   meta: MetaAdsStatus;
   totals: AdMetrics;
   days: MarketingDay[];
@@ -263,6 +265,12 @@ export interface MarketingOverview {
   /** The server has a Claude API key for written analysis. */
   analysis_ready: boolean;
 }
+
+/**
+ * Google Ads: the account's Final URL suffix, so each store order names its campaign. Google fills in
+ * the ids; WooCommerce keeps them with the order.
+ */
+export const GOOGLE_URL_SUFFIX = 'utm_source=google&utm_medium=cpc&utm_campaign={campaignid}&utm_term={adgroupid}&utm_content={creative}';
 
 /** URL parameters to paste into every Meta ad, so each store order can be traced back to its ad. */
 export const META_URL_TAGS = 'utm_source=meta&utm_medium=paid&utm_campaign={{campaign.id}}&utm_term={{adset.id}}&utm_content={{ad.id}}';

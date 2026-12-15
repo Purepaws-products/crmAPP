@@ -37,6 +37,7 @@ import { whatsappRouter } from './whatsapp-routes.ts';
 import { marketingRouter } from './marketing-routes.ts';
 import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet, MetaPost } from './meta-ads.ts';
+import type { GoogleSearch } from './google-ads.ts';
 import type { AnalysisCaller } from './marketing-analysis.ts';
 import { contentRouter } from './content-routes.ts';
 import { claudeProblem } from './claude-errors.ts';
@@ -171,6 +172,8 @@ export interface AppOptions {
   analysisCaller?: AnalysisCaller;
   /** Test hooks: Meta writes (customer lists) and the ads report's email sender. */
   metaPost?: MetaPost;
+  /** Test hook: Google Ads queries. */
+  googleSearch?: GoogleSearch;
   adsReportSender?: Sender | null;
   /** Test hooks for the content studio: Meta Graph client, Claude, the store fetch and the public address. */
   contentGraph?: Graph | null;
@@ -427,7 +430,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
       publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     },
   }));
-  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
+  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, googleSearch: opts.googleSearch, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');
