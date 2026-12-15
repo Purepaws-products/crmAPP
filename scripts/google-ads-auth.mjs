@@ -12,6 +12,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { exec } from 'node:child_process';
+import readline from 'node:readline';
 
 const SCOPE = 'https://www.googleapis.com/auth/adwords';
 
@@ -54,11 +55,26 @@ const url =
     state,
   });
 
-console.log('Opening Google sign-in in your browser. If it does not open, paste this address into it:\n' + url + '\n');
+console.log('Opening Google sign-in in your browser. If it does not open, paste this address into it:\n\n' + url + '\n');
+console.log('Signing in on your phone instead? Open the address there. After Allow, the phone shows an error page:');
+console.log('copy that page\'s full address (it starts with http://127.0.0.1), bring it to this computer, paste it here and press Enter.\n');
 exec(process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`);
 
+const rl = readline.createInterface({ input: process.stdin });
 const code = await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error('No answer from Google within 5 minutes.')), 5 * 60_000);
+  const timer = setTimeout(() => reject(new Error('No answer from Google within 10 minutes. Run the command again.')), 10 * 60_000);
+  // The address pasted from another device, when the browser here never came back.
+  rl.on('line', (line) => {
+    let q;
+    try {
+      q = new URL(line.trim()).searchParams;
+    } catch {
+      return console.log('That is not the address. Copy the whole address from the error page (http://127.0.0.1…).');
+    }
+    if (q.get('state') !== state || !q.get('code')) return console.log(q.get('error') ? `Google said: ${q.get('error')}` : 'That address is from an older try. Use the newest one, or run the command again.');
+    clearTimeout(timer);
+    resolve(q.get('code'));
+  });
   server.on('request', (req, res) => {
     const q = new URL(req.url, redirect).searchParams;
     if (!q.get('code') && !q.get('error')) return res.end();
@@ -69,7 +85,10 @@ const code = await new Promise((resolve, reject) => {
     if (ok) resolve(q.get('code'));
     else reject(new Error(`Google said: ${q.get('error') ?? 'state mismatch'}`));
   });
-}).finally(() => server.close());
+}).finally(() => {
+  server.close();
+  rl.close();
+});
 
 const res = await fetch('https://oauth2.googleapis.com/token', {
   method: 'POST',
