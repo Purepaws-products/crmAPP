@@ -55,7 +55,20 @@ const url =
     state,
   });
 
-console.log('Opening Google sign-in in your browser. If it does not open, paste this address into it:\n\n' + url + '\n');
+// Terminals wrap long addresses and copying them breaks them: put it on the clipboard and in a file too.
+const linkFile = path.join(path.dirname(file), 'google-signin-link.txt');
+fs.writeFileSync(linkFile, url + '\n');
+let copied = false;
+try {
+  const { execSync } = await import('node:child_process');
+  execSync(process.platform === 'win32' ? 'clip' : process.platform === 'darwin' ? 'pbcopy' : 'xclip -selection clipboard', { input: url });
+  copied = true;
+} catch {
+  // no clipboard tool: the file still has it
+}
+console.log('Opening Google sign-in in your browser.');
+console.log(copied ? 'The sign-in link is also on your clipboard: paste it (Ctrl+V) wherever you need it.' : '');
+console.log(`It is also saved in ${linkFile}\n`);
 console.log('Signing in on your phone instead? Open the address there. After Allow, the phone shows an error page:');
 console.log('copy that page\'s full address (it starts with http://127.0.0.1), bring it to this computer, paste it here and press Enter.\n');
 exec(process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`);
@@ -91,6 +104,7 @@ const code = await new Promise((resolve, reject) => {
 }).finally(() => {
   server.close();
   rl.close();
+  fs.rmSync(linkFile, { force: true });
 });
 
 const res = await fetch('https://oauth2.googleapis.com/token', {
