@@ -1,9 +1,11 @@
 // The Video tab of the content studio: plan a short, story or ad; make each shot free in Google Flow
 // from its run sheet; upload the clip back; keep count of Flow's free credits.
 import { useEffect, useState } from 'react';
-import { Clapperboard, Copy, Download, FileText, Pencil, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { AutoCard } from './ContentAuto.tsx';
+import { Bot, Clapperboard, Copy, Download, FileText, Pencil, RotateCcw, Trash2, Undo2, Upload, X } from 'lucide-react';
 import {
   ASPECTS,
+  FAIL_REASON_LABELS,
   FLOW_MODELS,
   FLOW_MODEL_INFO,
   RUN_STATUS_LABELS,
@@ -36,6 +38,7 @@ export function VideoTab() {
   return (
     <div className="ct-video">
       <FreeCard />
+      <AutoCard />
       <PlanForm />
       {isLoading && <div className="loading">Loading…</div>}
       {!isLoading && !plans?.length && <p className="empty">No videos planned yet.</p>}
@@ -253,6 +256,15 @@ function PlanCard({ plan }: { plan: VideoPlan }) {
           {made} of {shots} shots made
         </span>
         <span className="ct-spacer" />
+        {plan.runs.some((r) => r.tier === 'free' && ['planned', 'needs_manual', 'failed'].includes(r.status)) && (
+          <button
+            className="btn btn-sm"
+            title="Queue every shot still to make for Claude in Chrome"
+            onClick={() => act.mutate({ path: `/plans/${plan.id}/queue` }, { onSuccess: (r) => toast(`${(r as { queued: number }).queued} shot(s) sent to Auto`), onError: (e) => toast(e.message) })}
+          >
+            <Bot aria-hidden /> Send all to Auto
+          </button>
+        )}
         <button className="icon-btn" aria-label={`Delete ${plan.title}`} onClick={() => confirm('Delete this plan? Clips already made stay in the library.') && act.mutate({ path: `/plans/${plan.id}`, method: 'DELETE' })}>
           <Trash2 size={16} />
         </button>
@@ -311,6 +323,12 @@ function RunRow({ run, plan, over }: { run: VideoRun; plan: VideoPlan; over: boo
           {model?.label ?? run.model} · {run.resolution} · {run.seconds} s · {run.credits} credits
         </span>
         {over && run.status === 'planned' && <span className="ct-warn-tag">Over today's credits</span>}
+        {run.fail_reason && ['queued', 'needs_manual', 'failed'].includes(run.status) && (
+          <span className="ct-warn-tag">
+            {FAIL_REASON_LABELS[run.fail_reason]}
+            {run.attempts ? ` · ${run.attempts} failed ${run.attempts === 1 ? 'try' : 'tries'}` : ''}
+          </span>
+        )}
       </div>
       <p className="ct-run-action">{run.action}</p>
       {run.dialogue && (
@@ -340,6 +358,16 @@ function RunRow({ run, plan, over }: { run: VideoRun; plan: VideoPlan; over: boo
               }}
             />
           </label>
+        )}
+        {editable && run.tier === 'free' && (
+          <button className="btn btn-sm" title="Claude in Chrome makes it in Flow on your PC" onClick={() => act.mutate({ path: `/runs/${run.id}/queue` }, { onError: err })}>
+            <Bot aria-hidden /> Send to Auto
+          </button>
+        )}
+        {run.status === 'queued' && (
+          <button className="btn btn-sm" onClick={() => act.mutate({ path: `/runs/${run.id}/unqueue` }, { onError: err })}>
+            <Undo2 aria-hidden /> Take back
+          </button>
         )}
         {editable && (
           <button className="btn btn-sm" onClick={() => setEdit(true)}>

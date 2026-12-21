@@ -58,8 +58,10 @@ Brief: [docs/Content-Studio-Video-Build-Brief-v3.md](docs/Content-Studio-Video-B
 
 - Google Flow (free) is fine for brand content; the owner already uses it by hand.
 - Paid video only for product promotions and launches; daily posts use the free tier. Paid needs a per-generation click with an estimate, a daily cap per provider (default $2), and never runs as a fallback from free.
-- Auto runner (Claude in Chrome) on hold until a live test shows it can attach files in Flow and bring the clip back. Manual is the only runner for now.
-- Queue timeout 6 h, Auto off after 3 failures in a row (both settings).
+- Auto runner (Claude in Chrome): approved 21 Dec as semi-automatic. The owner opens Flow in Chrome and starts the run with one saved instruction in the Claude extension, PC on. Reference pictures sit in a local folder (C:\KochinJerky\Flow\refs).
+- Trend ideas: the owner types them in from what they see on Reels and Shorts; no trend scraping. Claude may add its own ideas.
+- Pictures should later run on the same engine as video (idea, plan, made in Chrome or by hand, approve).
+- Queue timeout 6 h; a shot goes back to by-hand after 3 failed Auto tries (constants in shared/video.ts).
 - Reels go to Instagram by direct (resumable) upload, with an approve step before anything posts.
 - Content to make: ad content, daily stories, viral infographic-style cartoon shorts. Vlogs, recipes and travel videos are shot by hand and uploaded as finished videos.
 - Character descriptions and video rules live in the brand kit (JSON in settings), so phase 1 needs no database migration. Character sheets are library pictures of kind `character`, labelled with the name.
@@ -81,10 +83,18 @@ Brief: [docs/Content-Studio-Video-Build-Brief-v3.md](docs/Content-Studio-Video-B
   - Run sheet per shot: numbered steps, model, quality, seconds, pictures to attach in order (each downloadable under its sheet file name), the expected clip name and the full prompt.
   - Upload: MP4, MOV or WebM streamed to disk (never held in memory), checked by its first bytes; size and length read from the MP4 header, so no ffmpeg. Replacing a clip never counts credits twice. Library has a Videos section for hand-made vlogs, recipes and travel.
   - Dropped shots: their clips are deleted after 14 days. Videos are not in the database backups (they are files; neither are pictures).
-  - Not built on purpose: a zip of reference pictures (one download per picture instead), anything paid, the Auto runner.
+  - Not built on purpose: a zip of reference pictures (one download per picture instead), anything paid.
+- **Phase 2b (21 Dec):** Auto, semi-automatic.
+  - Shots or whole plans go to a queue (Send to Auto / Take back). One shot is made at a time; claiming refuses during Flow peak hours and when free credits are short, and never spends anything itself.
+  - Runner page (Content → /content?tab=auto): the shot's numbered steps, the pictures by fixed name, the prompt, Next shot, and It failed buttons with reasons. Claude in Chrome follows it with the instruction copied from the Video tab's Auto setup.
+  - Timeouts worked out when the queue is read: 6 h waiting goes back to by-hand; 30 min being made with no clip counts as a failed try. 3 failed tries go back to by-hand; peak pauses, no credits and sign-outs don't count as tries. New column content_video_runs.attempts (added if missing).
+  - PC helper (npm run flow-helper, scripts/flow-helper.mjs, no extra installs): saves character sheets and pack pictures into C:\KochinJerky\Flow\refs under fixed names (toro-1.png), watches Downloads, uploads each finished clip to the shot being made, files it in Flow\clips. Config in C:\KochinJerky\Flow\helper.json (CRM address and runner key; private, on the PC only).
+  - Runner key: made in the Video tab, shown once, only its hash stored, opens only /api/runner (ping, pictures, clip). Turn off or replace any time.
+  - Tested end to end locally: the helper fetched the sheet, picked up a download and the shot became Made. Not yet tried with the real Claude extension and Flow.
 
 ## Next
 
 - Before going live with 2a: measure Hostinger's real upload limit with a large clip (the app allows 300 MB, MAX_VIDEO_MB overrides).
-- Phase 2b: Auto runner, only after the live test.
+- First real Auto run with the owner: can the extension attach pictures in Flow (from Flow's own uploads or the refs folder)? Adjust the steps from what happens.
+- Ideas list: owner's own ideas plus Claude's, feeding video and picture plans. Pictures on the same engine as video.
 - Phase 3: paid (Gemini Omni, fal). Phase 4: brand check for video, Reels and video stories with an approve step.

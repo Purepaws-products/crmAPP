@@ -40,11 +40,12 @@ import {
 import { ChannelTags, PostThumb, StatusTag, useSlideContext } from '../components/ContentParts.tsx';
 import { CharacterCast } from '../components/CharacterCast.tsx';
 import { VideoTab } from './ContentVideo.tsx';
+import { RunnerPage } from './ContentAuto.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
 
-type Tab = 'calendar' | 'video' | 'guide' | 'library' | 'settings';
-const TAB_LABELS: Record<Tab, string> = { calendar: 'Calendar', video: 'Video', guide: 'Brand guide', library: 'Library', settings: 'Settings' };
+type Tab = 'calendar' | 'video' | 'auto' | 'guide' | 'library' | 'settings';
+const TAB_LABELS: Record<Tab, string> = { calendar: 'Calendar', video: 'Video', auto: 'Auto runner', guide: 'Brand guide', library: 'Library', settings: 'Settings' };
 const DAY = 86_400_000;
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -85,6 +86,7 @@ export function ContentPage() {
       <SetupSteps />
       {tab === 'calendar' && <Calendar />}
       {tab === 'video' && <VideoTab />}
+      {tab === 'auto' && <RunnerPage />}
       {tab === 'guide' && <BrandGuide />}
       {tab === 'library' && <Library />}
       {tab === 'settings' && <Settings />}

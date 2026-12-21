@@ -3,7 +3,7 @@ import express from 'express';
 import { z } from 'zod';
 import type { Db } from './db.ts';
 import { HttpError, parse, parseId } from './http.ts';
-import { addVideoFile } from './content.ts';
+import { addVideoFile, assetFile } from './content.ts';
 import type { ContentCaller } from './content-ai.ts';
 import {
   adjustCredits,
@@ -22,7 +22,8 @@ import {
   sheetFor,
   updateRun,
 } from './content-video.ts';
-import { ASPECTS, FLOW_DAILY_CREDITS, FLOW_MODELS, RESOLUTIONS, VIDEO_KINDS } from '../shared/video.ts';
+import { attachRunnerClip, claimNext, refFiles, requireRunnerKey, failRun, getQueue, makeRunnerKey, queuePlan, queueRun, revokeRunnerKey, runnerKeyStatus, unqueueRun } from './content-video-auto.ts';
+import { ASPECTS, FAIL_REASONS, FLOW_DAILY_CREDITS, FLOW_MODELS, RESOLUTIONS, VIDEO_KINDS } from '../shared/video.ts';
 
 const planSchema = z.object({
   kind: z.enum(VIDEO_KINDS),
@@ -96,6 +97,28 @@ export function videoRouter(db: Db, opts: { dir: () => string; caller: () => Con
     res.status(201).json(addVideoFile(db, opts.dir(), file.tmp, { ...file, sku: q.sku || null, label: q.label ?? '', source: 'upload' }));
   });
 
+  // ---------- Auto: Claude in Chrome makes queued shots in Flow ----------
+  r.get('/queue', (_req, res) => res.json(getQueue(db)));
+  r.post('/queue/next', (_req, res) => res.json({ shot: claimNext(db) }));
+  r.post('/plans/:id/queue', (req, res) => {
+    const id = parseId(req);
+    if (!getPlan(db, id)) throw new HttpError(404, 'No such video plan');
+    res.json({ queued: queuePlan(db, id) });
+  });
+  r.post('/runs/:id/queue', (req, res) => res.json(queueRun(db, parseId(req))));
+  r.post('/runs/:id/unqueue', (req, res) => res.json(unqueueRun(db, parseId(req))));
+  r.post('/runs/:id/fail', (req, res) => {
+    const { reason } = parse(z.object({ reason: z.enum(FAIL_REASONS) }), req.body);
+    res.json(failRun(db, parseId(req), reason));
+  });
+  /** The key the PC helper uses. Shown once when made; making a new one stops the old. */
+  r.get('/runner-key', (_req, res) => res.json(runnerKeyStatus(db)));
+  r.post('/runner-key', (_req, res) => res.status(201).json(makeRunnerKey(db)));
+  r.delete('/runner-key', (_req, res) => {
+    revokeRunnerKey(db);
+    res.status(204).end();
+  });
+
   // ---------- free credits ----------
   r.get('/free', (_req, res) => res.json(getFreeCredits(db)));
   /** A failed or extra try in Flow (positive), or credits given back (negative). */
@@ -112,5 +135,28 @@ export function videoRouter(db: Db, opts: { dir: () => string; caller: () => Con
     res.json(matchFlow(db, left));
   });
 
+  return r;
+}
+
+/**
+ * /api/runner: for the helper on the owner's PC only, signed in with the runner key, not the team
+ * password. It can list and fetch reference pictures and hand in the clip for the shot being made.
+ */
+export function runnerRouter(db: Db, opts: { dir: () => string }) {
+  const r = express.Router();
+  r.use(requireRunnerKey(db));
+  r.get('/ping', (_req, res) => res.json({ ok: true, queue: getQueue(db).shots.length }));
+  r.get('/refs', (_req, res) => res.json(refFiles(db)));
+  r.get('/refs/:name', (req, res) => {
+    const ref = refFiles(db).find((f) => f.name === req.params.name);
+    const file = ref ? assetFile(db, opts.dir(), ref.asset_id) : null;
+    if (!file) throw new HttpError(404, 'No such picture');
+    res.type(file.mime).sendFile(file.file);
+  });
+  r.post('/clip', async (req, res) => {
+    const q = parse(hintSchema, req.query);
+    const file = await receiveVideo(req, opts.dir(), undefined, q);
+    res.status(201).json(attachRunnerClip(db, opts.dir(), file));
+  });
   return r;
 }

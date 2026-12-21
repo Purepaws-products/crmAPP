@@ -1300,3 +1300,9 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .ct-run-video { width: 100%; max-width: 240px; max-height: 420px; border-radius: 6px; background: #000; }
 .ct-sheet-text { margin: 0; padding: 12px; max-height: 50vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 13px; background: var(--raised); border-radius: 6px; }
 .ct-check { display: flex; align-items: center; gap: 8px; }
+
+/* Auto runner */
+.ct-steps { margin: 0; padding-left: 1.4rem; display: grid; gap: 0.6rem; }
+.ct-key { display: block; word-break: break-all; padding: 0.4rem 0.6rem; background: var(--surface-2, #f4f4f4); border-radius: 6px; }
+.ct-runner { display: grid; gap: 1rem; max-width: 900px; }
+.ct-runner h2 svg, .ct-plan-head h2 svg { vertical-align: -3px; }

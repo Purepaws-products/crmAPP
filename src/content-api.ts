@@ -2,7 +2,7 @@
 import type { AdIdeasInput, AdIdeasResult } from '../shared/ad-ideas.ts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, request } from './api.ts';
-import type { FreeCredits, SheetRef, VideoPlan, VideoPlanInput } from '../shared/video.ts';
+import type { AutoQueue, FreeCredits, SheetRef, VideoPlan, VideoPlanInput } from '../shared/video.ts';
 import type { Asset, AssetKind, BrandKit, ContentStatus, ImageSettings, ImagesInfo, MetaPage, PlanInput, PlanResult, Post, PostInput, ShotDirection, ShotInput, ShotResult, StoreProductInfo, UploadKind } from '../shared/content.ts';
 
 export type PostWithBlockers = Post & { blockers: string[] };
@@ -120,7 +120,15 @@ export const adIdeas = (v: AdIdeasInput) => request<AdIdeasResult>('/content/ad-
 
 export const useVideoPlans = () => useQuery({ queryKey: ['content-videos'], queryFn: () => request<VideoPlan[]>('/content/videos') });
 export const useFreeCredits = () => useQuery({ queryKey: ['content-free'], queryFn: () => request<FreeCredits>('/content/videos/free'), refetchInterval: 60_000 });
-const videoKeys = ['content-videos', 'content-free', 'content-assets'];
+const videoKeys = ['content-videos', 'content-free', 'content-assets', 'content-queue', 'content-runner-key'];
+/** The Auto queue; polled while the runner page is open so it sees the helper's upload arrive. */
+export function useAutoQueue(poll = false) {
+  return useQuery({ queryKey: ['content-queue'], queryFn: () => request<AutoQueue>('/content/videos/queue'), refetchInterval: poll ? 5000 : 30_000 });
+}
+export function useRunnerKey() {
+  return useQuery({ queryKey: ['content-runner-key'], queryFn: () => request<{ created_at: string | null }>('/content/videos/runner-key') });
+}
+export const makeRunnerKey = () => request<{ key: string; created_at: string }>('/content/videos/runner-key', { method: 'POST' });
 export function usePlanVideo() {
   const inv = useInvalidate();
   return useMutation({ mutationFn: (v: VideoPlanInput) => request<VideoPlan>('/content/videos/plan', post(v)), onSuccess: () => inv(...videoKeys) });

@@ -157,6 +157,7 @@ interface RunRow {
   credits: number;
   draft_of: number | null;
   asset_id: number | null;
+  attempts: number | null;
   file_name: string;
   created_at: string;
   updated_at: string;
@@ -185,6 +186,7 @@ const toRun = (r: RunRow): VideoRun => ({
   credits: r.credits,
   draft_of: r.draft_of,
   asset_id: r.asset_id,
+  attempts: r.attempts ?? 0,
   file_name: r.file_name,
   created_at: r.created_at,
   updated_at: r.updated_at,

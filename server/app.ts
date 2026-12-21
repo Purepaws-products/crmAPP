@@ -40,6 +40,7 @@ import type { MetaGet, MetaPost } from './meta-ads.ts';
 import type { GoogleSearch } from './google-ads.ts';
 import type { AnalysisCaller } from './marketing-analysis.ts';
 import { contentRouter } from './content-routes.ts';
+import { runnerRouter } from './content-video-routes.ts';
 import { claudeProblem } from './claude-errors.ts';
 import { imageServicesFromEnv, type ImageService } from './content-images.ts';
 import { contentDir, mediaHandler } from './content.ts';
@@ -257,6 +258,9 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   api.get('/auth/me', authHandlers.me);
   api.post('/auth/login', authHandlers.login);
   api.post('/auth/logout', authHandlers.logout);
+
+  // The PC helper for Auto video: its own key, not the team password.
+  if (uploadsDir) api.use('/runner', runnerRouter(db, { dir: () => contentDir(uploadsDir) }));
 
   // Everything below needs a signed-in session when a password is configured.
   api.use(requireAuth(auth));

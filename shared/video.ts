@@ -177,6 +177,8 @@ export interface VideoRun {
   draft_of: number | null;
   asset_id: number | null;
   file_name: string;
+  /** Failed Auto tries; at AUTO_MAX_TRIES the shot goes back to by-hand. */
+  attempts: number;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -312,4 +314,43 @@ export function runSheet(p: { run: VideoRun; title: string; shots: number; refs:
     run.prompt,
     '------',
   ].join('\n');
+}
+
+// ---------- Auto (Claude in Chrome on the owner's PC) ----------
+
+/** A queued shot not started within this many hours goes back to by-hand. */
+export const AUTO_QUEUED_HOURS = 6;
+/** A shot being made with no clip after this long counts as a failed try. */
+export const AUTO_RUNNING_MINUTES = 30;
+/** Failed tries before a shot goes back to by-hand. */
+export const AUTO_MAX_TRIES = 3;
+export const FAIL_REASON_LABELS: Record<FailReason, string> = {
+  interface_changed: 'Flow looked different',
+  peak_pause: 'Free video paused',
+  out_of_credits: 'Out of credits',
+  safety_refusal: 'Flow refused the prompt',
+  login_expired: 'Signed out of Flow',
+  timed_out: 'Took too long',
+  other: 'Something else',
+};
+
+/** A reference picture under the fixed name it has in the PC folder and in Flow. */
+export interface RefFile {
+  asset_id: number;
+  name: string;
+  what: string;
+}
+export interface AutoShot {
+  run: VideoRun;
+  title: string;
+  refs: RefFile[];
+  steps: string[];
+  prompt: string;
+  left: number;
+}
+export interface AutoQueue {
+  shots: VideoRun[];
+  current: AutoShot | null;
+  free: FreeCredits;
+  peak_now: boolean;
 }
