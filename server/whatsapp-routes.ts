@@ -1,6 +1,8 @@
 import express from 'express';
 import { z } from 'zod';
-import type { Db } from './db.ts';
+import { setSetting, type Db } from './db.ts';
+import { assistantLog, tryAssistant, type AssistantCaller } from './wa-assistant.ts';
+import { claudeProblem } from './claude-errors.ts';
 import { HttpError, parse } from './http.ts';
 import {
   audienceOf,
@@ -56,6 +58,8 @@ export interface WaRouteOptions {
   storeProducts?: () => Promise<StoreProduct[]>;
   /** WooCommerce (read-only) for the store's delivery charges. */
   wooFetcher?: Fetcher | null;
+  /** Claude for the reply assistant's "try it" box; null without an API key. */
+  assistantCaller?: AssistantCaller | null;
 }
 
 export function whatsappRouter(db: Db, opts: WaRouteOptions) {
@@ -164,6 +168,13 @@ export function whatsappRouter(db: Db, opts: WaRouteOptions) {
           payment_reminder_hours: z.number().min(1).max(48).optional(),
           lead_followup_hours: z.number().min(0).max(48).optional(),
           reorder_days: z.number().int().min(7).max(365).optional(),
+          assistant_notes: z.string().max(6000).optional(),
+          contact_phone: z
+            .string()
+            .trim()
+            .refine((v) => /^\+?[\d\s-]{10,16}$/.test(v) && v.replace(/\D/g, '').length >= 10, 'Enter a phone number, for example +91 99959 60088')
+            .optional(),
+          contact_email: z.string().trim().email('Enter an email address').optional(),
         }),
         req.body,
       ),
@@ -202,6 +213,32 @@ export function whatsappRouter(db: Db, opts: WaRouteOptions) {
   });
 
   // ---------- inbox ----------
+
+  /** What the assistant would answer, without sending: for trying it from settings. */
+  r.post('/assistant/try', async (req, res) => {
+    if (!opts.assistantCaller) throw new HttpError(400, 'The reply assistant needs a Claude API key (ANTHROPIC_API_KEY) on the server.');
+    const { message, phone } = parse(z.object({ message: z.string().min(1).max(1000), phone: z.string().max(20).nullable().optional() }), req.body);
+    const p = phone ? normalizeIndianPhone(phone) : null;
+    if (phone && !p) throw new HttpError(400, 'That is not a valid Indian mobile number.');
+    try {
+      res.json(await tryAssistant(db, opts.assistantCaller, message, p));
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(502, `The assistant couldn't answer: ${claudeProblem(err) ?? (err instanceof Error ? err.message : String(err))}`);
+    }
+  });
+
+  /** The reply assistant's latest answers. */
+  r.get('/assistant', (_req, res) => {
+    res.json(assistantLog(db));
+  });
+
+  /** Copying paid WhatsApp orders to the website: on unless switched off. */
+  r.put('/shop/store-push', (req, res) => {
+    const { on } = parse(z.object({ on: z.boolean() }), req.body);
+    setSetting(db, 'wa_woo_push', on ? '1' : '0');
+    res.json(shopStatus(db));
+  });
 
   r.get('/chats', (req, res) => {
     const { search } = parse(z.object({ search: z.string().max(100).optional() }), req.query);

@@ -522,6 +522,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_STOCK_ENTRIES);
   db.exec(SCHEMA_WA_USER_IDS);
   db.exec(SCHEMA_WA_CARTS);
+  db.exec(SCHEMA_WA_AUTOMATION);
   db.exec(SCHEMA_ADS);
   const adCols = new Set((db.prepare('PRAGMA table_info(ad_objects)').all() as { name: string }[]).map((c) => c.name));
   if (!adCols.has('url_tags')) db.exec('ALTER TABLE ad_objects ADD COLUMN url_tags TEXT');
@@ -692,6 +693,33 @@ CREATE TABLE IF NOT EXISTS wa_carts (
 );
 CREATE INDEX IF NOT EXISTS idx_wa_carts_phone ON wa_carts(phone, created_at);
 CREATE INDEX IF NOT EXISTS idx_wa_carts_status ON wa_carts(status);
+`;
+
+// The reply assistant's answers (one per customer message it looked at), and WhatsApp orders
+// copied to the WooCommerce store so they can be packed and shipped from the website.
+const SCHEMA_WA_AUTOMATION = `
+CREATE TABLE IF NOT EXISTS wa_ai_runs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone      TEXT    NOT NULL,
+  inbound_id INTEGER NOT NULL,      -- the latest customer message it looked at
+  outcome    TEXT    NOT NULL,      -- replied | catalog | handoff | error | capped
+  reply      TEXT,
+  reason     TEXT,
+  created_at TEXT    NOT NULL,
+  UNIQUE (phone, inbound_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wa_ai_runs_phone ON wa_ai_runs(phone, created_at);
+
+CREATE TABLE IF NOT EXISTS wa_woo_push (
+  order_id   INTEGER PRIMARY KEY REFERENCES orders(id),
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  uncertain  INTEGER NOT NULL DEFAULT 0,   -- the last try may have reached the store: look before sending again
+  last_error TEXT,
+  last_try   TEXT,
+  woo_id     INTEGER,
+  woo_number TEXT,                       -- the store's order number (what Shiprocket shows)
+  done_at    TEXT
+);
 `;
 
 const SCHEMA_STOCK_ENTRIES = `

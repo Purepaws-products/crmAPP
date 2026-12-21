@@ -471,6 +471,7 @@ type MoveApi = ReturnType<typeof useMoveOrder>;
 const EVENT_LABELS: Record<string, string> = {
   placed: 'Order placed',
   imported: 'Imported from the store',
+  store_created: 'Added to the website',
   payment_confirmed: 'Payment confirmed',
   shipped: 'Shipped',
   tracking: 'Tracking updated',

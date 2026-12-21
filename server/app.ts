@@ -34,6 +34,7 @@ import { shippingProvidersFromEnv, type ShippingProvider } from './shipping-sync
 import { zohoConfigFromEnv, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { queueLeadFollowup, waWebhook, type WaTransport } from './whatsapp.ts';
 import { whatsappRouter } from './whatsapp-routes.ts';
+import { claudeAssistantCaller, type AssistantCaller } from './wa-assistant.ts';
 import { marketingRouter } from './marketing-routes.ts';
 import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet, MetaPost } from './meta-ads.ts';
@@ -171,6 +172,8 @@ export interface AppOptions {
   metaEnv?: NodeJS.ProcessEnv;
   /** Test hook: replaces the call to Claude for written ad analysis. */
   analysisCaller?: AnalysisCaller;
+  /** The WhatsApp reply assistant (for tests). */
+  assistantCaller?: AssistantCaller | null;
   /** Test hooks: Meta writes (customer lists) and the ads report's email sender. */
   metaPost?: MetaPost;
   /** Test hook: Google Ads queries. */
@@ -218,7 +221,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     next();
   });
   // WhatsApp delivery statuses and replies. Before the JSON parser: it reads the raw body itself.
-  app.use('/hooks/wa', waWebhook(db, auth.secret, undefined, (body) => handleShopWebhook(db, body)));
+  app.use('/hooks/wa', waWebhook(db, auth.secret, undefined, (body, fresh) => handleShopWebhook(db, body, new Date(), fresh)));
   // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
   // Before the JSON parser: it keeps the raw body to check Nimbuspost's signature.
   app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
@@ -414,7 +417,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, uploadsDir, shipping, emailReady: !!email && !emailBlocked, zoho: { ...(opts.zoho ?? zohoConfigFromEnv()), blocked: syncBlocked, source: opts.zohoSource } }),
   );
   api.use('/whatsapp', whatsappRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked, transport: opts.waTransport, shopApi: opts.waShopApi, storeProducts: opts.storeProducts,
-    wooFetcher: opts.wooFetcher ?? (woo && !syncBlocked ? httpFetcher(woo) : null) }));
+    wooFetcher: opts.wooFetcher ?? (woo && !syncBlocked ? httpFetcher(woo) : null),
+    assistantCaller: opts.assistantCaller !== undefined ? opts.assistantCaller : process.env.ANTHROPIC_API_KEY?.trim() ? claudeAssistantCaller(process.env.ANTHROPIC_API_KEY.trim()) : null }));
   api.get('/home', (_req, res) => {
     res.json(homeStats(db));
   });

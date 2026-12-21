@@ -270,6 +270,7 @@ export const automationOn = (db: Db, a: WaAutomation) => getSetting(db, `wa_auto
 
 export function setAutomation(db: Db, a: WaAutomation, on: boolean) {
   if (on && !configured()) throw new HttpError(400, 'Connect WhatsApp first: the API key is not set on the server.');
+  if (on && a === 'ai_reply' && !process.env.ANTHROPIC_API_KEY?.trim()) throw new HttpError(400, 'The reply assistant needs a Claude API key (ANTHROPIC_API_KEY) on the server.');
   setSetting(db, `wa_auto_${a}`, on ? '1' : '0');
 }
 
@@ -283,6 +284,9 @@ export function waSettings(db: Db): WaSettings {
     payment_reminder_hours: num(db, 'wa_payment_reminder_hours', 3),
     lead_followup_hours: num(db, 'wa_lead_followup_hours', 1),
     reorder_days: num(db, 'wa_reorder_days', 45),
+    assistant_notes: getSetting(db, 'wa_assistant_notes') ?? '',
+    contact_phone: getSetting(db, 'wa_contact_phone') ?? '+91 99959 60088',
+    contact_email: getSetting(db, 'wa_contact_email') ?? 'kochinjerkycompany@gmail.com',
   };
 }
 
@@ -290,6 +294,9 @@ export function saveWaSettings(db: Db, s: Partial<WaSettings>) {
   if (s.payment_reminder_hours != null) setSetting(db, 'wa_payment_reminder_hours', String(s.payment_reminder_hours));
   if (s.lead_followup_hours != null) setSetting(db, 'wa_lead_followup_hours', String(s.lead_followup_hours));
   if (s.reorder_days != null) setSetting(db, 'wa_reorder_days', String(s.reorder_days));
+  if (s.assistant_notes != null) setSetting(db, 'wa_assistant_notes', s.assistant_notes.trim().slice(0, 6000));
+  if (s.contact_phone != null) setSetting(db, 'wa_contact_phone', s.contact_phone.trim());
+  if (s.contact_email != null) setSetting(db, 'wa_contact_email', s.contact_email.trim().toLowerCase());
   return waSettings(db);
 }
 
@@ -674,6 +681,8 @@ const textReply = (phone: string, body: string) => ({
 
 export function handleWebhook(db: Db, body: any) {
   const out = { statuses: 0, messages: 0, opt_outs: 0 };
+  /** Message ids seen for the first time: Meta re-sends webhooks it thinks failed. */
+  const fresh = new Set<string>();
   setSetting(db, 'wa_last_webhook_at', iso());
   for (const entry of Array.isArray(body?.entry) ? body.entry : []) {
     for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
@@ -720,7 +729,8 @@ export function handleWebhook(db: Db, body: any) {
         const at = msg.timestamp ? iso(new Date(Number(msg.timestamp) * 1000)) : iso();
         const existing = getContact(db, phone)!;
         upsertContact(db, phone, { last_inbound_at: at, name: existing.name ?? names.get(String(msg.from ?? '')) ?? (userId ? names.get(userId) : undefined) ?? null });
-        storeInbound(db, phone, msg, at);
+        if (!storeInbound(db, phone, msg, at)) continue; // already handled
+        if (msg.id) fresh.add(String(msg.id));
         const text = String(msg.text?.body ?? msg.button?.text ?? msg.interactive?.button_reply?.title ?? '');
         const key = `${phone}:${msg.id ?? at}`;
         if (STOP_OFFERS.test(text)) {
@@ -753,7 +763,7 @@ export function handleWebhook(db: Db, body: any) {
       }
     }
   }
-  return out;
+  return { ...out, fresh };
 }
 
 function rememberUserId(db: Db, userId: string, phone: string) {
@@ -774,7 +784,7 @@ function queueTrackingReply(db: Db, phone: string, key: string, now = new Date()
 export const waWebhookToken =(secret: string) => crypto.createHmac('sha256', secret).update('whatsapp-webhook').digest('base64url').slice(0, 32);
 
 /** Mount before the app-wide JSON parser: it needs the raw body to check Meta's signature. */
-export function waWebhook(db: Db, secret: string, appSecret = process.env.WHATSAPP_APP_SECRET?.trim(), after?: (body: any) => void) {
+export function waWebhook(db: Db, secret: string, appSecret = process.env.WHATSAPP_APP_SECRET?.trim(), after?: (body: any, fresh: Set<string>) => void) {
   const r = express.Router();
   const expected = Buffer.from(waWebhookToken(secret));
   const tokenOk = (t: unknown) => {
@@ -806,8 +816,8 @@ export function waWebhook(db: Db, secret: string, appSecret = process.env.WHATSA
         }
       }
       try {
-        const out = handleWebhook(db, req.body);
-        after?.(req.body); // the WhatsApp shop: carts, addresses and payments
+        const { fresh, ...out } = handleWebhook(db, req.body);
+        after?.(req.body, fresh); // the WhatsApp shop: carts, addresses and payments
         res.json({ ok: true, ...out });
       } catch (err) {
         console.error('WhatsApp webhook failed:', err instanceof Error ? err.message : err);
@@ -882,7 +892,8 @@ const MEDIA_TYPES = new Set(['image', 'document', 'audio', 'video', 'sticker']);
 const MEDIA_LABEL: Record<string, string> = { image: 'Photo', document: 'Document', audio: 'Voice note', video: 'Video', sticker: 'Sticker' };
 
 /** Keep what a customer sent, for the inbox. Each WhatsApp message id is stored once. */
-function storeInbound(db: Db, phone: string, msg: any, at: string) {
+/** Saves a customer message. Returns false if it was already saved (a repeated webhook). */
+function storeInbound(db: Db, phone: string, msg: any, at: string): boolean {
   const type = String(msg.type ?? 'other');
   let text: string | null = null;
   let media: { id?: string; mime_type?: string; filename?: string; caption?: string } | null = null;
@@ -906,10 +917,11 @@ function storeInbound(db: Db, phone: string, msg: any, at: string) {
     text = media?.caption ?? null;
   } else if (type === 'contacts') text = 'Shared a contact';
   else text = 'Sent a message WhatsApp can’t show here';
-  db.prepare(
+  const r = db.prepare(
     `INSERT OR IGNORE INTO wa_inbound (phone, wa_message_id, type, text, media_id, media_mime, filename, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(phone, msg.id ? String(msg.id) : null, type, text, media?.id ?? null, media?.mime_type ?? null, media?.filename ?? null, at);
+  return Number(r.changes) > 0;
 }
 
 /** The text a customer sees for a message we sent. */
@@ -922,6 +934,10 @@ export function renderPayload(db: Db, raw: string): string {
   }
   if (p?.type === 'text') return String(p.text?.body ?? '');
   if (p?.type === 'interactive') return String(p.interactive?.body?.text ?? '');
+  if (p?.type === 'contacts') {
+    const c = p.contacts?.[0] ?? {};
+    return ['Contact card: ' + String(c.name?.formatted_name ?? ''), c.phones?.[0]?.phone, c.emails?.[0]?.email].filter(Boolean).join(' · ');
+  }
   if (p?.type !== 'template') return '';
   const name = String(p.template?.name ?? '');
   const params: string[] = (p.template?.components ?? []).find((c: any) => c.type === 'body')?.parameters?.map((x: any) => String(x.text ?? '')) ?? [];
@@ -980,9 +996,20 @@ export function listChats(db: Db, search = ''): WaChat[] {
       preview: preview.replace(/\s+/g, ' ').slice(0, 140),
       last_in: inIsLast,
       unread: (db.prepare('SELECT COUNT(*) AS n FROM wa_inbound WHERE phone = ? AND read_at IS NULL').get(phone) as { n: number }).n,
+      needs_team: needsTeam(db, phone),
     });
   }
   return out;
+}
+
+/** The reason the reply assistant passed a chat to the team, until someone replies in it. */
+export function needsTeam(db: Db, phone: string): string | null {
+  const h = db
+    .prepare("SELECT reason, created_at FROM wa_ai_runs WHERE phone = ? AND outcome IN ('handoff', 'error', 'capped') ORDER BY id DESC LIMIT 1")
+    .get(phone) as { reason: string | null; created_at: string } | undefined;
+  if (!h) return null;
+  const replied = db.prepare("SELECT 1 FROM notifications WHERE phone = ? AND event = 'reply' AND created_at >= ?").get(phone, h.created_at);
+  return replied ? null : h.reason || 'Needs a reply from the team';
 }
 
 export function getThread(db: Db, phoneRaw: string): WaThread | null {

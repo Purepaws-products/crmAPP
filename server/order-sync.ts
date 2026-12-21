@@ -21,6 +21,8 @@ import {
   type OrderRow,
 } from './orders.ts';
 import { fetchAll, httpFetcher, type Fetcher, type WooConfig } from './woocommerce.ts';
+import { linkStoreOrder, pushWhatsAppOrders, setStorePushHook } from './wa-woo.ts';
+import { awbsFromStoreNotes } from './woo-notes.ts';
 import type { Courier, OrderStage, PaymentStatus } from '../shared/orders.ts';
 
 interface WooAddr {
@@ -185,6 +187,16 @@ function syncPayment(db: Db, cur: OrderRow, pay: WooPayment, now: Date) {
 const confirmedInApp = (db: Db, orderId: number) =>
   !!db.prepare("SELECT 1 FROM order_events WHERE order_id = ? AND kind = 'payment_confirmed' AND source = 'app' LIMIT 1").get(orderId);
 
+/** A store order the app created for one of its own orders (a WhatsApp order): link it, don't import a copy. */
+function linkCrmOrder(db: Db, o: WooOrderFull, now: Date): { id: number } | undefined {
+  const number = metaValue(o, '_kj_crm_order');
+  if (!number) return undefined;
+  const row = db.prepare("SELECT id FROM orders WHERE number = ? AND channel = 'whatsapp' AND external_id IS NULL").get(number) as { id: number } | undefined;
+  if (!row) return undefined;
+  linkStoreOrder(db, row.id, o.id, o.number != null ? String(o.number) : null, o.status, now);
+  return row;
+}
+
 /** Upserts pipeline orders from WooCommerce orders. Returns how many orders changed. */
 export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()) {
   const live = new Date(goLive(db, now)).getTime();
@@ -194,7 +206,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
   let changed = 0;
 
   for (const o of orders) {
-    const existing = findByExternal.get(o.id) as { id: number } | undefined;
+    const existing = (findByExternal.get(o.id) as { id: number } | undefined) ?? linkCrmOrder(db, o, now);
     if (!existing && SKIP.has(o.status)) continue;
     const tracking = wooTracking(o);
     const target = wooStage(o, tracking);
@@ -449,6 +461,10 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
         await recheckPayments(db, fetcher ?? httpFetcher(cfg), now);
       }
       await processWooOutbox(db, writer ?? httpWriter(cfg));
+      // Paid WhatsApp orders go to the store, where they're packed and shipped.
+      await pushWhatsAppOrders(db, writer ?? httpWriter(cfg), fetcher ?? httpFetcher(cfg), now);
+      // AWBs that Shiprocket (or another shipping tool) wrote onto store orders when they were booked.
+      await awbsFromStoreNotes(db, fetcher ?? httpFetcher(cfg), now);
     }
     autoDeliver(db, now);
   } catch (err) {
@@ -460,5 +476,8 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
 
 export function scheduleOrderJob(db: Db, cfg: WooConfig | null, minutes = 10) {
   setTimeout(() => void runOrderJob(db, cfg), 60_000).unref();
+  // A WhatsApp payment runs the job within seconds, so the order reaches the store straight away.
+  const soon = () => void setTimeout(() => (jobRunning ? soon() : void runOrderJob(db, cfg)), 5_000).unref();
+  setStorePushHook(soon);
   setInterval(() => void runOrderJob(db, cfg), minutes * 60_000).unref();
 }

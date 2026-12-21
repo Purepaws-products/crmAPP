@@ -1,7 +1,7 @@
 // WhatsApp settings: the shop (catalog in WhatsApp, cart, address and UPI payment in the chat).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useWaCartPay, useWaShop, useWaShopSave, useWaShopShipping, useWaShopShow } from '../api.ts';
+import { useWaCartPay, useWaShop, useWaShopSave, useWaShopShipping, useWaShopShow, useWaStorePush } from '../api.ts';
 import { fmtCurrency, fmtRelative } from '../format.ts';
 import { Switch } from '../components/Switch.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -33,6 +33,7 @@ export function ShopCard() {
         <ShopField label="Payment configuration name" hint="WhatsApp Manager → Payment settings, after linking Razorpay" value={s.pay_config} field="pay_config" />
         <Products s={s} />
         <Delivery s={s} />
+        <StorePush s={s} />
         <ShowShop />
       </div>
       {s.carts.length > 0 && <Carts carts={s.carts} />}
@@ -97,6 +98,32 @@ function Delivery({ s }: { s: WaShopStatus }) {
       <button className="btn" disabled={refresh.isPending} onClick={() => refresh.mutate(undefined, { onSuccess: () => toast('Delivery charges updated'), onError: (e) => toast(e.message) })}>
         {refresh.isPending ? 'Reading…' : 'Read again'}
       </button>
+    </div>
+  );
+}
+
+/** Paid WhatsApp orders are created on the website, so they're packed and shipped from there. */
+function StorePush({ s }: { s: WaShopStatus }) {
+  const save = useWaStorePush();
+  const toast = useToast();
+  const p = s.store_push;
+  return (
+    <div className="wa-shop-row">
+      <span>
+        <span className="wa-auto-label">Add paid orders to the website</span>
+        <span className="subtle">
+          {' '}
+          · {!p.on ? 'off: add them to the website by hand' : p.waiting ? `${p.waiting} waiting to go` : 'paid WhatsApp orders appear on the website within a minute'}
+        </span>
+        {p.on && p.error && <div className="wa-error">{p.error}</div>}
+        {p.on && p.stuck > 0 && <div className="wa-error">{p.stuck} order{p.stuck === 1 ? '' : 's'} could not be added after several tries: add {p.stuck === 1 ? 'it' : 'them'} on the website by hand.</div>}
+      </span>
+      <Switch
+        on={p.on}
+        label="Add paid orders to the website"
+        disabled={save.isPending}
+        onChange={(next) => save.mutate(next, { onSuccess: () => toast(next ? 'Paid orders will go to the website' : 'Paid orders stay in the app'), onError: (e) => toast(e.message) })}
+      />
     </div>
   );
 }
