@@ -76,7 +76,7 @@ export function ContentPage() {
         </div>
       </div>
       <nav className="scope-tabs ct-tabs" aria-label="Content sections">
-        {(['calendar', 'guide', 'library', 'settings'] as Tab[]).map((t) => (
+        {(['calendar', 'video', 'guide', 'library', 'settings'] as Tab[]).map((t) => (
           <button key={t} className="scope-tab" aria-current={tab === t ? 'page' : undefined} onClick={() => setParams(t === 'calendar' ? {} : { tab: t })}>
             {TAB_LABELS[t]}
           </button>
