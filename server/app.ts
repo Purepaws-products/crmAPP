@@ -217,7 +217,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     next();
   });
   // WhatsApp delivery statuses and replies. Before the JSON parser: it reads the raw body itself.
-  app.use('/hooks/wa', waWebhook(db, auth.secret, undefined, (body) => handleShopWebhook(db, body)));
+  app.use('/hooks/wa', waWebhook(db, auth.secret, undefined, (body, fresh) => handleShopWebhook(db, body, new Date(), fresh)));
   // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
   // Before the JSON parser: it keeps the raw body to check Nimbuspost's signature.
   app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));

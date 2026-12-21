@@ -2,7 +2,7 @@
 // Business-initiated WhatsApp messages must use a template approved by Meta. The texts below are what
 // to submit in the WhatsApp partner's dashboard; the {{n}} variables are filled in by the app.
 
-export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder', 'tracking_reply'] as const;
+export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder', 'tracking_reply', 'ai_reply'] as const;
 export type WaAutomation = (typeof WA_AUTOMATIONS)[number];
 
 export type WaCategory = 'utility' | 'marketing';
@@ -138,6 +138,12 @@ export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; descripti
     description: 'When a customer asks where their order is, reply with its status, courier, tracking number and link. At most once every 6 hours per customer',
     templates: [],
   },
+  ai_reply: {
+    label: 'Reply assistant',
+    description:
+      'Claude answers customer questions about products, prices, delivery and their orders, and sends the shop menu when they want to buy. Complaints, refunds and anything it isn’t sure of are passed to the team and marked “Needs you” in the inbox. It stays quiet for 2 hours after the team replies in a chat',
+    templates: [],
+  },
 };
 
 export const WA_EVENT_LABELS: Record<string, string> = {
@@ -153,6 +159,7 @@ export const WA_EVENT_LABELS: Record<string, string> = {
   reply: 'Reply',
   opt_out_reply: 'Opt-out confirmation',
   tracking_reply: 'Tracking reply',
+  ai_reply: 'Assistant',
   shop_catalog: 'Shop link',
   shop_address: 'Address request',
   shop_pay: 'Payment request',
@@ -188,6 +195,8 @@ export interface WaSettings {
   payment_reminder_hours: number;
   lead_followup_hours: number;
   reorder_days: number;
+  /** Facts for the reply assistant: hours, returns policy, storage, bulk orders… */
+  assistant_notes: string;
 }
 
 export interface WaStatus {
@@ -273,6 +282,8 @@ export interface WaChat {
   /** Who sent the last message. */
   last_in: boolean;
   unread: number;
+  /** The reply assistant passed this chat to the team, and nobody has replied since. */
+  needs_team: string | null;
 }
 
 export interface WaChatMessage {
@@ -361,4 +372,6 @@ export interface WaShopStatus {
   /** Delivery charges read from the online store. */
   shipping: { checked_at: string | null; zones: number; error: string | null };
   carts: WaCart[];
+  /** Paid WhatsApp orders copied to the website for packing and shipping. */
+  store_push: { on: boolean; waiting: number; stuck: number; error: string | null };
 }

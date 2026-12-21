@@ -6,6 +6,7 @@ import { isEmpty, seedDatabase } from './seed.ts';
 import { authConfigFromEnv } from './auth.ts';
 import { httpFetcher, scheduleSync, wooConfigFromEnv } from './woocommerce.ts';
 import { httpShopApi, scheduleShop } from './wa-shop.ts';
+import { claudeAssistantCaller, scheduleAssistant } from './wa-assistant.ts';
 import { emailConfigFromEnv, resendSender } from './email.ts';
 import { ensureDefaultWorkflows, scheduleWorkflows } from './workflows.ts';
 import { scheduleDailyBackups, snapshotBeforeStart } from './backup.ts';
@@ -68,6 +69,9 @@ if (wa.cfg && auth.password) {
   scheduleWhatsApp(db, httpTransport(wa.cfg));
   // The WhatsApp shop: payment checks, unpaid carts, delivery charges and the product catalog.
   scheduleShop(db, httpShopApi(wa.cfg), httpTransport(wa.cfg), { storeUrl: woo?.url ?? null, fetcher: woo ? httpFetcher(woo) : null });
+  // The reply assistant: Claude answers customer questions (switched on in WhatsApp settings).
+  const claudeKey = process.env.ANTHROPIC_API_KEY?.trim();
+  if (claudeKey) scheduleAssistant(db, claudeAssistantCaller(claudeKey), httpTransport(wa.cfg));
   console.log(`WhatsApp sending enabled (${wa.provider}).`);
 }
 // Workflow emails: enrol and send every 15 minutes once Resend is set up and the app is protected.

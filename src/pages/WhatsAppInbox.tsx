@@ -75,7 +75,14 @@ export function WhatsAppInbox() {
               <li key={c.phone}>
                 <button className={`wa-chat${c.phone === chat ? ' active' : ''}${c.unread ? ' unread' : ''}`} onClick={() => open(c.phone)}>
                   <span className="wa-chat-top">
-                    <span className="wa-chat-name">{c.name}</span>
+                    <span className="wa-chat-name">
+                      {c.name}
+                      {c.needs_team && (
+                        <span className="wa-needs" title={c.needs_team}>
+                          Needs you
+                        </span>
+                      )}
+                    </span>
                     <span className="wa-chat-time">{shortWhen(c.last_at)}</span>
                   </span>
                   <span className="wa-chat-bottom">

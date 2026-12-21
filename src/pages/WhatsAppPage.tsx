@@ -239,6 +239,32 @@ function SettingInput({ s, a }: { s: WaStatus; a: WaAutomation }) {
   );
 }
 
+/** Facts the reply assistant may use beyond products, prices, delivery and orders. */
+function AssistantNotes({ s }: { s: WaStatus }) {
+  const save = useWaSettings();
+  const toast = useToast();
+  const [value, setValue] = useState<string | null>(null);
+  const current = s.settings.assistant_notes ?? '';
+  return (
+    <label className="wa-setting wa-notes subtle">
+      What the assistant should know (hours, storage and shelf life, returns, bulk orders…). It answers only from these notes and the app’s own products, prices,
+      delivery charges and orders.
+      <textarea
+        className="input"
+        rows={5}
+        maxLength={6000}
+        placeholder={'We reply 9 am to 7 pm, Monday to Saturday.\nUnopened packs keep 6 months in a cool, dry place; eat within 3 days of opening.\nBulk and corporate orders: the team replies with a quote.'}
+        value={value ?? current}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => {
+          if (value == null || value === current) return setValue(null);
+          save.mutate({ assistant_notes: value }, { onSuccess: () => toast('Saved'), onError: (e) => toast(e.message), onSettled: () => setValue(null) });
+        }}
+      />
+    </label>
+  );
+}
+
 function Automations({ s }: { s: WaStatus }) {
   const toggle = useWaAutomation();
   const toast = useToast();
@@ -259,6 +285,7 @@ function Automations({ s }: { s: WaStatus }) {
                 <div className="wa-auto-label">{info.label}</div>
                 <div className="subtle">{info.description}</div>
                 <SettingInput s={s} a={a} />
+                {a === 'ai_reply' && <AssistantNotes s={s} />}
                 {!on && !canTurnOn && (
                   <div className="subtle">
                     {!s.configured ? 'Connect WhatsApp to switch this on' : `Needs an approved template: ${waiting.join(', ')}`}

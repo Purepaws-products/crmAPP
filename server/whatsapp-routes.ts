@@ -1,6 +1,7 @@
 import express from 'express';
 import { z } from 'zod';
-import type { Db } from './db.ts';
+import { setSetting, type Db } from './db.ts';
+import { assistantLog } from './wa-assistant.ts';
 import { HttpError, parse } from './http.ts';
 import {
   audienceOf,
@@ -164,6 +165,7 @@ export function whatsappRouter(db: Db, opts: WaRouteOptions) {
           payment_reminder_hours: z.number().min(1).max(48).optional(),
           lead_followup_hours: z.number().min(0).max(48).optional(),
           reorder_days: z.number().int().min(7).max(365).optional(),
+          assistant_notes: z.string().max(6000).optional(),
         }),
         req.body,
       ),
@@ -202,6 +204,18 @@ export function whatsappRouter(db: Db, opts: WaRouteOptions) {
   });
 
   // ---------- inbox ----------
+
+  /** The reply assistant's latest answers. */
+  r.get('/assistant', (_req, res) => {
+    res.json(assistantLog(db));
+  });
+
+  /** Copying paid WhatsApp orders to the website: on unless switched off. */
+  r.put('/shop/store-push', (req, res) => {
+    const { on } = parse(z.object({ on: z.boolean() }), req.body);
+    setSetting(db, 'wa_woo_push', on ? '1' : '0');
+    res.json(shopStatus(db));
+  });
 
   r.get('/chats', (req, res) => {
     const { search } = parse(z.object({ search: z.string().max(100).optional() }), req.query);

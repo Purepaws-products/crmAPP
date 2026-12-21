@@ -875,6 +875,8 @@ export const useWaShopSave = () =>
     request<WaShopStatus>('/whatsapp/shop', { method: 'PUT', body: JSON.stringify(b) }),
   );
 export const useWaShopSync = () => useShopMutation(() => request<WaShopStatus>('/whatsapp/shop/sync', { method: 'POST' }));
+export const useWaStorePush = () =>
+  useShopMutation((on: boolean) => request<WaShopStatus>('/whatsapp/shop/store-push', { method: 'PUT', body: JSON.stringify({ on }) }));
 export const useWaShopShipping = () => useShopMutation(() => request<WaShopStatus>('/whatsapp/shop/shipping', { method: 'POST' }));
 export const useWaShopShow = () => useMutation({ mutationFn: () => request<{ ok: true }>('/whatsapp/shop/show', { method: 'POST' }) });
 export const useWaCartPay = () => useShopMutation((id: number) => request<WaShopStatus>(`/whatsapp/carts/${id}/pay`, { method: 'POST' }));

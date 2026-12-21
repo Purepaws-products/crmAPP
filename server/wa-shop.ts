@@ -23,6 +23,8 @@ import { TRACKING_QUESTION } from './tracking.ts';
 import { normalizeIndianPhone } from '../shared/orders.ts';
 import type { WaCart, WaCartLine, WaShopStatus, WaShopSyncResult } from '../shared/whatsapp.ts';
 import type { Fetcher } from './woocommerce.ts';
+import { pushToStoreSoon, storePushStatus } from './wa-woo.ts';
+import { assistantOn } from './wa-assistant.ts';
 
 const iso = (d = new Date()) => d.toISOString();
 const HOUR = 3_600_000;
@@ -73,6 +75,7 @@ export function shopStatus(db: Db): WaShopStatus {
     products: shopProducts(db).map(({ sku, name, price }) => ({ sku, name, price })),
     shipping: { checked_at: rules.checked_at, zones: rules.zones.length, error: rules.error },
     carts: readCarts(db, '', [], 30),
+    store_push: storePushStatus(db),
   };
 }
 
@@ -686,6 +689,10 @@ export function applyPayment(db: Db, payment: any, status: string, now = new Dat
       setCart(db, cart.id, { status: 'needs_help', paid_at: iso(now), problem: 'Paid after the order was cancelled: ship it, or refund in Razorpay' });
     } else {
       confirmPayment(db, o.id, 'auto');
+      // The chat's own "Payment received" message confirms it: no second confirmation template.
+      db.prepare("UPDATE notifications SET status = 'skipped', error = 'Confirmed in the WhatsApp chat' WHERE idem_key = ? AND status IN ('queued', 'logged')").run(
+        `${o.id}:order_confirmed`,
+      );
       setCart(db, cart.id, { status: 'paid', paid_at: iso(now) });
     }
     db.prepare('UPDATE orders SET payment_ref = ?, payment_method = ? WHERE id = ?').run(paymentRef, 'WhatsApp Pay', o.id);
@@ -704,6 +711,7 @@ export function applyPayment(db: Db, payment: any, status: string, now = new Dat
       }),
       o.id,
     );
+    pushToStoreSoon();
   }
   kick();
   return o.id;
@@ -762,7 +770,7 @@ function phoneOf(db: Db, msg: any): string | null {
 }
 
 /** The shop's part of each WhatsApp webhook. Runs after the inbox has stored the messages. */
-export function handleShopWebhook(db: Db, body: any, now = new Date()) {
+export function handleShopWebhook(db: Db, body: any, now = new Date(), fresh?: Set<string>) {
   const out = { carts: 0, addresses: 0, payments: 0 };
   for (const entry of Array.isArray(body?.entry) ? body.entry : [])
     for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
@@ -774,12 +782,15 @@ export function handleShopWebhook(db: Db, body: any, now = new Date()) {
       for (const msg of Array.isArray(v.messages) ? v.messages : []) {
         const phone = phoneOf(db, msg);
         if (!phone) continue;
+        // Meta re-sends a webhook it thinks failed: act on each message once.
+        if (fresh && msg.id && !fresh.has(String(msg.id))) continue;
         try {
           if (msg.type === 'order') {
             if (receiveCart(db, phone, msg, now)) out.carts++;
           } else if (msg.type === 'interactive' && msg.interactive?.type === 'nfm_reply' && msg.interactive.nfm_reply?.name === 'address_message') {
             if (receiveAddress(db, phone, msg, now)) out.addresses++;
-          } else if (msg.type === 'text') {
+          } else if (msg.type === 'text' && !assistantOn(db)) {
+            // With the reply assistant on, it decides when to send the catalog.
             const text = String(msg.text?.body ?? '');
             const recent = db.prepare("SELECT 1 FROM notifications WHERE phone = ? AND event = 'shop_catalog' AND created_at >= ?").get(phone, iso(new Date(now.getTime() - 6 * HOUR)));
             if (SHOP_WORDS.test(text) && !TRACKING_QUESTION.test(text) && !recent) sendCatalog(db, phone);

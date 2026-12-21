@@ -1,0 +1,264 @@
+// End to end: a WhatsApp customer asks questions, orders, pays, and the order reaches the website.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb, setSetting, type Db } from './db.ts';
+import { ensureCatalogue } from './inventory.ts';
+import { getOrderRow } from './orders.ts';
+import { handleWebhook, listChats, queueReply } from './whatsapp.ts';
+import { handleShopWebhook, refreshShipping, rememberStoreIds, saveShopSettings } from './wa-shop.ts';
+import { runAssistant, type AssistantAnswer, type AssistantCaller } from './wa-assistant.ts';
+import { pushWhatsAppOrders, storeOrderBody } from './wa-woo.ts';
+import { importWooOrders, type WooOrderFull, type WooWriter } from './order-sync.ts';
+import type { Fetcher } from './woocommerce.ts';
+
+// All names, numbers and addresses are made up.
+process.env.WHATSAPP_PROVIDER = '360dialog';
+process.env.WHATSAPP_API_KEY = 'test-key';
+const NOW = new Date('2026-12-21T06:00:00Z');
+const LATER = new Date(NOW.getTime() + 60_000);
+const PHONE = '919847012345';
+const ts = (d = NOW) => String(Math.floor(d.getTime() / 1000));
+
+const WOO: Record<string, unknown[]> = {
+  'shipping/zones': [{ id: 13, name: 'kerala' }],
+  'shipping/zones/13/locations': [{ code: 'IN:KL', type: 'state' }],
+  'shipping/zones/13/methods': [{ method_id: 'flat_rate', enabled: true, settings: { cost: { value: '70' } } }],
+};
+const zones: Fetcher = async (path) => ({ items: WOO[path] ?? [], totalPages: 1 });
+
+async function setup(): Promise<Db> {
+  const db = openDb(':memory:');
+  ensureCatalogue(db);
+  await refreshShipping(db, zones, NOW);
+  saveShopSettings(db, { catalog_id: '123', pay_config: 'kj-razorpay', on: true });
+  rememberStoreIds(db, [{ id: 11929, sku: 'FHB', image: null, link: null, description: '' }]);
+  setSetting(db, 'wa_woo_push_since', '2026-12-01T00:00:00Z');
+  return db;
+}
+
+const hook = (messages: any[] = [], statuses: any[] = []) => ({
+  entry: [{ changes: [{ field: 'messages', value: { contacts: [{ wa_id: PHONE, profile: { name: 'Asha' } }], messages, statuses } }] }],
+});
+let mid = 1;
+const text = (body: string, at = NOW) => ({ from: PHONE, id: `wamid.t${mid++}`, timestamp: ts(at), type: 'text', text: { body } });
+const cartMsg = () => ({
+  from: PHONE, id: `wamid.c${mid++}`, timestamp: ts(), type: 'order',
+  order: { catalog_id: '123', product_items: [{ product_retailer_id: 'FHB', quantity: 2, item_price: 1, currency: 'INR' }] },
+});
+const addressMsg = () => ({
+  from: PHONE, id: `wamid.a${mid++}`, timestamp: ts(), type: 'interactive',
+  interactive: {
+    type: 'nfm_reply',
+    nfm_reply: {
+      name: 'address_message', body: 'Asha Test, Kochi',
+      response_json: JSON.stringify({ values: { name: 'Asha Test', in_pin_code: '682001', address: '12 Rose Street', city: 'Kochi', state: 'Kerala' } }),
+    },
+  },
+});
+const paidStatus = (ref: string, value: number) => ({
+  id: 'wamid.pay', type: 'payment', status: 'captured',
+  payment: { reference_id: ref, amount: { value, offset: 100 }, currency: 'INR', transaction: { id: 'order_T1', pg_transaction_id: 'pay_T1', status: 'success', method: { type: 'upi' } } },
+});
+
+/** The real webhook order: inbox, then the shop with the messages seen for the first time. */
+function deliver(db: Db, body: any) {
+  const { fresh } = handleWebhook(db, body);
+  return handleShopWebhook(db, body, NOW, fresh);
+}
+const events = (db: Db, event: string) => db.prepare('SELECT status, payload FROM notifications WHERE event = ? ORDER BY id').all(event) as { status: string; payload: string }[];
+
+function fakeClaude(answer: Partial<AssistantAnswer> = {}) {
+  const calls: string[] = [];
+  const caller: AssistantCaller = async (_system, user) => {
+    calls.push(user);
+    return { reply: 'Hi Asha! Flaming Hot Beef Jerky is ₹300.', action: 'reply', handoff_reason: null, ...answer };
+  };
+  return { caller, calls };
+}
+
+describe('WhatsApp automation: repeated webhooks', () => {
+  test('Meta re-sending a webhook does not ask for payment twice', async () => {
+    const db = await setup();
+    deliver(db, hook([cartMsg()]));
+    const addr = addressMsg();
+    deliver(db, hook([addr]));
+    deliver(db, hook([addr])); // the same message again
+    assert.equal(events(db, 'shop_pay').length, 1);
+  });
+});
+
+describe('WhatsApp automation: reply assistant', () => {
+  test('answers a question once the customer stops typing, with their facts', async () => {
+    const db = await setup();
+    setSetting(db, 'wa_auto_ai_reply', '1');
+    setSetting(db, 'wa_assistant_notes', 'Open 9 am to 7 pm, Monday to Saturday.');
+    deliver(db, hook([text('Hi, how much is the spicy beef?')]));
+    const claude = fakeClaude();
+
+    // Still within the quiet period: nothing yet.
+    assert.equal(await runAssistant(db, claude.caller, new Date(NOW.getTime() + 5_000)), 0);
+    assert.equal(await runAssistant(db, claude.caller, LATER), 1);
+    assert.match(claude.calls[0], /Flaming Hot Beef Jerky · ₹300/);
+    assert.match(claude.calls[0], /Open 9 am to 7 pm/);
+    assert.match(claude.calls[0], /Customer .*how much is the spicy beef/);
+    const r = events(db, 'ai_reply');
+    assert.equal(r.length, 1);
+    assert.equal(r[0].status, 'queued');
+    assert.equal(JSON.parse(r[0].payload).text.body, 'Hi Asha! Flaming Hot Beef Jerky is ₹300.');
+
+    // Answered: the next round leaves it alone.
+    assert.equal(await runAssistant(db, claude.caller, new Date(LATER.getTime() + 30_000)), 0);
+    assert.equal(claude.calls.length, 1);
+  });
+
+  test('"I want to order" gets the shop menu with its reply', async () => {
+    const db = await setup();
+    setSetting(db, 'wa_auto_ai_reply', '1');
+    deliver(db, hook([text('I want to order')]));
+    // With the assistant on, the shop's keyword reply waits for it.
+    assert.equal(events(db, 'shop_catalog').length, 0);
+    await runAssistant(db, fakeClaude({ action: 'send_catalog', reply: 'Lovely! Tap View catalog, add to cart and send it to us.' }).caller, LATER);
+    const menu = events(db, 'shop_catalog');
+    assert.equal(menu.length, 1);
+    assert.equal(JSON.parse(menu[0].payload).interactive.body.text, 'Lovely! Tap View catalog, add to cart and send it to us.');
+  });
+
+  test('a complaint goes to the team and the inbox says so until someone replies', async () => {
+    const db = await setup();
+    setSetting(db, 'wa_auto_ai_reply', '1');
+    deliver(db, hook([text('My packet arrived torn open')]));
+    await runAssistant(db, fakeClaude({ action: 'handoff', reply: 'Sorry about that! I’ve passed this to our team.', handoff_reason: 'Damaged packet' }).caller, LATER);
+    assert.equal(events(db, 'ai_reply').length, 1);
+    assert.equal(listChats(db)[0].needs_team, 'Damaged packet');
+
+    queueReply(db, PHONE, 'We will send a new one today.', LATER);
+    assert.equal(listChats(db)[0].needs_team, null);
+
+    // The team is handling the chat: the assistant stays out of it.
+    deliver(db, hook([text('Thank you!', new Date(LATER.getTime() + 60_000))]));
+    const claude = fakeClaude();
+    assert.equal(await runAssistant(db, claude.caller, new Date(LATER.getTime() + 120_000)), 0);
+    assert.equal(claude.calls.length, 0);
+  });
+
+  test('off, it does nothing; old messages are never answered', async () => {
+    const db = await setup();
+    deliver(db, hook([text('hello')]));
+    const claude = fakeClaude();
+    assert.equal(await runAssistant(db, claude.caller, LATER), 0);
+    setSetting(db, 'wa_auto_ai_reply', '1');
+    assert.equal(await runAssistant(db, claude.caller, new Date(NOW.getTime() + 3_600_000)), 0);
+    assert.equal(claude.calls.length, 0);
+  });
+
+  test('a Claude failure marks the chat for the team instead of retrying forever', async () => {
+    const db = await setup();
+    setSetting(db, 'wa_auto_ai_reply', '1');
+    deliver(db, hook([text('hello')]));
+    const failing: AssistantCaller = async () => {
+      throw new Error('overloaded');
+    };
+    assert.equal(await runAssistant(db, failing, LATER), 0);
+    assert.match(listChats(db)[0].needs_team!, /couldn't answer/);
+    assert.equal(await runAssistant(db, fakeClaude().caller, new Date(LATER.getTime() + 30_000)), 0);
+  });
+});
+
+describe('WhatsApp automation: paid orders go to the website', () => {
+  async function paidOrder() {
+    const db = await setup();
+    deliver(db, hook([cartMsg()]));
+    deliver(db, hook([addressMsg()]));
+    deliver(db, hook([], [paidStatus('WA-0001', 67000)]));
+    const id = (db.prepare("SELECT id FROM orders WHERE number = 'WA-0001'").get() as { id: number }).id;
+    return { db, id };
+  }
+
+  test('only one confirmation reaches the customer', async () => {
+    const db = await setup();
+    setSetting(db, 'wa_auto_order_updates', '1');
+    deliver(db, hook([cartMsg()]));
+    deliver(db, hook([addressMsg()]));
+    deliver(db, hook([], [paidStatus('WA-0001', 67000)]));
+    assert.equal(events(db, 'shop_paid').length, 1);
+    const confirmed = events(db, 'order_confirmed');
+    assert.equal(confirmed.length, 1);
+    assert.equal(confirmed[0].status, 'skipped');
+  });
+
+  test('created in the store, paid, with prices, address and the CRM number', async () => {
+    const { db, id } = await paidOrder();
+    const calls: { method: string; path: string; body: any }[] = [];
+    const write: WooWriter = async (method, path, body) => {
+      calls.push({ method, path, body });
+      return { status: 201, body: { id: 5501, number: '5501' } };
+    };
+    assert.equal(await pushWhatsAppOrders(db, write, null, LATER), 1);
+    assert.equal(calls.length, 1);
+    const b = calls[0].body;
+    assert.equal(calls[0].path, 'orders');
+    assert.equal(b.status, 'processing');
+    assert.equal(b.set_paid, true);
+    assert.equal(b.transaction_id, 'pay_T1');
+    assert.deepEqual(b.line_items, [{ product_id: 11929, quantity: 2, subtotal: '600.00', total: '600.00' }]);
+    assert.equal(b.shipping_lines[0].total, '70.00');
+    assert.equal(b.shipping.state, 'KL');
+    assert.equal(b.shipping.postcode, '682001');
+    assert.equal(b.billing.phone, '9847012345');
+    assert.deepEqual(b.meta_data[0], { key: '_kj_crm_order', value: 'WA-0001' });
+
+    const o = getOrderRow(db, id)!;
+    assert.equal(o.external_source, 'woocommerce');
+    assert.equal(o.external_id, 5501);
+    assert.equal(o.channel, 'whatsapp', 'stays a WhatsApp order');
+
+    // Done: not sent again.
+    assert.equal(await pushWhatsAppOrders(db, write, null, new Date(LATER.getTime() + 3_600_000)), 0);
+
+    // The next store sync updates it instead of importing a copy.
+    importWooOrders(db, [{ id: 5501, number: '5501', status: 'processing', total: '670.00', date_paid_gmt: '2026-12-21T06:01:00', meta_data: b.meta_data, billing: {}, shipping: {}, line_items: [] } as unknown as WooOrderFull], LATER);
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM orders').get() as { n: number }).n, 1);
+  });
+
+  test('a create that timed out is found in the store instead of sent twice', async () => {
+    const { db, id } = await paidOrder();
+    const timeout: WooWriter = async () => {
+      throw new Error('The operation was aborted due to timeout');
+    };
+    assert.equal(await pushWhatsAppOrders(db, timeout, null, LATER), 0);
+    // It did reach the store: the store lists it with our number.
+    const storeOrder = { id: 5502, number: '5502', status: 'processing', total: '670.00', meta_data: [{ key: '_kj_crm_order', value: 'WA-0001' }], billing: {}, shipping: {}, line_items: [] };
+    const fetcher: Fetcher = async () => ({ items: [storeOrder], totalPages: 1 });
+    let posts = 0;
+    const write: WooWriter = async () => {
+      posts++;
+      return { status: 201, body: { id: 9999 } };
+    };
+    await pushWhatsAppOrders(db, write, fetcher, new Date(LATER.getTime() + 10 * 60_000));
+    assert.equal(posts, 0);
+    assert.equal(getOrderRow(db, id)!.external_id, 5502);
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM orders').get() as { n: number }).n, 1);
+  });
+
+  test('a read-only key stops and says what to fix; unpaid orders are not sent', async () => {
+    const { db, id } = await paidOrder();
+    const denied: WooWriter = async () => ({ status: 401, body: { message: 'Sorry, you cannot create resources.' } });
+    assert.equal(await pushWhatsAppOrders(db, denied, null, LATER), 0);
+    const p = db.prepare('SELECT last_error FROM wa_woo_push WHERE order_id = ?').get(id) as { last_error: string };
+    assert.match(p.last_error, /Read\/Write key/);
+
+    const db2 = await setup();
+    deliver(db2, hook([cartMsg()]));
+    deliver(db2, hook([addressMsg()]));
+    let posts = 0;
+    await pushWhatsAppOrders(db2, async () => (posts++, { status: 201, body: { id: 1 } }), null, LATER);
+    assert.equal(posts, 0, 'waiting for payment');
+  });
+
+  test('a product the store does not know is sent by name', async () => {
+    const { db, id } = await paidOrder();
+    setSetting(db, 'wa_woo_ids', '{}');
+    const b = storeOrderBody(db, id);
+    assert.deepEqual(b.line_items, [{ name: 'Flaming Hot Beef Jerky (FHB)', quantity: 2, subtotal: '600.00', total: '600.00' }]);
+  });
+});
