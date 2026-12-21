@@ -22,6 +22,7 @@ import {
 } from './orders.ts';
 import { fetchAll, httpFetcher, type Fetcher, type WooConfig } from './woocommerce.ts';
 import { linkStoreOrder, pushWhatsAppOrders, setStorePushHook } from './wa-woo.ts';
+import { awbsFromStoreNotes } from './woo-notes.ts';
 import type { Courier, OrderStage, PaymentStatus } from '../shared/orders.ts';
 
 interface WooAddr {
@@ -462,6 +463,8 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
       await processWooOutbox(db, writer ?? httpWriter(cfg));
       // Paid WhatsApp orders go to the store, where they're packed and shipped.
       await pushWhatsAppOrders(db, writer ?? httpWriter(cfg), fetcher ?? httpFetcher(cfg), now);
+      // AWBs that Shiprocket (or another shipping tool) wrote onto store orders when they were booked.
+      await awbsFromStoreNotes(db, fetcher ?? httpFetcher(cfg), now);
     }
     autoDeliver(db, now);
   } catch (err) {

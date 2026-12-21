@@ -3,7 +3,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, setSetting, type Db } from './db.ts';
 import { ensureCatalogue } from './inventory.ts';
-import { getOrderRow } from './orders.ts';
+import { getOrderRow, handleLogisticsWebhook } from './orders.ts';
+import { awbsFromStoreNotes, forgetNoteChecks, shipmentFromNote } from './woo-notes.ts';
 import { handleWebhook, listChats, queueReply } from './whatsapp.ts';
 import { handleShopWebhook, refreshShipping, rememberStoreIds, saveShopSettings } from './wa-shop.ts';
 import { runAssistant, type AssistantAnswer, type AssistantCaller } from './wa-assistant.ts';
@@ -260,5 +261,79 @@ describe('WhatsApp automation: paid orders go to the website', () => {
     setSetting(db, 'wa_woo_ids', '{}');
     const b = storeOrderBody(db, id);
     assert.deepEqual(b.line_items, [{ name: 'Flaming Hot Beef Jerky (FHB)', quantity: 2, subtotal: '600.00', total: '600.00' }]);
+  });
+});
+
+describe('Shipping: AWB when the order is booked in Shiprocket', () => {
+  async function storeOrder() {
+    const db = await setup();
+    deliver(db, hook([cartMsg()]));
+    deliver(db, hook([addressMsg()]));
+    deliver(db, hook([], [paidStatus('WA-0001', 67000)]));
+    const id = (db.prepare("SELECT id FROM orders WHERE number = 'WA-0001'").get() as { id: number }).id;
+    await pushWhatsAppOrders(db, async () => ({ status: 201, body: { id: 5501, number: 'KJ-5501' } }), null, LATER);
+    forgetNoteChecks();
+    return { db, id };
+  }
+
+  test('reads the AWB, courier and link from the note Shiprocket adds to the store order', () => {
+    assert.deepEqual(
+      shipmentFromNote('Order shipped via Shiprocket. Courier: Delhivery Surface, AWB No: 1234567890123. Track at https://shiprocket.co/tracking/1234567890123.'),
+      { awb: '1234567890123', courier: 'shiprocket', courier_name: 'Delhivery', tracking_url: 'https://shiprocket.co/tracking/1234567890123' },
+    );
+    assert.equal(shipmentFromNote('Tracking number - SF123456789XB')?.awb, 'SF123456789XB');
+    assert.equal(shipmentFromNote('AWB assigned, pickup scheduled'), null, 'no number');
+    assert.equal(shipmentFromNote('Kochin Jerky CRM: Shipped. AWB 1234567890'), null, 'the app’s own note');
+    assert.equal(shipmentFromNote('Order status changed from Pending payment to Processing.'), null);
+  });
+
+  test('a booked order moves to Shipped with its AWB, and the customer is told once', async () => {
+    const { db, id } = await storeOrder();
+    setSetting(db, 'wa_auto_order_updates', '1');
+    const paths: string[] = [];
+    const fetcher: Fetcher = async (path) => {
+      paths.push(path);
+      return {
+        items: [
+          { id: 2, note: 'Shiprocket: AWB 1234567890123 assigned. Courier Xpressbees.', date_created_gmt: '2026-12-21T08:00:00', customer_note: false },
+          { id: 1, note: 'Order status changed from Pending payment to Processing.', date_created_gmt: '2026-12-21T06:01:00', customer_note: false },
+        ],
+        totalPages: 1,
+      };
+    };
+    assert.equal(await awbsFromStoreNotes(db, fetcher, LATER), 1);
+    assert.deepEqual(paths, ['orders/5501/notes']);
+    const o = getOrderRow(db, id)!;
+    assert.equal(o.stage, 'shipped');
+    assert.equal(o.awb, '1234567890123');
+    assert.equal(o.courier, 'shiprocket');
+    assert.equal(o.courier_name, 'Xpressbees');
+    assert.equal(events(db, 'order_shipped').length, 1);
+
+    // Done: not read again.
+    forgetNoteChecks();
+    assert.equal(await awbsFromStoreNotes(db, fetcher, new Date(LATER.getTime() + 3_600_000)), 0);
+    assert.equal(paths.length, 1);
+  });
+
+  test('unpaid orders are not read; each waiting order is read at most every 20 minutes', async () => {
+    const { db } = await storeOrder();
+    let calls = 0;
+    const none: Fetcher = async () => (calls++, { items: [], totalPages: 1 });
+    await awbsFromStoreNotes(db, none, LATER);
+    await awbsFromStoreNotes(db, none, new Date(LATER.getTime() + 5 * 60_000));
+    assert.equal(calls, 1);
+    db.prepare("UPDATE orders SET payment_status = 'pending'").run();
+    forgetNoteChecks();
+    await awbsFromStoreNotes(db, none, new Date(LATER.getTime() + 3_600_000));
+    assert.equal(calls, 1);
+  });
+
+  test('a Shiprocket webhook finds a WhatsApp order by its website number', async () => {
+    const { db, id } = await storeOrder();
+    handleLogisticsWebhook(db, { awb: '99887766554', courier_name: 'Delhivery', current_status: 'PICKUP SCHEDULED', order_id: 'KJ-5501', sr_order_id: 1, shipment_status_id: 1 });
+    const o = getOrderRow(db, id)!;
+    assert.equal(o.awb, '99887766554');
+    assert.equal(o.stage, 'shipped');
   });
 });

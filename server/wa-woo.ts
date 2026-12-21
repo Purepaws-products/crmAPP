@@ -116,9 +116,9 @@ export function linkStoreOrder(db: Db, orderId: number, wooId: number, wooNumber
     orderId,
   );
   db.prepare(
-    `INSERT INTO wa_woo_push (order_id, woo_id, done_at, uncertain) VALUES (?, ?, ?, 0)
-     ON CONFLICT(order_id) DO UPDATE SET woo_id = excluded.woo_id, done_at = excluded.done_at, uncertain = 0, last_error = NULL`,
-  ).run(orderId, wooId, iso(now));
+    `INSERT INTO wa_woo_push (order_id, woo_id, woo_number, done_at, uncertain) VALUES (?, ?, ?, ?, 0)
+     ON CONFLICT(order_id) DO UPDATE SET woo_id = excluded.woo_id, woo_number = excluded.woo_number, done_at = excluded.done_at, uncertain = 0, last_error = NULL`,
+  ).run(orderId, wooId, wooNumber ?? String(wooId), iso(now));
   logEvent(db, orderId, 'store_created', `Added to the website as order #${wooNumber ?? wooId}`, 'auto');
 }
 

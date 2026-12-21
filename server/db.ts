@@ -713,6 +713,7 @@ CREATE TABLE IF NOT EXISTS wa_woo_push (
   last_error TEXT,
   last_try   TEXT,
   woo_id     INTEGER,
+  woo_number TEXT,                       -- the store's order number (what Shiprocket shows)
   done_at    TEXT
 );
 `;

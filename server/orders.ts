@@ -858,7 +858,9 @@ export function findShipmentOrder(db: Db, m: { awb?: string | null; ref?: string
   if (ref) {
     const id =
       one('SELECT id FROM orders WHERE number = ? ORDER BY id DESC LIMIT 1', ref) ??
-      one("SELECT id FROM orders WHERE external_source = 'woocommerce' AND CAST(external_id AS TEXT) = ? LIMIT 1", ref);
+      one("SELECT id FROM orders WHERE external_source = 'woocommerce' AND CAST(external_id AS TEXT) = ? LIMIT 1", ref) ??
+      // A WhatsApp order copied to the store: Shiprocket knows it by the store's number, not WA-….
+      one('SELECT order_id AS id FROM wa_woo_push WHERE woo_number = ? ORDER BY order_id DESC LIMIT 1', ref);
     if (id) return id;
   }
   const phone = normalizeIndianPhone(m.phone ?? null);
