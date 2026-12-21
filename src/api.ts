@@ -769,6 +769,17 @@ export const useWaAutomation = () =>
     request<WaStatus>(`/whatsapp/automations/${name}`, { method: 'PUT', body: JSON.stringify({ on }) }),
   );
 
+export interface WaAssistantTry {
+  reply: string;
+  action: 'reply' | 'send_catalog' | 'handoff' | 'contact';
+  handoff_reason: string | null;
+  contact_card: boolean;
+}
+export const useWaAssistantTry = () =>
+  useMutation({
+    mutationFn: (b: { message: string; phone?: string | null }) => request<WaAssistantTry>('/whatsapp/assistant/try', { method: 'POST', body: JSON.stringify(b) }),
+  });
+
 export const useWaSettings = () =>
   useWaMutation((s: Partial<WaSettings>) => request<WaStatus>('/whatsapp/settings', { method: 'PUT', body: JSON.stringify(s) }));
 

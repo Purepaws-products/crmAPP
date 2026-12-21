@@ -5,9 +5,9 @@ import { openDb, setSetting, type Db } from './db.ts';
 import { ensureCatalogue } from './inventory.ts';
 import { getOrderRow, handleLogisticsWebhook } from './orders.ts';
 import { awbsFromStoreNotes, forgetNoteChecks, shipmentFromNote } from './woo-notes.ts';
-import { handleWebhook, listChats, queueReply } from './whatsapp.ts';
+import { getThread, handleWebhook, listChats, queueReply, saveWaSettings } from './whatsapp.ts';
 import { handleShopWebhook, refreshShipping, rememberStoreIds, saveShopSettings } from './wa-shop.ts';
-import { runAssistant, type AssistantAnswer, type AssistantCaller } from './wa-assistant.ts';
+import { contactCard, contactText, PERSON_QUESTION, runAssistant, tryAssistant, type AssistantAnswer, type AssistantCaller } from './wa-assistant.ts';
 import { pushWhatsAppOrders, storeOrderBody } from './wa-woo.ts';
 import { importWooOrders, type WooOrderFull, type WooWriter } from './order-sync.ts';
 import type { Fetcher } from './woocommerce.ts';
@@ -337,3 +337,77 @@ describe('Shipping: AWB when the order is booked in Shiprocket', () => {
     assert.equal(o.stage, 'shipped');
   });
 });
+
+describe('WhatsApp automation: talking to a person', () => {
+  test('"Can I talk to someone?" gets the email, phone and a contact card straight away', async () => {
+    const db = await setup();
+    setSetting(db, 'wa_auto_ai_reply', '1');
+    deliver(db, hook([text('Can I talk to someone from your team please')]));
+    const claude = fakeClaude();
+    assert.equal(await runAssistant(db, claude.caller, LATER), 1);
+    assert.equal(claude.calls.length, 0, 'no need to ask Claude');
+    const body = JSON.parse(events(db, 'ai_reply')[0].payload).text.body;
+    assert.match(body, /kochinjerkycompany@gmail\.com/);
+    assert.match(body, /\+91 99959 60088/);
+    const card = JSON.parse(events(db, 'ai_contact')[0].payload);
+    assert.equal(card.type, 'contacts');
+    assert.equal(card.contacts[0].phones[0].phone, '+919995960088');
+    assert.equal(card.contacts[0].emails[0].email, 'kochinjerkycompany@gmail.com');
+    assert.equal(listChats(db)[0].needs_team, 'Asked to talk to a person');
+    assert.match(getThreadText(db), /Contact card: Kochin Jerky Company · \+919995960088/);
+  });
+
+  test('the contact details come from settings', async () => {
+    const db = await setup();
+    saveWaSettings(db, { contact_phone: '+91 90000 00001', contact_email: 'Care@Example.com' });
+    assert.match(contactText(db), /care@example\.com/);
+    assert.equal(contactCard(db, PHONE).contacts[0].phones[0].phone, '+919000000001');
+  });
+
+  test('giving their own number is not asking for a person', () => {
+    assert.equal(PERSON_QUESTION.test('my phone number is 9847012345'), false);
+    assert.equal(PERSON_QUESTION.test('call me when it ships'), true);
+    assert.equal(PERSON_QUESTION.test('what is your contact number'), true);
+    assert.equal(PERSON_QUESTION.test('customer care?'), true);
+    assert.equal(PERSON_QUESTION.test('how spicy is the beef'), false);
+  });
+
+  test('when Claude says the chat isn’t helping, the card follows its reply', async () => {
+    const db = await setup();
+    setSetting(db, 'wa_auto_ai_reply', '1');
+    deliver(db, hook([text('this is not helping at all')]));
+    await runAssistant(db, fakeClaude({ action: 'contact', reply: 'Sorry! Email us at kochinjerkycompany@gmail.com or call +91 99959 60088.' }).caller, LATER);
+    assert.equal(events(db, 'ai_reply').length, 1);
+    assert.equal(events(db, 'ai_contact').length, 1);
+    assert.equal(listChats(db)[0].needs_team, 'Wants to talk to a person');
+  });
+
+  test('if Claude fails, the customer still gets a reply with the contact details, once a day', async () => {
+    const db = await setup();
+    setSetting(db, 'wa_auto_ai_reply', '1');
+    const failing: AssistantCaller = async () => {
+      throw new Error('overloaded');
+    };
+    deliver(db, hook([text('hello')]));
+    await runAssistant(db, failing, LATER);
+    deliver(db, hook([text('hello??', new Date(LATER.getTime() + 60_000))]));
+    await runAssistant(db, failing, new Date(LATER.getTime() + 120_000));
+    assert.equal(events(db, 'ai_contact').length, 1);
+    assert.match(JSON.parse(events(db, 'ai_reply')[0].payload).text.body, /team will reply here soon/);
+  });
+
+  test('"Try it" answers without sending anything', async () => {
+    const db = await setup();
+    const claude = fakeClaude();
+    const a = await tryAssistant(db, claude.caller, 'How much is the beef jerky?', null, NOW);
+    assert.equal(a.reply, 'Hi Asha! Flaming Hot Beef Jerky is ₹300.');
+    assert.match(claude.calls[0], /Customer .*How much is the beef jerky\?/);
+    assert.match(claude.calls[0], /To talk to a person: email kochinjerkycompany@gmail\.com, or call or WhatsApp \+91 99959 60088/);
+    assert.equal((await tryAssistant(db, claude.caller, 'customer care number?', null, NOW)).action, 'contact');
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM notifications').get() as { n: number }).n, 0);
+  });
+});
+
+function getThreadText(db: Db) {
+  return getThread(db, PHONE)!.messages.map((m) => m.text).join('\n');
+}

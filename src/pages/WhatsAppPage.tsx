@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Copy, MessageCircle, RefreshCw } from 'lucide-react';
 import {
+  useWaAssistantTry,
+  type WaAssistantTry,
   useWaAudience,
   useWaAutomation,
   useWaBroadcasts,
@@ -265,6 +267,75 @@ function AssistantNotes({ s }: { s: WaStatus }) {
   );
 }
 
+/** Where customers reach a person: the assistant gives these, with a contact card to tap. */
+function ContactFields({ s }: { s: WaStatus }) {
+  const save = useWaSettings();
+  const toast = useToast();
+  const [edit, setEdit] = useState<{ contact_phone?: string; contact_email?: string }>({});
+  const field = (key: 'contact_phone' | 'contact_email', label: string, type: string) => (
+    <label className="wa-setting subtle">
+      {label}
+      <input
+        className="input"
+        type={type}
+        value={edit[key] ?? s.settings[key]}
+        onChange={(e) => setEdit({ ...edit, [key]: e.target.value })}
+        onBlur={() => {
+          const v = edit[key];
+          if (v == null || v === s.settings[key]) return setEdit({});
+          save.mutate({ [key]: v }, { onSuccess: () => toast('Saved'), onError: (e) => toast(e.message), onSettled: () => setEdit({}) });
+        }}
+      />
+    </label>
+  );
+  return (
+    <div className="wa-contact-fields">
+      <div className="subtle">When a customer asks for a person, or the chat can’t help, the assistant gives these with a contact card they can tap:</div>
+      {field('contact_phone', 'Phone (call or WhatsApp)', 'tel')}
+      {field('contact_email', 'Email', 'email')}
+    </div>
+  );
+}
+
+const ACTION_TEXT: Record<WaAssistantTry['action'], string> = {
+  reply: 'Replies',
+  send_catalog: 'Replies with the shop menu',
+  handoff: 'Passes to the team, with the contact card',
+  contact: 'Gives the contact details and card',
+};
+
+/** Ask the assistant something as a customer would, and see its answer. Nothing is sent. */
+function TryAssistant() {
+  const ask = useWaAssistantTry();
+  const [message, setMessage] = useState('');
+  const [phone, setPhone] = useState('');
+  const run = () => message.trim() && ask.mutate({ message, phone: phone.trim() || null });
+  return (
+    <div className="wa-try">
+      <div className="wa-auto-label">Try it</div>
+      <div className="subtle">Write as a customer would. Nothing is sent. Add a customer’s number to answer with their orders.</div>
+      <textarea className="input" rows={2} maxLength={1000} placeholder="Is the beef jerky spicy? How much is delivery to Bangalore?" value={message} onChange={(e) => setMessage(e.target.value)} />
+      <div className="wa-try-row">
+        <input className="input" type="tel" placeholder="Customer’s number (optional)" value={phone} onChange={(e) => setPhone(e.target.value)} />
+        <button className="btn" disabled={ask.isPending || !message.trim()} onClick={run}>
+          {ask.isPending ? 'Thinking…' : 'Ask'}
+        </button>
+      </div>
+      {ask.error && <div className="wa-error">{ask.error.message}</div>}
+      {ask.data && (
+        <div className="wa-try-answer">
+          <div className="subtle">
+            {ACTION_TEXT[ask.data.action]}
+            {ask.data.handoff_reason ? ` · ${ask.data.handoff_reason}` : ''}
+          </div>
+          <div className="wa-try-bubble">{ask.data.reply}</div>
+          {ask.data.contact_card && <div className="wa-try-bubble subtle">Contact card: Kochin Jerky Company</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Automations({ s }: { s: WaStatus }) {
   const toggle = useWaAutomation();
   const toast = useToast();
@@ -285,7 +356,13 @@ function Automations({ s }: { s: WaStatus }) {
                 <div className="wa-auto-label">{info.label}</div>
                 <div className="subtle">{info.description}</div>
                 <SettingInput s={s} a={a} />
-                {a === 'ai_reply' && <AssistantNotes s={s} />}
+                {a === 'ai_reply' && (
+                  <>
+                    <AssistantNotes s={s} />
+                    <ContactFields s={s} />
+                    <TryAssistant />
+                  </>
+                )}
                 {!on && !canTurnOn && (
                   <div className="subtle">
                     {!s.configured ? 'Connect WhatsApp to switch this on' : `Needs an approved template: ${waiting.join(', ')}`}

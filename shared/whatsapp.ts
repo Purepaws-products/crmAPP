@@ -160,6 +160,7 @@ export const WA_EVENT_LABELS: Record<string, string> = {
   opt_out_reply: 'Opt-out confirmation',
   tracking_reply: 'Tracking reply',
   ai_reply: 'Assistant',
+  ai_contact: 'Contact card',
   shop_catalog: 'Shop link',
   shop_address: 'Address request',
   shop_pay: 'Payment request',
@@ -197,6 +198,9 @@ export interface WaSettings {
   reorder_days: number;
   /** Facts for the reply assistant: hours, returns policy, storage, bulk orders… */
   assistant_notes: string;
+  /** How customers reach a person when the chat can't help: shown by the assistant with a contact card. */
+  contact_phone: string;
+  contact_email: string;
 }
 
 export interface WaStatus {

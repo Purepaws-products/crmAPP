@@ -19,7 +19,7 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { getSetting, type Db } from './db.ts';
 import { HttpError } from './http.ts';
-import { automationOn, enqueue, getContact, getThread, rupees, sendDue, type WaTransport } from './whatsapp.ts';
+import { automationOn, enqueue, getContact, getThread, rupees, sendDue, waSettings, type WaTransport } from './whatsapp.ts';
 import { sendCatalog, shippingRules, shopOn, IN_STATES } from './wa-shop.ts';
 import { claudeProblem } from './claude-errors.ts';
 
@@ -36,8 +36,8 @@ export const assistantOn = (db: Db) => automationOn(db, 'ai_reply');
 export const AssistantAnswer = z.object({
   /** The WhatsApp message to send. */
   reply: z.string(),
-  /** reply: just the message. send_catalog: the message goes with the shop's "View catalog" button. handoff: the team takes over. */
-  action: z.enum(['reply', 'send_catalog', 'handoff']),
+  /** reply: just the message. send_catalog: with the shop's "View catalog" button. handoff: the team takes over. contact: give the email and phone (a contact card follows). */
+  action: z.enum(['reply', 'send_catalog', 'handoff', 'contact']),
   /** For handoff: what the team needs to do, in a few words. */
   handoff_reason: z.string().nullable(),
 });
@@ -82,6 +82,8 @@ Actions:
 - "send_catalog": when the customer wants to buy, see the menu, prices of everything, or asks how to order, and the facts say the WhatsApp shop is ON. Your reply becomes the text above the "View catalog" button, so end it with something like "Tap View catalog, add to cart and send it to us." Keep it under 900 characters.
 - If the shop is OFF and they want to buy, share the website link from the facts instead (action "reply").
 - "handoff": complaints, damaged/missing/wrong items, refunds, returns, cancellations, changing an address on a paid order, payment taken but no order, bulk/wholesale/B2B/corporate gifting, collaborations, anything legal or medical, a customer who is upset, a voice note/photo/video you can't read, or anything you are not sure about. Your reply then says briefly that you've passed it to the team and they'll reply here soon (do not promise a time unless the facts give one). Put what the team must do in handoff_reason, in a few words.
+- "contact": the customer asks for a person, a phone number, an email or a call back; says the chat isn't helping; asks the same thing again after your answer; or seems frustrated. Your reply gives both ways to reach the team, exactly as written in the facts: the email address and the phone number (call or WhatsApp). The app sends a contact card after your message, so they can tap to call or email.
+- With "handoff", also give the email and phone from the facts, so they can reach a person straight away if it's urgent.
 - "reply": everything else.
 - Greetings or "thanks" alone: reply briefly and warmly; don't push the menu every time.
 
@@ -149,6 +151,7 @@ function factsFor(db: Db, phone: string, now: Date): string {
   const cart = db.prepare('SELECT status, total FROM wa_carts WHERE phone = ? ORDER BY id DESC LIMIT 1').get(phone) as { status: string; total: number | null } | undefined;
   const store = process.env.WOO_URL?.replace(/\/+$/, '') || null;
   const notes = getSetting(db, 'wa_assistant_notes')?.trim();
+  const contact = waSettings(db);
   return [
     `Today: ${now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.`,
     `WhatsApp shop: ${shopOn(db) ? 'ON (customers can order and pay by UPI inside this chat)' : 'OFF'}.`,
@@ -165,6 +168,7 @@ function factsFor(db: Db, phone: string, now: Date): string {
     cart && ['awaiting_address', 'awaiting_payment'].includes(cart.status)
       ? `Open WhatsApp cart: ${cart.status === 'awaiting_address' ? 'waiting for their delivery address (they fill the address form we sent)' : `waiting for payment of ${rupees(cart.total ?? 0)} (they tap Review and pay on our payment message)`}.`
       : null,
+    `To talk to a person: email ${contact.contact_email}, or call or WhatsApp ${contact.contact_phone}.`,
     notes ? `\nNotes from the team (trust these):\n${notes}` : null,
   ]
     .filter((l) => l != null)
@@ -230,6 +234,50 @@ function skipReason(db: Db, p: Pending, now: Date): string | null {
 
 let running = false;
 
+// "Can I talk to someone?", "customer care number", "call me back"… answered straight away, without Claude.
+export const PERSON_QUESTION =
+  /\b(talk|speak|chat|connect)\s+(to|with)\s+(a\s+|an\s+|some\s*one|any\s*one|your\s+)?(human|person|real|someone|somebody|representative|agent|executive|staff|team|owner|manager)|\b(customer\s*(care|service|support)|helpline|contact\s*(number|no|details)|call\s*me|call\s*back|callback|your\s+(phone\s+|mobile\s+|contact\s+)?(number|email(\s*id)?)|representative|human\s*(agent|being)?)\b/i;
+
+const textMsg = (phone: string, body: string) => ({ messaging_product: 'whatsapp', recipient_type: 'individual', to: phone.replace('+', ''), type: 'text', text: { body, preview_url: true } });
+
+/** A contact card: the customer taps it to call, WhatsApp or email the team. */
+export function contactCard(db: Db, phone: string) {
+  const c = waSettings(db);
+  const digits = c.contact_phone.replace(/\D/g, '');
+  return {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: phone.replace('+', ''),
+    type: 'contacts',
+    contacts: [
+      {
+        name: { formatted_name: 'Kochin Jerky Company', first_name: 'Kochin Jerky', last_name: 'Company' },
+        org: { company: 'Kochin Jerky Company' },
+        phones: [{ phone: `+${digits.length === 10 ? `91${digits}` : digits}`, type: 'WORK' }],
+        emails: [{ email: c.contact_email, type: 'WORK' }],
+      },
+    ],
+  };
+}
+
+export function contactText(db: Db) {
+  const c = waSettings(db);
+  return `To talk to a person from our team:\n📧 Email: ${c.contact_email}\n📞 Call or WhatsApp: ${c.contact_phone}\n\nOr just reply here and our team will get back to you.`;
+}
+
+/** Sends a message and, when asked, the contact card after it. */
+function send(db: Db, p: Pending, body: string, withCard: boolean) {
+  enqueue(db, { event: 'ai_reply', phone: p.phone, idem: `ai:${p.phone}:${p.last_id}`, automation: 'ai_reply', payload: textMsg(p.phone, body) });
+  if (withCard) enqueue(db, { event: 'ai_contact', phone: p.phone, idem: `aicard:${p.phone}:${p.last_id}`, automation: 'ai_reply', payload: contactCard(db, p.phone) });
+}
+
+/** Whether the contact details went to this customer in the last day (so a fallback doesn't repeat them). */
+const sentContactToday = (db: Db, phone: string, now: Date) =>
+  !!db.prepare("SELECT 1 FROM notifications WHERE phone = ? AND event = 'ai_contact' AND created_at >= ?").get(phone, iso(new Date(now.getTime() - 86_400_000)));
+
+const userContent = (db: Db, phone: string, now: Date, conversation: string) =>
+  `FACTS\n${factsFor(db, phone, now)}\n\nCONVERSATION (oldest first; answer the customer's latest message or messages)\n${conversation}`;
+
 /** Answers waiting chats. Safe to run often; returns how many it answered. */
 export async function runAssistant(db: Db, caller: AssistantCaller, now = new Date()) {
   if (!assistantOn(db) || running) return 0;
@@ -238,20 +286,29 @@ export async function runAssistant(db: Db, caller: AssistantCaller, now = new Da
   try {
     for (const p of pending(db, now)) {
       if (skipReason(db, p, now)) continue; // looked at again next round; the 30-minute window ends it
+      const latest = (db.prepare('SELECT text FROM wa_inbound WHERE id = ?').get(p.last_id) as { text: string | null }).text ?? '';
+      if (PERSON_QUESTION.test(latest)) {
+        send(db, p, contactText(db), true);
+        record(db, p, 'handoff', contactText(db), 'Asked to talk to a person', now);
+        answered++;
+        continue;
+      }
       const day = iso(new Date(now.getTime() - 86_400_000));
       const today = (db.prepare("SELECT COUNT(*) AS n FROM wa_ai_runs WHERE phone = ? AND created_at >= ? AND outcome IN ('replied', 'catalog', 'handoff')").get(p.phone, day) as { n: number }).n;
       const all = (db.prepare('SELECT COUNT(*) AS n FROM wa_ai_runs WHERE created_at >= ?').get(day) as { n: number }).n;
       if (today >= MAX_PER_DAY || all >= MAX_RUNS_PER_DAY) {
+        // Once a day, the customer gets the way to reach a person instead of silence.
+        if (!sentContactToday(db, p.phone, now)) send(db, p, `Thanks for your patience! Our team will take it from here.\n\n${contactText(db)}`, true);
         record(db, p, 'capped', null, 'Long conversation: the assistant stopped, please reply', now);
         continue;
       }
-      const user = `FACTS\n${factsFor(db, p.phone, now)}\n\nCONVERSATION (oldest first; answer the customer's latest message or messages)\n${conversationFor(db, p.phone, now)}`;
       let a: AssistantAnswer;
       try {
-        a = await caller(SYSTEM, user);
+        a = await caller(SYSTEM, userContent(db, p.phone, now, conversationFor(db, p.phone, now)));
       } catch (err) {
         const why = claudeProblem(err) ?? (err instanceof Error ? err.message : String(err));
         console.error('WhatsApp assistant:', why);
+        if (!sentContactToday(db, p.phone, now)) send(db, p, `Thanks for your message! Our team will reply here soon.\n\n${contactText(db)}`, true);
         record(db, p, 'error', null, `The assistant couldn't answer (${why.slice(0, 120)})`, now);
         continue;
       }
@@ -268,14 +325,9 @@ export async function runAssistant(db: Db, caller: AssistantCaller, now = new Da
         sendCatalog(db, p.phone, reply.slice(0, 1024));
         record(db, p, 'catalog', reply, null, now);
       } else {
-        enqueue(db, {
-          event: 'ai_reply',
-          phone: p.phone,
-          idem: `ai:${p.phone}:${p.last_id}`,
-          automation: 'ai_reply',
-          payload: { messaging_product: 'whatsapp', recipient_type: 'individual', to: p.phone.replace('+', ''), type: 'text', text: { body: reply, preview_url: true } },
-        });
-        record(db, p, a.action === 'handoff' ? 'handoff' : 'replied', reply, a.action === 'handoff' ? a.handoff_reason || 'Needs the team' : null, now);
+        const toTeam = a.action === 'handoff' || a.action === 'contact';
+        send(db, p, reply, toTeam);
+        record(db, p, toTeam ? 'handoff' : 'replied', reply, toTeam ? a.handoff_reason || (a.action === 'contact' ? 'Wants to talk to a person' : 'Needs the team') : null, now);
       }
       answered++;
     }
@@ -283,6 +335,20 @@ export async function runAssistant(db: Db, caller: AssistantCaller, now = new Da
     running = false;
   }
   return answered;
+}
+
+/**
+ * What the assistant would answer, without sending anything: for trying it from the settings screen.
+ * With a phone, it uses that customer's orders and recent chat; without, a new customer.
+ */
+export async function tryAssistant(db: Db, caller: AssistantCaller, message: string, phone: string | null = null, now = new Date()) {
+  const text = message.trim().slice(0, 1000);
+  if (!text) throw new HttpError(400, 'Write a message to try.');
+  if (PERSON_QUESTION.test(text)) return { reply: contactText(db), action: 'contact' as const, handoff_reason: 'Asked to talk to a person', contact_card: true };
+  const history = phone ? conversationFor(db, phone, now) : '';
+  const conversation = `${history ? `${history}\n` : ''}Customer ${now.toISOString().slice(5, 16).replace('T', ' ')}: ${text}`;
+  const a = await caller(SYSTEM, userContent(db, phone ?? '+910000000000', now, conversation));
+  return { ...a, contact_card: a.action === 'handoff' || a.action === 'contact' };
 }
 
 export function scheduleAssistant(db: Db, caller: AssistantCaller, transport: WaTransport) {

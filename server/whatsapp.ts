@@ -285,6 +285,8 @@ export function waSettings(db: Db): WaSettings {
     lead_followup_hours: num(db, 'wa_lead_followup_hours', 1),
     reorder_days: num(db, 'wa_reorder_days', 45),
     assistant_notes: getSetting(db, 'wa_assistant_notes') ?? '',
+    contact_phone: getSetting(db, 'wa_contact_phone') ?? '+91 99959 60088',
+    contact_email: getSetting(db, 'wa_contact_email') ?? 'kochinjerkycompany@gmail.com',
   };
 }
 
@@ -293,6 +295,8 @@ export function saveWaSettings(db: Db, s: Partial<WaSettings>) {
   if (s.lead_followup_hours != null) setSetting(db, 'wa_lead_followup_hours', String(s.lead_followup_hours));
   if (s.reorder_days != null) setSetting(db, 'wa_reorder_days', String(s.reorder_days));
   if (s.assistant_notes != null) setSetting(db, 'wa_assistant_notes', s.assistant_notes.trim().slice(0, 6000));
+  if (s.contact_phone != null) setSetting(db, 'wa_contact_phone', s.contact_phone.trim());
+  if (s.contact_email != null) setSetting(db, 'wa_contact_email', s.contact_email.trim().toLowerCase());
   return waSettings(db);
 }
 
@@ -930,6 +934,10 @@ export function renderPayload(db: Db, raw: string): string {
   }
   if (p?.type === 'text') return String(p.text?.body ?? '');
   if (p?.type === 'interactive') return String(p.interactive?.body?.text ?? '');
+  if (p?.type === 'contacts') {
+    const c = p.contacts?.[0] ?? {};
+    return ['Contact card: ' + String(c.name?.formatted_name ?? ''), c.phones?.[0]?.phone, c.emails?.[0]?.email].filter(Boolean).join(' · ');
+  }
   if (p?.type !== 'template') return '';
   const name = String(p.template?.name ?? '');
   const params: string[] = (p.template?.components ?? []).find((c: any) => c.type === 'body')?.parameters?.map((x: any) => String(x.text ?? '')) ?? [];
