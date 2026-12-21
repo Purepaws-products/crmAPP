@@ -145,8 +145,9 @@ describe('runner key and the PC helper', () => {
     const json = { 'content-type': 'application/json' };
     const p = (await (await fetch(`${base}/content/videos/plan`, { method: 'POST', headers: json, body: JSON.stringify({ kind: 'story', idea: 'Toro wakes up', characters: ['Toro'], seconds: 8 }) })).json()) as any;
     await fetch(`${base}/content/videos/plans/${p.id}/queue`, { method: 'POST' });
-    const next = (await (await fetch(`${base}/content/videos/queue/next`, { method: 'POST' })).json()) as any;
-    assert.equal(next.shot.run.status, 'running');
+    // Started directly, so the test doesn't depend on the clock (the claim refuses in Flow's peak hours; tested above).
+    db.prepare("UPDATE content_video_runs SET status = 'running', claimed_at = ? WHERE plan_id = ?").run(new Date().toISOString(), p.id);
+    assert.equal(((await (await fetch(`${base}/content/videos/queue`)).json()) as any).current.run.status, 'running');
 
     const made = await fetch(`${base}/runner/clip`, clip);
     assert.equal(made.status, 201);
@@ -154,7 +155,7 @@ describe('runner key and the PC helper', () => {
     assert.equal(run.status, 'made');
     assert.equal(getFreeCredits(db).used, run.credits, 'the clip is counted against free credits once');
     assert.equal(((await (await fetch(`${base}/content/videos/queue`)).json()) as any).current, null);
-    assert.equal(((await (await fetch(`${base}/content/videos/queue/next`, { method: 'POST' })).json()) as any).shot, null, 'queue empty');
+    assert.equal(((await (await fetch(`${base}/content/videos/queue`)).json()) as any).shots.length, 0, 'queue empty');
 
     revokeRunnerKey(db);
     assert.equal((await fetch(`${base}/runner/ping`, { headers: auth })).status, 401, 'a turned-off key stops working');
