@@ -12,7 +12,7 @@ import { overrideReview, planContent, reviewPost, type ContentCaller, type Conte
 import { publishPost, readiness, runDue, schedulePost, setConnection, type Graph } from './content-publish.ts';
 import { setOptIn } from './whatsapp.ts';
 import { directShot, geminiImages, imagesInfo, makeShot, openaiImages, saveImageSettings, type ImageService } from './content-images.ts';
-import { blankSlide, checkCopy, type PostInput } from '../shared/content.ts';
+import { blankSlide, characterSheetPrompt, checkCopy, type PostInput } from '../shared/content.ts';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -338,5 +338,71 @@ describe('publishing', () => {
     saveImageSettings(db, { order: ['gemini', 'openai'], caps: { gemini: 0, openai: 1 } });
     assert.equal(imagesInfo(db, [broke, okGen], NOW).providers.find((p) => p.id === 'openai')!.used_today, 1);
     await assert.rejects(makeShot(db, [broke, okGen], dir, { prompt: 'a long enough direction for the test', mode: 'with_pack', format: 'post', sku: 'FHB', refs: [] }, NOW), /free Gemini or ChatGPT app/);
+  });
+});
+
+describe('video cast (characters and video rules)', () => {
+  test('a brand saved before characters existed still loads, with the suggested cast', () => {
+    const db = openDb(':memory:');
+    const old = { ...getBrand(db) } as Record<string, unknown>;
+    delete old.characters;
+    delete old.video_rules;
+    setSetting(db, 'content_brand', JSON.stringify({ ...old, voice: 'Old voice' }));
+    const b = getBrand(db);
+    assert.equal(b.voice, 'Old voice');
+    assert.deepEqual(b.characters.map((c) => c.name), ['Bull', 'Cock', 'Chicken']);
+    assert.match(b.video_rules, /9:16/);
+  });
+
+  test('characters save through the API, sheets are character pictures, and deleted sheets drop out', async () => {
+    const db = openDb(':memory:');
+    const uploads = tmp();
+    const server = createApp(db, { requirePasswordForSync: false, uploadsDir: uploads, contentGraph: null, contentCaller: null }).listen(0);
+    servers.push(server);
+    await new Promise((r) => server.once('listening', r));
+    const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/content`;
+    const json = { 'content-type': 'application/json' };
+
+    const sheet = (await (await fetch(`${api}/assets?kind=character&label=Bull`, { method: 'POST', headers: { 'content-type': 'image/png' }, body: PNG })).json()) as any;
+    assert.equal(sheet.kind, 'character');
+    assert.equal(sheet.label, 'Bull');
+
+    const brand = (await (await fetch(`${api}/brand`)).json()) as any;
+    const bull = { name: 'Bull', look: 'Black clay bull', personality: 'Deadpan', never_changes: 'Red bandana', refs: [sheet.id] };
+    const saved = await fetch(`${api}/brand`, { method: 'PUT', headers: json, body: JSON.stringify({ ...brand, characters: [bull], video_rules: 'Clay look' }) });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(((await saved.json()) as any).characters[0].refs, [sheet.id]);
+
+    // Names are required and unique.
+    const unnamed = await fetch(`${api}/brand`, { method: 'PUT', headers: json, body: JSON.stringify({ ...brand, characters: [{ ...bull, name: ' ' }] }) });
+    assert.equal(unnamed.status, 400);
+    const twins = await fetch(`${api}/brand`, { method: 'PUT', headers: json, body: JSON.stringify({ ...brand, characters: [bull, { ...bull, name: 'bull' }] }) });
+    assert.equal(twins.status, 400);
+    // A client that does not know about characters yet still saves.
+    const { characters: _c, video_rules: _v, ...older } = brand;
+    assert.equal((await fetch(`${api}/brand`, { method: 'PUT', headers: json, body: JSON.stringify(older) })).status, 200);
+    await fetch(`${api}/brand`, { method: 'PUT', headers: json, body: JSON.stringify({ ...brand, characters: [bull] }) });
+
+    // Character sheets show in the library under their own kind, and deleting one unlinks it.
+    assert.deepEqual(((await (await fetch(`${api}/assets?kind=character`)).json()) as any[]).map((a) => a.id), [sheet.id]);
+    assert.equal((await fetch(`${api}/assets/${sheet.id}`, { method: 'DELETE' })).status, 204);
+    assert.deepEqual(getBrand(db).characters[0].refs, []);
+  });
+
+  test('the sheet prompt asks for an isolated graphic on plain white, and AI sheets are stored as the character', async () => {
+    const p = characterSheetPrompt({ name: 'Cock', look: 'A lean clay rooster', never_changes: 'Red comb' }, 'expressions');
+    assert.match(p, /high-quality, high-definition isolated graphic on a plain pure white background/);
+    assert.match(p, /Cock/);
+    assert.match(p, /Red comb/);
+    assert.match(p, /six head-and-shoulders/);
+    assert.match(p, /No text/);
+
+    const db = openDb(':memory:');
+    const dir = tmp();
+    const svc: ImageService = { id: 'gemini', model: 'g', gen: async () => ({ data: PNG, mime: 'image/png' }) };
+    const made = await makeShot(db, [svc], dir, { prompt: p, mode: 'scene', format: 'post', sku: 'FHB', refs: [], character: 'Cock' }, NOW);
+    assert.equal(made.asset.kind, 'character');
+    assert.equal(made.asset.label, 'Cock');
+    assert.equal(made.asset.sku, null);
   });
 });

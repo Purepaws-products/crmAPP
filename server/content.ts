@@ -140,11 +140,48 @@ export const DEFAULT_BRAND: BrandKit = {
   examples: [],
   posts_per_week: 4,
   post_time: '19:30',
+  // Suggestions to edit: the earlier ads used a clay stop-motion look with Bull and Cock as the main pair.
+  characters: [
+    {
+      name: 'Bull',
+      look: 'A stocky black bull made of matte plasticine, with short curved off-white horns, a broad chest, small serious eyes and a red bandana round the neck. Fingerprint texture in the clay. About twice the height of Cock.',
+      personality: 'Calm, deadpan, slow to react, then very sure of himself. The straight man of the pair.',
+      never_changes: 'Black body, off-white horns, red bandana. Never wears clothes beyond the bandana, never speaks with a human mouth.',
+      refs: [],
+    },
+    {
+      name: 'Cock',
+      look: 'A lean rooster made of matte plasticine: deep red comb and wattle, glossy black and copper tail feathers, yellow legs, wide excitable eyes. About half the height of Bull.',
+      personality: 'Loud, cheeky and impatient. Hypes everything, gets the joke wrong first.',
+      never_changes: 'Red comb and wattle, black and copper tail, yellow legs.',
+      refs: [],
+    },
+    {
+      name: 'Chicken',
+      look: 'A round little hen made of matte plasticine: cream-white feathers, small red comb, orange beak and feet. A little shorter than Cock.',
+      personality: 'Curious and practical, the one who reads the label and asks the sensible question.',
+      never_changes: 'Cream-white body, small red comb, orange beak and feet.',
+      refs: [],
+    },
+  ],
+  video_rules: [
+    'Clay stop-motion look: matte plasticine characters with fingerprint texture, slightly stepped motion, miniature sets built from real materials (dark wood, rattan, banana leaf, clay pots).',
+    'Low-key brand light like the photos: dark ground, one warm side light. No neon, no glossy 3D render look.',
+    'Vertical 9:16 by default, for Reels, Shorts and Stories.',
+    'Each clip 4 to 8 seconds. A short is 3 to 5 clips, 15 to 30 seconds in all. A story is one clip.',
+    'The characters look exactly like their reference sheets in every clip.',
+    'No words, numbers, prices, logos or pack labels generated in the video. Captions, prices and the real pack are added afterwards.',
+    "Keep the top 250 px and bottom 340 px free of anything important: that is where captions and Instagram's buttons go.",
+    'Voices only from an approved script. No music with lyrics.',
+  ].join('\n'),
 };
 
 export function getBrand(db: Db): BrandKit {
   const raw = getSetting(db, 'content_brand');
-  return raw ? { ...DEFAULT_BRAND, ...(JSON.parse(raw) as Partial<BrandKit>) } : DEFAULT_BRAND;
+  const b = raw ? { ...DEFAULT_BRAND, ...(JSON.parse(raw) as Partial<BrandKit>) } : DEFAULT_BRAND;
+  // A character sheet deleted from the library drops out of its character.
+  const sheets = new Set((db.prepare("SELECT id FROM content_assets WHERE kind = 'character'").all() as { id: number }[]).map((r) => r.id));
+  return { ...b, characters: b.characters.map((c) => ({ ...c, refs: c.refs.filter((id) => sheets.has(id)) })) };
 }
 export function saveBrand(db: Db, b: BrandKit) {
   setSetting(db, 'content_brand', JSON.stringify(b));

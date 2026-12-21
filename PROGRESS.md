@@ -49,3 +49,31 @@ In-house-accountant module for Kochin Jerky (INR, Kerala, GST **composition**). 
 ## Open questions
 - None. Settled 7 Dec 2026: purchase prices include GST (booked as full cost); no separate shipping income (order totals go to Sales).
 - Auto-posting stays off until the books start date is set (Opening & lock). Moving that date later reverses anything booked before it.
+
+# Content studio video: progress
+
+Brief: [docs/Content-Studio-Video-Build-Brief-v3.md](docs/Content-Studio-Video-Build-Brief-v3.md). Built on branch `video-studio`; nothing reaches `main` (live) without the owner's say-so.
+
+## Decisions (owner, 21 Dec 2026)
+
+- Google Flow (free) is fine for brand content; the owner already uses it by hand.
+- Paid video only for product promotions and launches; daily posts use the free tier. Paid needs a per-generation click with an estimate, a daily cap per provider (default $2), and never runs as a fallback from free.
+- Auto runner (Claude in Chrome) on hold until a live test shows it can attach files in Flow and bring the clip back. Manual is the only runner for now.
+- Queue timeout 6 h, Auto off after 3 failures in a row (both settings).
+- Reels go to Instagram by direct (resumable) upload, with an approve step before anything posts.
+- Content to make: ad content, daily stories, viral infographic-style cartoon shorts. Vlogs, recipes and travel videos are shot by hand and uploaded as finished videos.
+- Character descriptions and video rules live in the brand kit (JSON in settings), so phase 1 needs no database migration. Character sheets are library pictures of kind `character`, labelled with the name.
+
+## Done
+
+- **Phase 1 (21 Dec):** characters and video rules.
+  - Brand kit: `characters` (name, look, personality, never_changes, up to 6 sheet refs, main sheet first) and `video_rules`. Suggested Bull, Cock and Chicken and clay stop-motion rules, to be edited. Older saved brands load with them.
+  - Library kind `character`. Brand guide: Video and Characters cards; each character can upload sheets, pick from the library, copy a sheet prompt for the free Gemini app, or make one with the image AI (stored as that character).
+  - Sheet prompt: high-quality, high-definition isolated graphic on plain white; views turnaround, front, side, back, expressions.
+  - Tests: old brand loads, save and validation, deleted sheets unlink, prompt and AI sheet kind.
+
+## Next
+
+- Phase 2a: free workflow, Manual runner (planner fitted to Flow credits, run sheets, video upload, free-credit ledger). Also plain video uploads for the hand-made vlogs and recipes.
+- Phase 2b: Auto runner, only after the live test.
+- Phase 3: paid (Gemini Omni, fal). Phase 4: brand check for video, Reels and video stories with an approve step.

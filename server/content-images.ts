@@ -244,6 +244,8 @@ export interface ShotRequest {
   refs: number[];
   /** Use only this service instead of the owner's order. */
   provider?: ImageProvider;
+  /** A reference sheet for this character (kind character, labelled with the name). */
+  character?: string;
 }
 
 export async function makeShot(db: Db, services: ImageService[], dir: string, req: ShotRequest, now = new Date()): Promise<ShotResult> {
@@ -269,9 +271,9 @@ export async function makeShot(db: Db, services: ImageService[], dir: string, re
     try {
       const img = await svc.gen({ prompt: req.prompt, refs, format: req.format });
       const asset = addAsset(db, dir, img.data, {
-        kind: req.mode === 'scene' ? 'scene' : 'photo',
-        sku: req.sku,
-        label: `Made with ${label}`,
+        kind: req.character ? 'character' : req.mode === 'scene' ? 'scene' : 'photo',
+        sku: req.character ? null : req.sku,
+        label: req.character ?? `Made with ${label}`,
         source: 'ai',
       });
       logRun(db, id, svc.model, true, null, asset.id, now);

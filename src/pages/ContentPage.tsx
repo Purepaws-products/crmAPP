@@ -37,6 +37,7 @@ import {
   useUploadAssets,
 } from '../content-api.ts';
 import { ChannelTags, PostThumb, StatusTag, useSlideContext } from '../components/ContentParts.tsx';
+import { CharacterCast } from '../components/CharacterCast.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
 
@@ -344,7 +345,7 @@ function Library() {
         >
           <Download aria-hidden /> {importStore.isPending ? 'Bringing them in…' : 'Import from the store'}
         </button>
-        {kind !== 'logo' && (
+        {kind !== 'logo' && kind !== 'character' && (
           <select className="select" value={sku} onChange={(e) => setSku(e.target.value)} aria-label="Product for uploads">
             <option value="">Any product</option>
             {products?.map((p) => (
@@ -374,7 +375,9 @@ function Library() {
           ? 'Pack shots on a plain white or see-through background are cut out automatically. A transparent PNG of the bare pack looks best.'
           : kind === 'photo'
             ? 'Food photos fill the Photo and Seal layouts. Dark, moody shots like the ones on the shop suit the brand.'
-            : 'The round seal goes on Ribbon, Photo and Seal layouts. A transparent PNG works best.'}
+            : kind === 'character'
+              ? 'Reference sheets for the video characters, on plain white. Link them to a character in the Brand guide; the name is the label.'
+              : 'The round seal goes on Ribbon, Photo and Seal layouts. A transparent PNG works best.'}
       </p>
       {isLoading && <div className="loading">Loading…</div>}
       {!isLoading && !assets?.length && <p className="empty">Nothing here yet. Import from the store, or upload your own.</p>}
@@ -398,7 +401,7 @@ function AssetTile({ asset, products }: { asset: Asset; products: { sku: string;
           {asset.label || 'Untitled'}
         </span>
         <span className="ct-asset-tools">
-          {asset.kind !== 'logo' && (
+          {asset.kind !== 'logo' && asset.kind !== 'character' && (
             <select className="select ct-asset-sku" value={asset.sku ?? ''} onChange={(e) => update.mutate({ id: asset.id, sku: e.target.value || null })} aria-label="Product">
               <option value="">Any product</option>
               {products.map((p) => (
@@ -535,7 +538,7 @@ function BrandGuide() {
   const v = b ?? data;
   if (!v) return <div className="loading">Loading…</div>;
   const set = <K extends keyof BrandKit>(k: K, val: BrandKit[K]) => setB({ ...v, [k]: val });
-  const area = (k: 'voice' | 'facts' | 'never_say' | 'quotes' | 'look' | 'type_rules', label: string, hint: string, rows: number) => (
+  const area = (k: 'voice' | 'facts' | 'never_say' | 'quotes' | 'look' | 'type_rules' | 'video_rules', label: string, hint: string, rows: number) => (
     <div className="field">
       <label htmlFor={`bk-${k}`}>{label}</label>
       <textarea id={`bk-${k}`} className="textarea" rows={rows} value={v[k]} onChange={(e) => set(k, e.target.value)} />
@@ -596,6 +599,27 @@ function BrandGuide() {
         <div className="card-body ct-stack">
           {area('look', 'How photos and slides should look', 'One per line: grounds, light, props, what never appears.', 8)}
           <Examples ids={v.examples} onChange={(ids) => set('examples', ids)} />
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h2>Video</h2>
+        </div>
+        <div className="card-body ct-stack">
+          {area('video_rules', 'House rules for video', 'One per line: motion style, frame, clip lengths, what never appears. Every video shot follows these.', 8)}
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h2>Characters</h2>
+        </div>
+        <div className="card-body">
+          <p className="subtle ct-gap">
+            The cast of the cartoon shorts. Video tools forget between clips, so every shot repeats each character's description and carries their main sheet.
+          </p>
+          <CharacterCast value={v.characters} onChange={(cs) => set('characters', cs)} />
         </div>
       </section>
 

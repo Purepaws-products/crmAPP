@@ -109,7 +109,7 @@ export function useSaveImageSettings() {
   return useMutation({ mutationFn: (s: ImageSettings) => request<ImagesInfo>('/content/images/settings', put(s)), onSuccess: (d) => qc.setQueryData(['content-images'], d) });
 }
 export const shotDirection = (v: ShotInput) => request<ShotDirection>('/content/images/direction', post(v));
-export const makeShot = (v: Omit<ShotInput, 'brief'> & { prompt: string; refs: number[]; provider?: string }) => request<ShotResult>('/content/images/make', post(v));
+export const makeShot = (v: Omit<ShotInput, 'brief'> & { prompt: string; refs: number[]; provider?: string; character?: string }) => request<ShotResult>('/content/images/make', post(v));
 export const review = (id: number) => request<Post>(`/content/posts/${id}/review`, post());
 export const overrideReview = (id: number) => request<Post>(`/content/posts/${id}/review/override`, post());
 export const rewrite = (id: number, instruction: string) => request<Post>(`/content/posts/${id}/rewrite`, post({ instruction }));

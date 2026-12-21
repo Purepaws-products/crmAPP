@@ -1122,7 +1122,7 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .ct-assets { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
 .ct-asset { margin: 0; background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; display: flex; flex-direction: column; }
 .ct-asset img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: cover; background: var(--raised); }
-.ct-asset-pack img, .ct-asset-logo img { object-fit: contain; padding: 12px; background: #f1f1f1; }
+.ct-asset-pack img, .ct-asset-logo img, .ct-asset-character img { object-fit: contain; padding: 12px; background: #f1f1f1; }
 .ct-asset figcaption { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
 .ct-asset-label { font-size: 12px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-asset-tools { display: flex; gap: 4px; align-items: center; }
@@ -1255,3 +1255,17 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .studio-done { margin-bottom: 16px; }
 .studio-done p, .studio-done ul { margin: 0 0 8px; }
 .variant > :last-child { flex: 1; min-width: 0; }
+
+/* Content studio: the video cast in the brand guide */
+.ct-character { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
+.ct-character-head { display: flex; align-items: center; gap: 8px; }
+.ct-character-name { max-width: 240px; font-weight: 600; }
+.ct-self-start { align-self: flex-start; }
+.ct-sheet { position: relative; flex: none; width: 96px; height: 120px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #fff; }
+.ct-sheet img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ct-sheet-main { position: absolute; left: 4px; top: 4px; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; font-size: 11px; }
+.ct-sheet-tools { position: absolute; right: 2px; top: 2px; display: flex; gap: 2px; }
+.ct-sheet-tools .icon-btn { width: 24px; height: 24px; background: rgba(255, 255, 255, 0.9); font-size: 12px; }
+.ct-sheet-maker { display: flex; flex-direction: column; gap: 8px; }
+.ct-sheet-maker .seg { flex-wrap: wrap; }
+.ct-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -184,11 +184,12 @@ export const BRAND_COLOURS = [
   { name: 'White', hex: '#FFFFFF', role: 'Headlines on black or red; the ground of the Original pack look.' },
 ] as const;
 
-export const ASSET_KINDS = ['pack', 'photo', 'scene', 'logo', 'render'] as const;
+export const ASSET_KINDS = ['pack', 'photo', 'scene', 'logo', 'character', 'render'] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
-export const ASSET_KIND_LABELS: Record<AssetKind, string> = { pack: 'Pack shots', photo: 'Photos', scene: 'Scenes', logo: 'Logo', render: 'Made here' };
-/** Kinds the owner can add to the library. A scene is an empty backdrop: the scene layout puts the real pack in it. */
-export const UPLOAD_KINDS = ['pack', 'photo', 'scene', 'logo'] as const;
+export const ASSET_KIND_LABELS: Record<AssetKind, string> = { pack: 'Pack shots', photo: 'Photos', scene: 'Scenes', logo: 'Logo', character: 'Characters', render: 'Made here' };
+/** Kinds the owner can add to the library. A scene is an empty backdrop: the scene layout puts the real pack in it.
+ * A character picture is a reference sheet (front, side, expressions); its label is the character's name. */
+export const UPLOAD_KINDS = ['pack', 'photo', 'scene', 'logo', 'character'] as const;
 export type UploadKind = (typeof UPLOAD_KINDS)[number];
 
 export interface Asset {
@@ -235,6 +236,55 @@ export interface BrandKit {
   /** Planner defaults. */
   posts_per_week: number;
   post_time: string; // HH:MM, India
+  /** The cast of the cartoon videos. Every video shot restates these, because video models forget between shots. */
+  characters: Character[];
+  /** House rules for video: motion style, frame, clip lengths, what never appears. One per line. */
+  video_rules: string;
+}
+
+export interface Character {
+  name: string;
+  /** What they look like, concretely: body, colours, materials, size next to the others. */
+  look: string;
+  /** How they move and act. */
+  personality: string;
+  /** What must stay the same in every picture and clip. */
+  never_changes: string;
+  /** Reference sheets in the library (kind character), the best first. */
+  refs: number[];
+}
+export const MAX_CHARACTERS = 8;
+export const MAX_CHARACTER_REFS = 6;
+
+export const SHEET_VIEWS = ['turnaround', 'front', 'side', 'back', 'expressions'] as const;
+export type SheetView = (typeof SHEET_VIEWS)[number];
+export const SHEET_VIEW_LABELS: Record<SheetView, string> = {
+  turnaround: 'Turnaround',
+  front: 'Front',
+  side: 'Side',
+  back: 'Back',
+  expressions: 'Expressions',
+};
+const SHEET_VIEW_TEXT: Record<SheetView, string> = {
+  turnaround: 'three full-body views side by side at the same scale and spacing: front, side profile facing left, and back',
+  front: 'one full-body view from the front, standing in a neutral pose, centred',
+  side: 'one full-body view in strict side profile, facing left, standing in a neutral pose, centred',
+  back: 'one full-body view from behind, standing in a neutral pose, centred',
+  expressions: 'a neat grid of six head-and-shoulders close-ups with different expressions: happy, laughing, angry, surprised, smug and worried',
+};
+
+/** A character reference sheet: an isolated graphic on plain white, so video tools can lift the character cleanly. */
+export function characterSheetPrompt(c: Pick<Character, 'name' | 'look' | 'never_changes'>, view: SheetView): string {
+  return [
+    `A high-quality, high-definition isolated graphic on a plain pure white background: a character reference sheet of ${c.name.trim() || 'the character'}, a mascot for Kochin Jerky, a jerky brand from Kochi, Kerala.`,
+    `Show ${SHEET_VIEW_TEXT[view]}.`,
+    c.look.trim() && `The character: ${c.look.trim()}`,
+    c.never_changes.trim() && `Must stay exactly as described: ${c.never_changes.trim()}`,
+    'If reference pictures are attached, they show this same character: keep the shape, proportions, colours and materials identical to them.',
+    'Even, soft studio light with no cast shadow on the background, crisp edges, the whole character in frame with clear space around it. No text, letters, numbers, logos, props, scenery or watermark.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 export interface ContentStatus {

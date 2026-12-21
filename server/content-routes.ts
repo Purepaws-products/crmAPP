@@ -27,7 +27,21 @@ import {
 } from './content.ts';
 import { claudeContentCaller, overrideReview, planContent, reviewPost, rewritePost, type ContentCaller } from './content-ai.ts';
 import { contentStatus, getConnection, listPages, publishPost, readiness, schedulePost, setConnection, unschedulePost, type PublishDeps } from './content-publish.ts';
-import { ASSET_KINDS, CHANNELS, FORMATS, IMAGE_PROVIDERS, LAYOUTS, PILLARS, SHOT_MODES, TONES, UPLOAD_KINDS, blankSlide, type PostInput } from '../shared/content.ts';
+import {
+  ASSET_KINDS,
+  CHANNELS,
+  FORMATS,
+  IMAGE_PROVIDERS,
+  LAYOUTS,
+  MAX_CHARACTERS,
+  MAX_CHARACTER_REFS,
+  PILLARS,
+  SHOT_MODES,
+  TONES,
+  UPLOAD_KINDS,
+  blankSlide,
+  type PostInput,
+} from '../shared/content.ts';
 import { directShot, imagesInfo, makeShot, saveImageSettings, type ImageService } from './content-images.ts';
 
 const text = (max: number) => z.string().max(max).default('');
@@ -69,12 +83,28 @@ const brandSchema = z.object({
   examples: z.array(z.number().int().positive()).max(8).default([]),
   posts_per_week: z.number().int().min(1).max(14),
   post_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM'),
+  characters: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1, 'Give every character a name').max(40),
+        look: text(1500),
+        personality: text(800),
+        never_changes: text(800),
+        refs: z.array(z.number().int().positive()).max(MAX_CHARACTER_REFS).default([]),
+      }),
+    )
+    .max(MAX_CHARACTERS)
+    .refine((cs) => new Set(cs.map((c) => c.name.toLowerCase())).size === cs.length, 'Two characters have the same name')
+    .default([]),
+  video_rules: text(4000),
 });
 const shotSchema = z.object({ brief: text(1500), mode: z.enum(SHOT_MODES), format: z.enum(FORMATS), sku: z.string().max(40).nullable().default(null) });
 const makeSchema = shotSchema.omit({ brief: true }).extend({
   prompt: z.string().trim().min(20, 'Write the direction first').max(6000),
   refs: z.array(z.number().int().positive()).max(6).default([]),
   provider: z.enum(IMAGE_PROVIDERS).optional(),
+  /** A character reference sheet for this character: stored as kind character, labelled with the name. */
+  character: z.string().trim().min(1).max(40).optional(),
 });
 const imageSettingsSchema = z.object({
   order: z.array(z.enum(IMAGE_PROVIDERS)).min(1),
