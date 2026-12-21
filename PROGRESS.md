@@ -67,13 +67,24 @@ Brief: [docs/Content-Studio-Video-Build-Brief-v3.md](docs/Content-Studio-Video-B
 ## Done
 
 - **Phase 1 (21 Dec):** characters and video rules.
-  - Brand kit: `characters` (name, look, personality, never_changes, up to 6 sheet refs, main sheet first) and `video_rules`. Suggested Bull, Cock and Chicken and clay stop-motion rules, to be edited. Older saved brands load with them.
+  - Brand kit: `characters` (name, look, personality, never_changes, up to 6 sheet refs, main sheet first) and `video_rules`. Suggested cast and clay stop-motion rules, to be edited. Older saved brands load with them.
   - Library kind `character`. Brand guide: Video and Characters cards; each character can upload sheets, pick from the library, copy a sheet prompt for the free Gemini app, or make one with the image AI (stored as that character).
   - Sheet prompt: high-quality, high-definition isolated graphic on plain white; views turnaround, front, side, back, expressions.
   - Tests: old brand loads, save and validation, deleted sheets unlink, prompt and AI sheet kind.
+  - Default cast is now Toro, Chikurai, Bull and Cock. Toro's look is left blank for the owner; Chikurai is a pure black silhouette, as in the TORO story.
+- **Phase 2a (21 Dec):** the free workflow, Manual runner.
+  - Tables, created if missing (nothing existing changed): content_video_plans; content_video_runs, with the paid and Auto columns ready for later; content_free_ledger, one 'run' entry per run enforced by a unique index. content_assets gains duration_s.
+  - Content → Video tab: plan a cartoon short, daily story or ad from an idea, characters, product and length. Claude writes the storyboard; without Claude, or when it fails, the idea is split into even clips to edit. Each shot's prompt is built in code from the shot, every character's look and never-changes, and the video rules.
+  - Model choice: Veo 3.1 Lite (10 credits) unless someone speaks, then Omni Flash 720p (3 a second). 360p Omni drafts (1 a second) on any shot. Costs live in FLOW_MODEL_INFO in shared/video.ts.
+  - Free credits: a 24-hour window from the first spend (Flow's rolling refresh), with the refresh time; note extra tries; match what Flow shows. Peak-hours warning (7:30 to 10:30 PM India).
+  - Plans flag shots that don't fit today's credits, with the options: later, shorter, or 360p.
+  - Run sheet per shot: numbered steps, model, quality, seconds, pictures to attach in order (each downloadable under its sheet file name), the expected clip name and the full prompt.
+  - Upload: MP4, MOV or WebM streamed to disk (never held in memory), checked by its first bytes; size and length read from the MP4 header, so no ffmpeg. Replacing a clip never counts credits twice. Library has a Videos section for hand-made vlogs, recipes and travel.
+  - Dropped shots: their clips are deleted after 14 days. Videos are not in the database backups (they are files; neither are pictures).
+  - Not built on purpose: a zip of reference pictures (one download per picture instead), anything paid, the Auto runner.
 
 ## Next
 
-- Phase 2a: free workflow, Manual runner (planner fitted to Flow credits, run sheets, video upload, free-credit ledger). Also plain video uploads for the hand-made vlogs and recipes.
+- Before going live with 2a: measure Hostinger's real upload limit with a large clip (the app allows 300 MB, MAX_VIDEO_MB overrides).
 - Phase 2b: Auto runner, only after the live test.
 - Phase 3: paid (Gemini Omni, fal). Phase 4: brand check for video, Reels and video stories with an approve step.

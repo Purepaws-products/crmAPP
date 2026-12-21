@@ -35,14 +35,16 @@ import {
   useSaveConnection,
   useUpdateAsset,
   useUploadAssets,
+  useUploadVideo,
 } from '../content-api.ts';
 import { ChannelTags, PostThumb, StatusTag, useSlideContext } from '../components/ContentParts.tsx';
 import { CharacterCast } from '../components/CharacterCast.tsx';
+import { VideoTab } from './ContentVideo.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
 
-type Tab = 'calendar' | 'guide' | 'library' | 'settings';
-const TAB_LABELS: Record<Tab, string> = { calendar: 'Calendar', guide: 'Brand guide', library: 'Library', settings: 'Settings' };
+type Tab = 'calendar' | 'video' | 'guide' | 'library' | 'settings';
+const TAB_LABELS: Record<Tab, string> = { calendar: 'Calendar', video: 'Video', guide: 'Brand guide', library: 'Library', settings: 'Settings' };
 const DAY = 86_400_000;
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -82,6 +84,7 @@ export function ContentPage() {
       </nav>
       <SetupSteps />
       {tab === 'calendar' && <Calendar />}
+      {tab === 'video' && <VideoTab />}
       {tab === 'guide' && <BrandGuide />}
       {tab === 'library' && <Library />}
       {tab === 'settings' && <Settings />}
@@ -314,7 +317,8 @@ function PlanModal({ onClose }: { onClose: () => void }) {
 // ---------- library ----------
 
 function Library() {
-  const [kind, setKind] = useState<UploadKind>('pack');
+  const [kind, setKind] = useState<UploadKind | 'video'>('pack');
+  const uploadVid = useUploadVideo();
   const { data: assets, isLoading } = useAssets(kind);
   const { data: products } = useProducts();
   const importStore = useImportStore();
@@ -326,7 +330,7 @@ function Library() {
     <div className="ct-library">
       <div className="toolbar ct-lib-bar">
         <div className="seg" role="group" aria-label="Kind">
-          {UPLOAD_KINDS.map((k) => (
+          {[...UPLOAD_KINDS, 'video' as const].map((k) => (
             <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
               {ASSET_KIND_LABELS[k]}
             </button>
@@ -355,17 +359,22 @@ function Library() {
             ))}
           </select>
         )}
-        <label className={`btn btn-primary${upload.isPending ? ' disabled' : ''}`}>
-          <ImagePlus aria-hidden /> {upload.isPending ? 'Uploading…' : 'Upload'}
+        <label className={`btn btn-primary${upload.isPending || uploadVid.isPending ? ' disabled' : ''}`}>
+          <ImagePlus aria-hidden /> {upload.isPending || uploadVid.isPending ? 'Uploading…' : 'Upload'}
           <input
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept={kind === 'video' ? 'video/mp4,video/quicktime,video/webm' : 'image/png,image/jpeg,image/webp'}
             multiple
             hidden
             onChange={(e) => {
               const files = [...(e.target.files ?? [])];
               e.target.value = '';
-              if (files.length) upload.mutate({ files, kind, sku: sku || null }, { onError: (err) => toast(err.message) });
+              if (!files.length) return;
+              if (kind === 'video') {
+                (async () => {
+                  for (const file of files) await uploadVid.mutateAsync({ file, to: { label: file.name.replace(/\.[a-z0-9]+$/i, ''), sku: sku || null } });
+                })().catch((err: Error) => toast(err.message));
+              } else upload.mutate({ files, kind, sku: sku || null }, { onError: (err) => toast(err.message) });
             }}
           />
         </label>
@@ -375,7 +384,9 @@ function Library() {
           ? 'Pack shots on a plain white or see-through background are cut out automatically. A transparent PNG of the bare pack looks best.'
           : kind === 'photo'
             ? 'Food photos fill the Photo and Seal layouts. Dark, moody shots like the ones on the shop suit the brand.'
-            : kind === 'character'
+            : kind === 'video'
+              ? 'Finished videos: clips made in Flow (uploaded from the Video tab) and your own vlogs, recipes and travel videos. MP4, MOV or WebM.'
+              : kind === 'character'
               ? 'Reference sheets for the video characters, on plain white. Link them to a character in the Brand guide; the name is the label.'
               : 'The round seal goes on Ribbon, Photo and Seal layouts. A transparent PNG works best.'}
       </p>
@@ -395,7 +406,7 @@ function AssetTile({ asset, products }: { asset: Asset; products: { sku: string;
   const remove = useDeleteAsset();
   return (
     <figure className={`ct-asset ct-asset-${asset.kind}`}>
-      <img src={asset.url} alt={asset.label} loading="lazy" />
+      {asset.kind === 'video' ? <video src={asset.url} controls preload="metadata" playsInline /> : <img src={asset.url} alt={asset.label} loading="lazy" />}
       <figcaption>
         <span className="ct-asset-label" title={asset.label}>
           {asset.label || 'Untitled'}

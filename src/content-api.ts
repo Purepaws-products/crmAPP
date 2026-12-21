@@ -2,6 +2,7 @@
 import type { AdIdeasInput, AdIdeasResult } from '../shared/ad-ideas.ts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, request } from './api.ts';
+import type { FreeCredits, SheetRef, VideoPlan, VideoPlanInput } from '../shared/video.ts';
 import type { Asset, AssetKind, BrandKit, ContentStatus, ImageSettings, ImagesInfo, MetaPage, PlanInput, PlanResult, Post, PostInput, ShotDirection, ShotInput, ShotResult, StoreProductInfo, UploadKind } from '../shared/content.ts';
 
 export type PostWithBlockers = Post & { blockers: string[] };
@@ -114,3 +115,56 @@ export const review = (id: number) => request<Post>(`/content/posts/${id}/review
 export const overrideReview = (id: number) => request<Post>(`/content/posts/${id}/review/override`, post());
 export const rewrite = (id: number, instruction: string) => request<Post>(`/content/posts/${id}/rewrite`, post({ instruction }));
 export const adIdeas = (v: AdIdeasInput) => request<AdIdeasResult>('/content/ad-ideas', post(v));
+
+// ---------- video ----------
+
+export const useVideoPlans = () => useQuery({ queryKey: ['content-videos'], queryFn: () => request<VideoPlan[]>('/content/videos') });
+export const useFreeCredits = () => useQuery({ queryKey: ['content-free'], queryFn: () => request<FreeCredits>('/content/videos/free'), refetchInterval: 60_000 });
+const videoKeys = ['content-videos', 'content-free', 'content-assets'];
+export function usePlanVideo() {
+  const inv = useInvalidate();
+  return useMutation({ mutationFn: (v: VideoPlanInput) => request<VideoPlan>('/content/videos/plan', post(v)), onSuccess: () => inv(...videoKeys) });
+}
+export function useVideoAction() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { path: string; method?: string; body?: unknown }) =>
+      request<unknown>(`/content/videos${v.path}`, { method: v.method ?? 'POST', body: v.body === undefined ? undefined : JSON.stringify(v.body) }),
+    onSettled: () => inv(...videoKeys),
+  });
+}
+export const runSheet = (id: number) => request<{ text: string; refs: (SheetRef & { url: string })[] }>(`/content/videos/runs/${id}/sheet`);
+
+/** What the browser reads from a video before upload (used when the server can't read a WebM header). */
+function videoMeta(file: Blob): Promise<{ width?: number; height?: number; duration_s?: number }> {
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const done = (m: { width?: number; height?: number; duration_s?: number }) => (URL.revokeObjectURL(url), resolve(m));
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => done({ width: v.videoWidth || undefined, height: v.videoHeight || undefined, duration_s: Number.isFinite(v.duration) ? Math.round(v.duration * 100) / 100 : undefined });
+    v.onerror = () => done({});
+    v.src = url;
+  });
+}
+export async function uploadVideo(file: File, to: { run: number; credits?: number | null } | { label: string; sku?: string | null }) {
+  const m = await videoMeta(file);
+  const q: Record<string, string> = {};
+  for (const [k, val] of Object.entries(m)) if (val) q[k] = String(val);
+  if ('run' in to) {
+    if (to.credits != null) q.credits = String(to.credits);
+  } else {
+    q.label = to.label;
+    if (to.sku) q.sku = to.sku;
+  }
+  const url = 'run' in to ? `/api/content/videos/runs/${to.run}/upload` : '/api/content/videos/upload';
+  const type = file.type || (/\.mov$/i.test(file.name) ? 'video/quicktime' : /\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4');
+  const res = await fetch(`${url}?${new URLSearchParams(q)}`, { method: 'POST', headers: { 'content-type': type }, body: file });
+  if (res.status === 413 && !res.headers.get('content-type')?.includes('json')) throw new ApiError(413, 'That video is bigger than the server accepts.');
+  if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText);
+  return res.json() as Promise<unknown>;
+}
+export function useUploadVideo() {
+  const inv = useInvalidate();
+  return useMutation({ mutationFn: (v: { file: File; to: Parameters<typeof uploadVideo>[1] }) => uploadVideo(v.file, v.to), onSettled: () => inv(...videoKeys, 'content-status') });
+}

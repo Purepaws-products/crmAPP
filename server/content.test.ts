@@ -350,7 +350,7 @@ describe('video cast (characters and video rules)', () => {
     setSetting(db, 'content_brand', JSON.stringify({ ...old, voice: 'Old voice' }));
     const b = getBrand(db);
     assert.equal(b.voice, 'Old voice');
-    assert.deepEqual(b.characters.map((c) => c.name), ['Bull', 'Cock', 'Chicken']);
+    assert.deepEqual(b.characters.map((c) => c.name), ['Toro', 'Chikurai', 'Bull', 'Cock']);
     assert.match(b.video_rules, /9:16/);
   });
 

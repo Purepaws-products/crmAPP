@@ -184,9 +184,9 @@ export const BRAND_COLOURS = [
   { name: 'White', hex: '#FFFFFF', role: 'Headlines on black or red; the ground of the Original pack look.' },
 ] as const;
 
-export const ASSET_KINDS = ['pack', 'photo', 'scene', 'logo', 'character', 'render'] as const;
+export const ASSET_KINDS = ['pack', 'photo', 'scene', 'logo', 'character', 'video', 'render'] as const;
 export type AssetKind = (typeof ASSET_KINDS)[number];
-export const ASSET_KIND_LABELS: Record<AssetKind, string> = { pack: 'Pack shots', photo: 'Photos', scene: 'Scenes', logo: 'Logo', character: 'Characters', render: 'Made here' };
+export const ASSET_KIND_LABELS: Record<AssetKind, string> = { pack: 'Pack shots', photo: 'Photos', scene: 'Scenes', logo: 'Logo', character: 'Characters', video: 'Videos', render: 'Made here' };
 /** Kinds the owner can add to the library. A scene is an empty backdrop: the scene layout puts the real pack in it.
  * A character picture is a reference sheet (front, side, expressions); its label is the character's name. */
 export const UPLOAD_KINDS = ['pack', 'photo', 'scene', 'logo', 'character'] as const;
@@ -199,6 +199,8 @@ export interface Asset {
   label: string;
   width: number | null;
   height: number | null;
+  /** Videos: length in seconds. */
+  duration_s: number | null;
   source: 'upload' | 'store' | 'render' | 'ai';
   post_id: number | null;
   created_at: string;

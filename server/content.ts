@@ -90,6 +90,8 @@ export function migrateContent(db: Db) {
   const cols = new Set((db.prepare('PRAGMA table_info(content_posts)').all() as { name: string }[]).map((c) => c.name));
   if (!cols.has('review')) db.exec('ALTER TABLE content_posts ADD COLUMN review TEXT');
   if (!cols.has('review_hash')) db.exec('ALTER TABLE content_posts ADD COLUMN review_hash TEXT');
+  const assetCols = new Set((db.prepare('PRAGMA table_info(content_assets)').all() as { name: string }[]).map((c) => c.name));
+  if (!assetCols.has('duration_s')) db.exec('ALTER TABLE content_assets ADD COLUMN duration_s REAL');
 }
 
 const iso = () => new Date().toISOString();
@@ -141,26 +143,34 @@ export const DEFAULT_BRAND: BrandKit = {
   posts_per_week: 4,
   post_time: '19:30',
   // Suggestions to edit: the earlier ads used a clay stop-motion look with Bull and Cock as the main pair.
+  // Toro and Chikurai come from the TORO game; their looks are the owner's to fill in.
   characters: [
     {
+      name: 'Toro',
+      look: '',
+      personality: '',
+      never_changes: '',
+      refs: [],
+    },
+    {
+      name: 'Chikurai',
+      look: 'Always a pure black silhouette: no face, no colours, no visible features.',
+      personality: 'Quiet and composed. She bows to her master.',
+      never_changes: 'Pure black silhouette. Never shows a face or colour.',
+      refs: [],
+    },
+    {
       name: 'Bull',
-      look: 'A stocky black bull made of matte plasticine, with short curved off-white horns, a broad chest, small serious eyes and a red bandana round the neck. Fingerprint texture in the clay. About twice the height of Cock.',
+      look: 'A stocky clay bull with curved horns and a broad chest. (Replace with how Bull looks in the ads.)',
       personality: 'Calm, deadpan, slow to react, then very sure of himself. The straight man of the pair.',
-      never_changes: 'Black body, off-white horns, red bandana. Never wears clothes beyond the bandana, never speaks with a human mouth.',
+      never_changes: '',
       refs: [],
     },
     {
       name: 'Cock',
-      look: 'A lean rooster made of matte plasticine: deep red comb and wattle, glossy black and copper tail feathers, yellow legs, wide excitable eyes. About half the height of Bull.',
+      look: 'A lean clay rooster with a red comb and wattle. (Replace with how Cock looks in the ads.)',
       personality: 'Loud, cheeky and impatient. Hypes everything, gets the joke wrong first.',
-      never_changes: 'Red comb and wattle, black and copper tail, yellow legs.',
-      refs: [],
-    },
-    {
-      name: 'Chicken',
-      look: 'A round little hen made of matte plasticine: cream-white feathers, small red comb, orange beak and feet. A little shorter than Cock.',
-      personality: 'Curious and practical, the one who reads the label and asks the sensible question.',
-      never_changes: 'Cream-white body, small red comb, orange beak and feet.',
+      never_changes: '',
       refs: [],
     },
   ],
@@ -247,6 +257,7 @@ interface AssetRow {
   mime: string;
   width: number | null;
   height: number | null;
+  duration_s?: number | null;
   sku: string | null;
   label: string;
   source: Asset['source'];
@@ -263,6 +274,7 @@ const toAsset = (r: AssetRow): Asset => ({
   label: r.label,
   width: r.width,
   height: r.height,
+  duration_s: r.duration_s ?? null,
   source: r.source,
   post_id: r.post_id,
   created_at: r.created_at,
@@ -277,6 +289,7 @@ export function addAsset(
   bytes: Buffer,
   meta: { kind: AssetKind; sku?: string | null; label?: string; source?: Asset['source']; source_url?: string | null; post_id?: number | null },
 ): Asset {
+  if (meta.kind === 'video') throw new HttpError(400, 'Videos go in through the video upload.');
   const type = sniffImage(bytes);
   if (!type) throw new HttpError(400, 'Send a JPG, PNG or WebP image.');
   if (meta.kind === 'render' && type.ext !== 'jpg') throw new HttpError(400, 'Post images must be JPG (Instagram only takes JPG).');
@@ -291,6 +304,25 @@ export function addAsset(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(meta.kind, file, type.mime, size?.width ?? null, size?.height ?? null, meta.sku || null, (meta.label ?? '').slice(0, 120), meta.source ?? 'upload', meta.source_url ?? null, token, meta.post_id ?? null, iso());
+  return getAsset(db, Number(r.lastInsertRowid))!;
+}
+
+/** A video already written to a temporary file in the content folder: renamed to its random name and recorded. */
+export function addVideoFile(
+  db: Db,
+  dir: string,
+  tmpFile: string,
+  meta: { mime: string; ext: string; width: number | null; height: number | null; duration_s: number | null; sku?: string | null; label?: string; source?: Asset['source'] },
+): Asset {
+  const token = crypto.randomBytes(18).toString('base64url');
+  const file = `${token}.${meta.ext}`;
+  fs.renameSync(tmpFile, path.join(dir, file));
+  const r = db
+    .prepare(
+      `INSERT INTO content_assets (kind, file, mime, width, height, duration_s, sku, label, source, token, created_at)
+       VALUES ('video', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(file, meta.mime, meta.width, meta.height, meta.duration_s, meta.sku || null, (meta.label ?? '').slice(0, 120), meta.source ?? 'upload', token, iso());
   return getAsset(db, Number(r.lastInsertRowid))!;
 }
 
@@ -310,6 +342,7 @@ export function listAssets(db: Db, kind?: AssetKind): Asset[] {
 export function updateAsset(db: Db, id: number, patch: { kind?: AssetKind; sku?: string | null; label?: string }) {
   const a = assetRow(db, id);
   if (!a || a.kind === 'render') throw new HttpError(404, 'No such image');
+  if (patch.kind && (a.kind === 'video') !== (patch.kind === 'video')) throw new HttpError(400, 'A video stays a video, and a picture a picture.');
   db.prepare('UPDATE content_assets SET kind = ?, sku = ?, label = ? WHERE id = ?').run(patch.kind ?? a.kind, patch.sku === undefined ? a.sku : patch.sku || null, patch.label ?? a.label, id);
   return getAsset(db, id)!;
 }

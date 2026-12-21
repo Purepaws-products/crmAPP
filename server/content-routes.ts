@@ -43,6 +43,7 @@ import {
   type PostInput,
 } from '../shared/content.ts';
 import { directShot, imagesInfo, makeShot, saveImageSettings, type ImageService } from './content-images.ts';
+import { videoRouter } from './content-video-routes.ts';
 
 const text = (max: number) => z.string().max(max).default('');
 const slideSchema = z.object({
@@ -283,6 +284,9 @@ export function contentRouter(db: Db, opts: ContentRouterOptions) {
   });
   r.post('/images/direction', async (req, res) => res.json(await directShot(db, aiOrNull(), parse(shotSchema, req.body))));
   r.post('/images/make', async (req, res) => res.json(await makeShot(db, images(), dir(), parse(makeSchema, req.body))));
+
+  // ---------- video ----------
+  r.use('/videos', videoRouter(db, { dir, caller: aiOrNull }));
 
   // ---------- Claude ----------
   r.post('/plan', async (req, res) => res.json(await planContent(db, ai(), parse(planSchema, req.body))));
