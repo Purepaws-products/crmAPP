@@ -110,7 +110,8 @@ const STAGE_TEXT: Record<string, string> = {
   cancelled: 'cancelled',
 };
 
-function factsFor(db: Db, phone: string, now: Date): string {
+/** Products, prices and delivery charges: the same facts for WhatsApp, Instagram and Facebook. */
+export function storeFacts(db: Db): string {
   const products = db
     .prepare("SELECT name, sku, sale_price, pack_grams FROM items WHERE stage = 'finished' AND active = 1 AND sale_price > 0 ORDER BY name")
     .all() as { name: string; sku: string; sale_price: number; pack_grams: number | null }[];
@@ -126,6 +127,20 @@ function factsFor(db: Db, phone: string, now: Date): string {
         })
         .join('\n')
     : '- (not loaded: say the delivery charge is shown before payment)';
+  return [
+    'Products we sell now (name · price · pack):',
+    products.length ? products.map((p) => `- ${p.name} · ${rupees(p.sale_price)}${p.pack_grams ? ` · ${p.pack_grams} g` : ''}`).join('\n') : '- (list not available: hand off price questions)',
+    '',
+    'Delivery charges (same as the website), by state and cart value:',
+    zoneText,
+  ].join('\n');
+}
+
+/** "Monday, 21 December 2026, 11:30 am IST." */
+export const todayLine = (now: Date) =>
+  `Today: ${now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.`;
+
+function factsFor(db: Db, phone: string, now: Date): string {
   const orders = db
     .prepare(
       `SELECT o.number, o.stage, o.payment_status, o.total, o.placed_at, o.courier_name, o.awb, o.tracking_url, o.shipped_at, o.delivered_at,
@@ -153,15 +168,11 @@ function factsFor(db: Db, phone: string, now: Date): string {
   const notes = getSetting(db, 'wa_assistant_notes')?.trim();
   const contact = waSettings(db);
   return [
-    `Today: ${now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.`,
+    todayLine(now),
     `WhatsApp shop: ${shopOn(db) ? 'ON (customers can order and pay by UPI inside this chat)' : 'OFF'}.`,
     store ? `Website: ${store}` : null,
     '',
-    'Products we sell now (name · price · pack):',
-    products.length ? products.map((p) => `- ${p.name} · ${rupees(p.sale_price)}${p.pack_grams ? ` · ${p.pack_grams} g` : ''}`).join('\n') : '- (list not available: hand off price questions)',
-    '',
-    'Delivery charges (same as the website), by state and cart value:',
-    zoneText,
+    storeFacts(db),
     '',
     "This customer's recent orders:",
     orderText,

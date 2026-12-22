@@ -35,6 +35,8 @@ import { zohoConfigFromEnv, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { queueLeadFollowup, waWebhook, type WaTransport } from './whatsapp.ts';
 import { whatsappRouter } from './whatsapp-routes.ts';
 import { claudeAssistantCaller, type AssistantCaller } from './wa-assistant.ts';
+import { claudeSocialCaller, socialWebhook, type SocialCaller } from './social-chat.ts';
+import { socialRouter } from './social-routes.ts';
 import { marketingRouter } from './marketing-routes.ts';
 import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet, MetaPost } from './meta-ads.ts';
@@ -174,6 +176,8 @@ export interface AppOptions {
   analysisCaller?: AnalysisCaller;
   /** The WhatsApp reply assistant (for tests). */
   assistantCaller?: AssistantCaller | null;
+  /** The Instagram and Facebook reply assistant (for tests). */
+  socialCaller?: SocialCaller | null;
   /** Test hooks: Meta writes (customer lists) and the ads report's email sender. */
   metaPost?: MetaPost;
   /** Test hook: Google Ads queries. */
@@ -224,6 +228,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   app.use('/hooks/wa', waWebhook(db, auth.secret, undefined, (body, fresh) => handleShopWebhook(db, body, new Date(), fresh)));
   // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
   // Before the JSON parser: it keeps the raw body to check Nimbuspost's signature.
+  // Instagram and Facebook Messenger messages. Before the JSON parser, like WhatsApp.
+  app.use('/hooks/social', socialWebhook(db, auth.secret));
   app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
   app.use(express.json({ limit: '200kb' }));
 
@@ -419,6 +425,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   api.use('/whatsapp', whatsappRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked, transport: opts.waTransport, shopApi: opts.waShopApi, storeProducts: opts.storeProducts,
     wooFetcher: opts.wooFetcher ?? (woo && !syncBlocked ? httpFetcher(woo) : null),
     assistantCaller: opts.assistantCaller !== undefined ? opts.assistantCaller : process.env.ANTHROPIC_API_KEY?.trim() ? claudeAssistantCaller(process.env.ANTHROPIC_API_KEY.trim()) : null }));
+  api.use('/social', socialRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked,
+    caller: opts.socialCaller !== undefined ? opts.socialCaller : process.env.ANTHROPIC_API_KEY?.trim() ? claudeSocialCaller(process.env.ANTHROPIC_API_KEY.trim()) : null }));
   api.get('/home', (_req, res) => {
     res.json(homeStats(db));
   });

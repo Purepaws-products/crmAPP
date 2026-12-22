@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage.tsx';
 import { WorkflowsPage } from './pages/WorkflowsPage.tsx';
 import { WhatsAppPage } from './pages/WhatsAppPage.tsx';
 import { WhatsAppInbox } from './pages/WhatsAppInbox.tsx';
+import { SocialInbox, SocialSettingsPage } from './pages/SocialPage.tsx';
 import { WorkflowDetailPage } from './pages/WorkflowDetailPage.tsx';
 import { WorkflowEditorPage } from './pages/WorkflowEditorPage.tsx';
 import { InventoryPage } from './pages/InventoryPage.tsx';
@@ -127,6 +128,8 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             <Route path="/pipeline" element={<PipelinePage />} />
             <Route path="/whatsapp" element={<WhatsAppInbox />} />
             <Route path="/whatsapp/settings" element={<WhatsAppPage />} />
+            <Route path="/social" element={<SocialInbox />} />
+            <Route path="/social/settings" element={<SocialSettingsPage />} />
             <Route path="/workflows" element={<WorkflowsPage />} />
             <Route path="/workflows/new" element={<WorkflowEditorPage />} />
             <Route path="/workflows/:id" element={<WorkflowDetailPage />} />

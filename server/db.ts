@@ -523,6 +523,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_WA_USER_IDS);
   db.exec(SCHEMA_WA_CARTS);
   db.exec(SCHEMA_WA_AUTOMATION);
+  db.exec(SCHEMA_SOCIAL_CHAT);
   db.exec(SCHEMA_ADS);
   const adCols = new Set((db.prepare('PRAGMA table_info(ad_objects)').all() as { name: string }[]).map((c) => c.name));
   if (!adCols.has('url_tags')) db.exec('ALTER TABLE ad_objects ADD COLUMN url_tags TEXT');
@@ -719,6 +720,48 @@ CREATE TABLE IF NOT EXISTS wa_woo_push (
   woo_id     INTEGER,
   woo_number TEXT,                       -- the store's order number (what Shiprocket shows)
   done_at    TEXT
+);
+`;
+
+// Instagram and Facebook Messenger chats: messages both ways, the people writing, and the reply
+// assistant's answers. user_id is Meta's id for the person on that channel (PSID or IGSID).
+const SCHEMA_SOCIAL_CHAT = `
+CREATE TABLE IF NOT EXISTS social_users (
+  channel     TEXT NOT NULL,             -- facebook | instagram
+  user_id     TEXT NOT NULL,
+  name        TEXT,
+  username    TEXT,                      -- Instagram handle
+  welcomed_at TEXT,                      -- when the shop link went to them
+  read_at     TEXT,                      -- the team last opened the chat
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (channel, user_id)
+);
+CREATE TABLE IF NOT EXISTS social_messages (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel    TEXT    NOT NULL,
+  user_id    TEXT    NOT NULL,
+  direction  TEXT    NOT NULL,          -- in | out
+  kind       TEXT    NOT NULL,          -- customer | welcome | ai | contact | team
+  mid        TEXT UNIQUE,               -- Meta's message id (repeated webhooks and echoes)
+  text       TEXT,
+  attachment TEXT,                      -- image | video | audio | file | share | story_mention ...
+  attachment_url TEXT,
+  status     TEXT    NOT NULL DEFAULT 'sent', -- in: received; out: queued | sent | failed
+  error      TEXT,
+  created_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_social_messages_user ON social_messages(channel, user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_social_messages_status ON social_messages(status);
+CREATE TABLE IF NOT EXISTS social_ai_runs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel    TEXT    NOT NULL,
+  user_id    TEXT    NOT NULL,
+  inbound_id INTEGER NOT NULL,
+  outcome    TEXT    NOT NULL,          -- replied | handoff | none | error | capped
+  reply      TEXT,
+  reason     TEXT,
+  created_at TEXT    NOT NULL,
+  UNIQUE (channel, user_id, inbound_id)
 );
 `;
 

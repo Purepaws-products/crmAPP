@@ -7,6 +7,7 @@ import { authConfigFromEnv } from './auth.ts';
 import { httpFetcher, scheduleSync, wooConfigFromEnv } from './woocommerce.ts';
 import { httpShopApi, scheduleShop } from './wa-shop.ts';
 import { claudeAssistantCaller, scheduleAssistant } from './wa-assistant.ts';
+import { claudeSocialCaller, graphProfile, graphSender, scheduleSocial } from './social-chat.ts';
 import { emailConfigFromEnv, resendSender } from './email.ts';
 import { ensureDefaultWorkflows, scheduleWorkflows } from './workflows.ts';
 import { scheduleDailyBackups, snapshotBeforeStart } from './backup.ts';
@@ -73,6 +74,14 @@ if (wa.cfg && auth.password) {
   const claudeKey = process.env.ANTHROPIC_API_KEY?.trim();
   if (claudeKey) scheduleAssistant(db, claudeAssistantCaller(claudeKey), httpTransport(wa.cfg));
   console.log(`WhatsApp sending enabled (${wa.provider}).`);
+}
+// Instagram and Facebook chats: the shop link first, then the reply assistant (switches in Instagram & Facebook settings).
+const socialChat = socialConfigFromEnv();
+if (socialChat.token && auth.password) {
+  const graph = httpGraph(socialChat.base, socialChat.token);
+  const claudeKey = process.env.ANTHROPIC_API_KEY?.trim();
+  scheduleSocial(db, { send: graphSender(db, graph), caller: claudeKey ? claudeSocialCaller(claudeKey) : null, profile: graphProfile(db, graph) });
+  console.log('Instagram and Facebook replies enabled.');
 }
 // Workflow emails: enrol and send every 15 minutes once Resend is set up and the app is protected.
 const email = emailConfigFromEnv();

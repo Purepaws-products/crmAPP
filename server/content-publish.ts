@@ -75,7 +75,7 @@ export async function listPages(graph: Graph): Promise<MetaPage[]> {
 }
 
 const pageTokens = new Map<string, { token: string; until: number }>();
-async function pageToken(graph: Graph, pageId: string) {
+export async function pageToken(graph: Graph, pageId: string) {
   const hit = pageTokens.get(pageId);
   if (hit && hit.until > Date.now()) return hit.token;
   const r = await graph('GET', pageId, { fields: 'access_token' });

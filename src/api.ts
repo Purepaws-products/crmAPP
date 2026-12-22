@@ -70,6 +70,7 @@ import type {
   WaShopStatus,
   WaStatus,
 } from '../shared/whatsapp.ts';
+import type { SocialChannel, SocialChat, SocialSettings, SocialStatus, SocialThread, SocialTry } from '../shared/social.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -1051,5 +1052,70 @@ export function useDeleteAdTest() {
   return useMutation({
     mutationFn: (id: number) => request<{ ok: true }>(`/marketing/tests/${id}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['ad-tests'] }),
+  });
+}
+
+// ---------- Instagram and Facebook chats ----------
+
+export const useSocialStatus = () =>
+  useQuery({ queryKey: ['social', 'status'], queryFn: () => request<SocialStatus>('/social/status'), refetchInterval: 60_000 });
+
+function useSocialMutation<I, O>(fn: (input: I) => Promise<O>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (data) => {
+      if (data && typeof data === 'object' && 'settings' in data) qc.setQueryData(['social', 'status'], data);
+      qc.invalidateQueries({ queryKey: ['social'] });
+    },
+  });
+}
+
+export const useSocialSettings = () =>
+  useSocialMutation((s: Partial<SocialSettings>) => request<SocialStatus>('/social/settings', { method: 'PUT', body: JSON.stringify(s) }));
+export const useSocialConnect = () => useSocialMutation(() => request<SocialStatus>('/social/connect', { method: 'POST' }));
+export const useSocialTry = () =>
+  useMutation({
+    mutationFn: (b: { message: string; channel: SocialChannel }) => request<SocialTry>('/social/assistant/try', { method: 'POST', body: JSON.stringify(b) }),
+  });
+
+export const useSocialChats = (search: string) =>
+  useQuery({
+    queryKey: ['social', 'chats', search],
+    queryFn: () => request<SocialChat[]>(`/social/chats${search.trim() ? `?search=${encodeURIComponent(search.trim())}` : ''}`),
+    placeholderData: keepPreviousData,
+    refetchInterval: 15_000,
+  });
+
+const chatPath = (channel: SocialChannel, userId: string) => `/social/chats/${channel}/${encodeURIComponent(userId)}`;
+
+export const useSocialThread = (channel: SocialChannel | null, userId: string | null) =>
+  useQuery({
+    queryKey: ['social', 'thread', channel, userId],
+    queryFn: () => request<SocialThread>(chatPath(channel!, userId!)),
+    enabled: !!channel && !!userId,
+    refetchInterval: 10_000,
+  });
+
+export function useSocialMarkRead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ channel, userId }: { channel: SocialChannel; userId: string }) => request<{ ok: true }>(`${chatPath(channel, userId)}/read`, { method: 'POST' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['social', 'chats'] });
+      qc.invalidateQueries({ queryKey: ['social', 'status'] });
+    },
+  });
+}
+
+export function useSocialReply() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ channel, userId, text }: { channel: SocialChannel; userId: string; text: string }) =>
+      request<SocialThread>(`${chatPath(channel, userId)}/reply`, { method: 'POST', body: JSON.stringify({ text }) }),
+    onSuccess: (t) => {
+      qc.setQueryData(['social', 'thread', t.channel, t.user_id], t);
+      qc.invalidateQueries({ queryKey: ['social', 'chats'] });
+    },
   });
 }
