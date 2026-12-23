@@ -18,7 +18,8 @@ import { scheduleZohoSync, zohoConfigFromEnv } from './zoho.ts';
 import { httpTransport, scheduleWhatsApp, waConfigFromEnv } from './whatsapp.ts';
 import { scheduleOrderEmails } from './order-email.ts';
 import { scheduleShippingSync, shippingProvidersFromEnv } from './shipping-sync.ts';
-import { googleAdsConfigFromEnv, scheduleGoogleAdsSync } from './google-ads.ts';
+import { googleAdsConfigFromEnv, httpGoogleMutate, httpGooglePost, scheduleGoogleAdsSync } from './google-ads.ts';
+import { refreshGoogleAudiences } from './google-audiences.ts';
 import { httpMetaPost, metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-ads.ts';
 import { scheduleAdsReport } from './ads-report.ts';
 import { refreshAudiences } from './meta-audiences.ts';
@@ -104,6 +105,12 @@ if (shipping.length && auth.password) {
 const googleAds = googleAdsConfigFromEnv();
 if (googleAds.cfg && auth.password) {
   scheduleGoogleAdsSync(db, googleAds.cfg, Math.max(1, Number(process.env.GOOGLE_ADS_SYNC_HOURS) || 6));
+  // Customer lists already sent to Google are refreshed once a week.
+  const gcfg = googleAds.cfg;
+  const gRefresh = () =>
+    refreshGoogleAudiences(db, gcfg, httpGoogleMutate(gcfg), httpGooglePost(gcfg)).catch((err) => console.error('Google lists refresh failed:', err instanceof Error ? err.message : err));
+  setTimeout(gRefresh, 6 * 60_000).unref();
+  setInterval(gRefresh, 6 * 3_600_000).unref();
   console.log(`Google ads sync enabled (${googleAds.cfg.customerId}).`);
 }
 // Meta ads: campaigns, ads and results every 3 hours once the token is set.

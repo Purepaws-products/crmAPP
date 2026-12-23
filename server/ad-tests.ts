@@ -105,7 +105,7 @@ export function listTests(db: Db): AdTest[] {
 
 export function listActions(db: Db, testId?: number): AdAction[] {
   const rows = (
-    testId == null ? db.prepare('SELECT * FROM ad_actions ORDER BY id DESC LIMIT 100').all() : db.prepare('SELECT * FROM ad_actions WHERE test_id = ? ORDER BY id DESC').all(testId)
+    testId == null ? db.prepare('SELECT * FROM ad_actions ORDER BY id DESC LIMIT 100').all() : db.prepare("SELECT * FROM ad_actions WHERE platform = 'meta' AND test_id = ? ORDER BY id DESC").all(testId)
   ) as unknown as (Omit<AdAction, 'ok'> & { ok: number })[];
   return rows.map((r) => ({ ...r, ok: !!r.ok }));
 }

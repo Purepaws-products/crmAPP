@@ -9,7 +9,7 @@ import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { WhoBuys } from './MarketingAudience.tsx';
 import { GoogleDetails } from './MarketingGoogle.tsx';
-import { CustomerLists, WeeklyReport } from './MarketingOutreach.tsx';
+import { CustomerLists, GoogleCustomerLists, WeeklyReport } from './MarketingOutreach.tsx';
 import { AdAlerts, AdAnalysis, CampaignCode, DiscountCodes, OrderWorth, VerdictBadge } from './MarketingInsights.tsx';
 
 const ACCENT = '#b9121b'; // store sales
@@ -80,8 +80,8 @@ export function MarketingPage() {
               </button>
             ))}
           </div>
-          {isMeta && s?.connected && (
-            <Link className="btn" to="/marketing/tests"><FlaskConical aria-hidden /> Creative tests</Link>
+          {s?.connected && (
+            <Link className="btn" to={isMeta ? '/marketing/tests' : '/marketing/google-tests'}><FlaskConical aria-hidden /> Creative tests</Link>
           )}
           {s?.connected && (
             <button
@@ -257,12 +257,10 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
       {!isMeta && <GoogleDetails syncedAt={data.meta.last_sync_at} />}
       <OrderWorth e={data.economics} />
       <DiscountCodes data={data} />
-      {isMeta && (
-        <div className="grid-2">
-          <WeeklyReport />
-          <CustomerLists />
-        </div>
-      )}
+      <div className="grid-2">
+        <WeeklyReport />
+        {isMeta ? <CustomerLists /> : <GoogleCustomerLists />}
+      </div>
       <PastBursts data={data} />
     </>
   );

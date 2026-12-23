@@ -1,5 +1,6 @@
 // /api/content: the content studio (see shared/content.ts).
 import { adIdeas } from './ad-ideas.ts';
+import { googleAdIdeas } from './google-ad-ideas.ts';
 import express from 'express';
 import { z } from 'zod';
 import type { Db } from './db.ts';
@@ -115,6 +116,11 @@ const adIdeasSchema = z.object({
   test_id: z.number().int().positive(),
   count: z.number().int().min(1).max(5),
   sku: z.string().max(40).nullable().default(null),
+  brief: text(1500),
+});
+const googleAdIdeasSchema = z.object({
+  test_id: z.number().int().positive(),
+  count: z.number().int().min(1).max(5),
   brief: text(1500),
 });
 const planSchema = z.object({
@@ -292,6 +298,7 @@ export function contentRouter(db: Db, opts: ContentRouterOptions) {
   r.post('/plan', async (req, res) => res.json(await planContent(db, ai(), parse(planSchema, req.body))));
   /** Ads for a creative test: several designs and their words, saved as studio drafts. */
   r.post('/ad-ideas', async (req, res) => res.json(await adIdeas(db, ai(), parse(adIdeasSchema, req.body))));
+  r.post('/google-ad-ideas', async (req, res) => res.json(await googleAdIdeas(db, ai(), parse(googleAdIdeasSchema, req.body))));
   r.post('/posts/:id/review', async (req, res) => res.json(await reviewPost(db, ai(), dir(), parseId(req))));
   r.post('/posts/:id/review/override', (req, res) => res.json(overrideReview(db, parseId(req))));
   r.post('/posts/:id/rewrite', async (req, res) => {

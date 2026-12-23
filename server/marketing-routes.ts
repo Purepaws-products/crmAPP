@@ -7,10 +7,32 @@ import { HttpError, parse } from './http.ts';
 import { analysisReady, claudeCaller, writeAnalysis, type AnalysisCaller } from './marketing-analysis.ts';
 import { marketingOverview, marketingSettings, saveMarketingSettings, setCampaignCoupon } from './marketing.ts';
 import { googleInsights, googleInsightsText, syncGoogleInsights } from './google-insights.ts';
-import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleSearch, syncGoogleAds, type GoogleSearch } from './google-ads.ts';
+import {
+  addGoogleAd,
+  createGoogleTest,
+  createInGoogle,
+  deleteGoogleTest,
+  getGoogleTest,
+  googleStates,
+  googleTestSuggestions,
+  listGoogleActions,
+  listGoogleTests,
+  pauseGoogleAd,
+  removeGoogleAd,
+  runGoogleAutopilot,
+  setGoogleAutopilot,
+  startGoogleTest,
+  stopGoogleTest,
+  syncGoogleTests,
+  updateGoogleAd,
+  updateGoogleTest,
+} from './google-tests.ts';
+import { GOOGLE_LIMITS, GOOGLE_MAX_CPC } from '../shared/google-tests.ts';
+import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleMutate, httpGooglePost, httpGoogleSearch, syncGoogleAds, type GoogleMutate, type GooglePost, type GoogleSearch } from './google-ads.ts';
 import { MetaAdsError, httpMetaGet, httpMetaPost, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet, type MetaPost } from './meta-ads.ts';
 import { REPORT_TEMPLATE, buildWeeklyReport, reportSettings, reportWeek, saveReportSettings, sendReport } from './ads-report.ts';
 import { audienceStatus, createLookalike, sendAudience } from './meta-audiences.ts';
+import { googleAudienceStatus, sendGoogleAudience } from './google-audiences.ts';
 import { emailConfigFromEnv, resendSender, type Sender } from './email.ts';
 import { cachedTemplates, waConfigFromEnv } from './whatsapp.ts';
 import { addVariant, createInMeta, createTest, deleteTest, getTest, listActions, listTests, metaAssets, pauseVariant, removeVariant, runAutopilot, searchLocations, setAutopilot, startTest, stopTest, updateTest, updateVariant, uploadImage } from './ad-tests.ts';
@@ -24,6 +46,10 @@ export interface MarketingRouteOptions {
   metaGet?: MetaGet;
   /** Test hook: Google Ads queries. */
   googleSearch?: GoogleSearch;
+  /** Test hook: Google Ads changes. */
+  googleMutate?: GoogleMutate;
+  /** Test hook: other Google calls (customer list uploads). */
+  googlePost?: GooglePost;
   metaPost?: MetaPost;
   env?: NodeJS.ProcessEnv;
   analysisCaller?: AnalysisCaller;
@@ -96,6 +122,8 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
       const search = opts.googleSearch ?? httpGoogleSearch(cfg);
       const run = syncGoogleAds(db, cfg, search)
         .then(() => syncGoogleInsights(db, search, { force: true }))
+        .then(() => syncGoogleTests(db, search))
+        .then(() => runGoogleAutopilot(db, cfg, opts.googleMutate ?? httpGoogleMutate(cfg)))
         .catch((err) => {
         if (!(err instanceof GoogleAdsError)) console.error('Google ads sync failed:', err);
       });
@@ -382,6 +410,110 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
   r.put('/tests/:id/autopilot', (req, res) => {
     const { on } = parse(z.object({ on: z.boolean() }), req.body);
     res.json(setAutopilot(db, testId(req.params.id), on));
+  });
+
+  // ---------- Google creative tests ----------
+
+  const googleWrite = () => {
+    const { cfg } = google();
+    if (!cfg) throw new HttpError(400, 'Connect Google Ads first.');
+    if (opts.blocked) throw new HttpError(403, opts.blocked);
+    return { cfg, mutate: opts.googleMutate ?? httpGoogleMutate(cfg), search: opts.googleSearch ?? httpGoogleSearch(cfg) };
+  };
+  const place = z.object({ id: z.string().regex(/^\d+$/), name: z.string().min(1) });
+  const googleTestInput = z.object({
+    name: z.string().trim().min(2, 'Name the test').max(80),
+    daily_budget: z.number().min(1).max(MAX_DAILY_TOTAL),
+    max_cpc: z.number().min(1).max(GOOGLE_MAX_CPC),
+    days: z.number().int().min(3, 'Run a test at least 3 days').max(30),
+    start_date: day,
+    locations: z.array(place).min(1, 'Pick where the ads show').max(40),
+    age_min: z.number().int().min(18).max(65).default(18),
+    age_max: z.number().int().min(18).max(65).default(65),
+    gender: z.enum(AD_GENDERS).default('all'),
+    keywords: z.array(z.string().max(GOOGLE_LIMITS.keyword)).max(GOOGLE_LIMITS.maxKeywords),
+    link: z.string().url('Use the full shop link, starting https://'),
+    coupon_code: z.string().trim().toLowerCase().max(60).nullable(),
+  });
+  const googleAdInput = z.object({
+    label: z.string().trim().min(1, 'Name the ad').max(60),
+    headlines: z.array(z.string().max(60)).max(GOOGLE_LIMITS.maxHeadlines + 5),
+    descriptions: z.array(z.string().max(180)).max(GOOGLE_LIMITS.maxDescriptions + 4),
+    path1: z.string().max(30).nullable(),
+    path2: z.string().max(30).nullable(),
+    link: z.string().url().nullable(),
+  });
+  const googleTest = (id: unknown) => {
+    const t = getGoogleTest(db, testId(id));
+    if (!t) throw new HttpError(404, 'No such test');
+    return t;
+  };
+  const withLog = (t: ReturnType<typeof googleTest>) => ({ ...t, actions: listGoogleActions(db, t.id) });
+
+  r.get('/google/audiences', (_req, res) => {
+    res.json(googleAudienceStatus(db));
+  });
+  r.post('/google/audiences/:key/send', async (req, res) => {
+    const key = String(req.params.key) as AudienceKey;
+    if (!AUDIENCE_KEYS.includes(key)) throw new HttpError(404, 'No such list');
+    const { cfg, mutate } = googleWrite();
+    await meta502(() => sendGoogleAudience(db, cfg, mutate, opts.googlePost ?? httpGooglePost(cfg), key));
+    res.json(googleAudienceStatus(db));
+  });
+
+  r.get('/google/tests', (_req, res) => {
+    res.json(listGoogleTests(db));
+  });
+  r.get('/google/tests/suggestions', (_req, res) => {
+    res.json(googleTestSuggestions(db));
+  });
+  r.get('/google/places', async (_req, res) => {
+    const { search } = googleWrite();
+    res.json(await meta502(() => googleStates(db, search)));
+  });
+  r.post('/google/tests', (req, res) => {
+    res.status(201).json(createGoogleTest(db, parse(googleTestInput, req.body)));
+  });
+  r.get('/google/tests/:id', (req, res) => {
+    res.json(withLog(googleTest(req.params.id)));
+  });
+  r.put('/google/tests/:id', (req, res) => {
+    res.json(updateGoogleTest(db, testId(req.params.id), parse(googleTestInput, req.body)));
+  });
+  r.delete('/google/tests/:id', (req, res) => {
+    deleteGoogleTest(db, testId(req.params.id));
+    res.json({ ok: true });
+  });
+  r.post('/google/tests/:id/ads', (req, res) => {
+    res.json(addGoogleAd(db, testId(req.params.id), parse(googleAdInput, req.body)));
+  });
+  r.put('/google/tests/:id/ads/:ad', (req, res) => {
+    res.json(updateGoogleAd(db, testId(req.params.id), Number(req.params.ad), parse(googleAdInput, req.body)));
+  });
+  r.delete('/google/tests/:id/ads/:ad', (req, res) => {
+    res.json(removeGoogleAd(db, testId(req.params.id), Number(req.params.ad)));
+  });
+  r.post('/google/tests/:id/create', async (req, res) => {
+    const { cfg, mutate } = googleWrite();
+    res.json(withLog(await createInGoogle(db, cfg, mutate, testId(req.params.id))));
+  });
+  /** Starts spending: the page asks the owner to confirm the daily total first. */
+  r.post('/google/tests/:id/start', async (req, res) => {
+    const { cfg, mutate } = googleWrite();
+    res.json(withLog(await startGoogleTest(db, cfg, mutate, testId(req.params.id))));
+  });
+  r.post('/google/tests/:id/stop', async (req, res) => {
+    const { cfg, mutate } = googleWrite();
+    res.json(withLog(await stopGoogleTest(db, cfg, mutate, testId(req.params.id))));
+  });
+  r.post('/google/tests/:id/ads/:ad/pause', async (req, res) => {
+    const { pause } = parse(z.object({ pause: z.boolean() }), req.body);
+    const { cfg, mutate } = googleWrite();
+    res.json(withLog(await pauseGoogleAd(db, cfg, mutate, testId(req.params.id), Number(req.params.ad), pause)));
+  });
+  r.put('/google/tests/:id/autopilot', (req, res) => {
+    const { on } = parse(z.object({ on: z.boolean() }), req.body);
+    res.json(withLog(setGoogleAutopilot(db, testId(req.params.id), on)));
   });
 
   r.get('/actions', (_req, res) => {

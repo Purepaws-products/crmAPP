@@ -1,7 +1,7 @@
 // Ads page, step 3: the Monday report and alerts, and customer lists sent to Meta.
 import { useEffect, useState } from 'react';
 import { Mail, Users } from 'lucide-react';
-import { useAdReport, useAudiences, useSaveAdReport, useSendAudience, useSendTestAdReport } from '../api.ts';
+import { useAdReport, useAudiences, useGoogleAudiences, useSaveAdReport, useSendAudience, useSendGoogleAudience, useSendTestAdReport } from '../api.ts';
 import { fmtNumber, fmtRelative } from '../format.ts';
 import { useToast } from '../components/Toast.tsx';
 
@@ -134,6 +134,47 @@ export function CustomerLists() {
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The same lists for Google (Customer Match): bid more for past buyers, or win lapsed ones back. */
+export function GoogleCustomerLists() {
+  const q = useGoogleAudiences();
+  const send = useSendGoogleAudience();
+  const toast = useToast();
+  if (!q.data) return null;
+  return (
+    <div className="card">
+      <div className="card-header">
+        <h2><Users aria-hidden style={{ width: 18, height: 18 }} /> Customer lists for Google</h2>
+        <span className="subtle hide-sm">Refreshed weekly once sent</span>
+      </div>
+      <div className="card-body">
+        <p className="subtle">
+          Send your buyers to Google so Search and YouTube ads can bid more for past customers or win old ones back. Emails and phone numbers are scrambled (hashed) before they leave the CRM. Google has no lookalikes for Search: add a list to a campaign under Audiences, as "Observation", to see and bid on past buyers.
+        </p>
+      </div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead><tr><th>List</th><th className="right">People</th><th>In Google</th><th /></tr></thead>
+          <tbody>
+            {q.data.map((a) => (
+              <tr key={a.key}>
+                <td><span className="cell-primary">{a.label}</span></td>
+                <td className="right num">{fmtNumber(a.people)}</td>
+                <td>{a.sent_at ? <span className="cell-secondary">{fmtNumber(a.sent ?? 0)} sent {fmtRelative(a.sent_at)}</span> : <span className="subtle">Not sent</span>}</td>
+                <td className="right">
+                  <button className="btn btn-sm" disabled={send.isPending || !a.people} onClick={() => send.mutate(a.key, { onSuccess: () => toast(`${a.label} sent to Google`), onError: (e) => toast(e.message) })}>
+                    {a.sent_at ? 'Send again' : 'Send to Google'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="card-foot subtle">Google needs at least 100 matched people before it uses a list, and takes up to 48 hours to match them.</div>
     </div>
   );
 }

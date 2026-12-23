@@ -16,6 +16,7 @@
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import type { MetaAdsStatus } from '../shared/marketing.ts';
 import { syncGoogleInsights } from './google-insights.ts';
+import { runGoogleAutopilot, syncGoogleTests } from './google-tests.ts';
 
 export interface GoogleAdsConfig {
   developerToken: string;
@@ -76,15 +77,28 @@ export function googleProblem(status: number, body: unknown): string {
     return "Google refused the developer token. Copy it again from the manager account's API Center into GOOGLE_ADS_DEVELOPER_TOKEN.";
   if (code === 'USER_PERMISSION_DENIED')
     return 'The Google account that signed in has no access to this ad account. Sign in with a user of the account, or set GOOGLE_ADS_LOGIN_CUSTOMER_ID to the manager account it sits under.';
+  if (code === 'CUSTOMER_NOT_ACCEPTED_CUSTOMER_DATA_TERMS' || code === 'CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE' || code === 'NOT_ACCEPTED_CUSTOMER_DATA_TERMS')
+    return 'Google needs you to accept its Customer Match terms first: in Google Ads open Tools → Shared library → Audience manager → Your data segments → + → Customer list, and accept the terms. Some new accounts must spend and keep a clean policy record for a while before Google allows customer lists.';
   if (code === 'CUSTOMER_NOT_ENABLED') return 'This Google Ads account is not active (cancelled or never set up).';
   if (code === 'CUSTOMER_NOT_FOUND' || status === 404) return 'Google has no ad account with that number. Check GOOGLE_ADS_CUSTOMER_ID.';
   if (status === 401) return 'Google refused the sign-in. Run the sign-in script again and update GOOGLE_ADS_REFRESH_TOKEN.';
   if (status === 403 && /has not been used|disabled/i.test(msg)) return 'The Google Ads API is switched off in the Google Cloud project. Turn it on under APIs & Services → Library.';
   if (status === 429) return 'Google is limiting requests right now. The next sync will try again.';
+  // Ad changes can fail on several fields at once, often on an ad policy: name each (up to three).
+  type Detail = { message?: string; details?: { policyViolationDetails?: { externalPolicyName?: string }; policyFindingDetails?: { policyTopicEntries?: { topic?: string }[] } } };
+  const all = (e?.details?.flatMap((d) => d.errors ?? []) ?? []) as Detail[];
+  if (all.length > 1 || all.some((x) => x.details)) {
+    const parts = all.slice(0, 3).map((x) => {
+      const policy = x.details?.policyViolationDetails?.externalPolicyName ?? x.details?.policyFindingDetails?.policyTopicEntries?.map((t) => t.topic).filter(Boolean).join(', ');
+      return `${x.message ?? 'refused'}${policy ? ` (policy: ${policy})` : ''}`;
+    });
+    return `Google Ads: ${parts.join(' · ')}`;
+  }
   return `Google Ads: ${msg}`;
 }
 
-export function httpGoogleSearch(cfg: GoogleAdsConfig, fetchImpl: typeof fetch = fetch): GoogleSearch {
+/** Request headers with a fresh access token (refreshed when it is about to run out). */
+function googleAuth(cfg: GoogleAdsConfig, fetchImpl: typeof fetch) {
   let token: { value: string; until: number } | null = null;
   const accessToken = async () => {
     if (token && token.until > Date.now() + 60_000) return token.value;
@@ -107,16 +121,51 @@ export function httpGoogleSearch(cfg: GoogleAdsConfig, fetchImpl: typeof fetch =
     token = { value: j.access_token, until: Date.now() + (j.expires_in ?? 3600) * 1000 };
     return token.value;
   };
+  return async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = { 'content-type': 'application/json', authorization: `Bearer ${await accessToken()}`, 'developer-token': cfg.developerToken };
+    if (cfg.loginCustomerId) headers['login-customer-id'] = cfg.loginCustomerId;
+    return headers;
+  };
+}
+
+/** Changes in the ad account: one atomic googleAds:mutate. Returns each operation's result. */
+export type GoogleMutate = (operations: Record<string, unknown>[]) => Promise<Record<string, unknown>[]>;
+
+export function httpGoogleMutate(cfg: GoogleAdsConfig, fetchImpl: typeof fetch = fetch): GoogleMutate {
+  const headers = googleAuth(cfg, fetchImpl);
+  return async (operations) => {
+    const res = await fetchImpl(`${cfg.base}/customers/${cfg.customerId}/googleAds:mutate`, {
+      method: 'POST',
+      headers: await headers(),
+      body: JSON.stringify({ mutateOperations: operations }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const body = (await res.json().catch(() => null)) as { mutateOperationResponses?: Record<string, unknown>[] } | null;
+    if (!res.ok) throw new GoogleAdsError(googleProblem(res.status, body));
+    return body?.mutateOperationResponses ?? [];
+  };
+}
+
+/** Any other call: path after the API version, e.g. customers/123/offlineUserDataJobs:create. */
+export type GooglePost = (path: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+export function httpGooglePost(cfg: GoogleAdsConfig, fetchImpl: typeof fetch = fetch): GooglePost {
+  const headers = googleAuth(cfg, fetchImpl);
+  return async (path, body) => {
+    const res = await fetchImpl(`${cfg.base}/${path}`, { method: 'POST', headers: await headers(), body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+    const out = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok) throw new GoogleAdsError(googleProblem(res.status, out));
+    return out ?? {};
+  };
+}
+
+export function httpGoogleSearch(cfg: GoogleAdsConfig, fetchImpl: typeof fetch = fetch): GoogleSearch {
+  const auth = googleAuth(cfg, fetchImpl);
   return async (query) => {
     const rows: Record<string, unknown>[] = [];
     let pageToken: string | undefined;
     for (let page = 0; page < 50; page++) {
-      const headers: Record<string, string> = {
-        'content-type': 'application/json',
-        authorization: `Bearer ${await accessToken()}`,
-        'developer-token': cfg.developerToken,
-      };
-      if (cfg.loginCustomerId) headers['login-customer-id'] = cfg.loginCustomerId;
+      const headers = await auth();
       const res = await fetchImpl(`${cfg.base}/customers/${cfg.customerId}/googleAds:search`, {
         method: 'POST',
         headers,
@@ -254,6 +303,8 @@ export function scheduleGoogleAdsSync(db: Db, cfg: GoogleAdsConfig, hours: numbe
   const run = () =>
     syncGoogleAds(db, cfg, search)
       .then(() => syncGoogleInsights(db, search))
+      .then(() => syncGoogleTests(db, search))
+      .then(() => runGoogleAutopilot(db, cfg, httpGoogleMutate(cfg)))
       .catch((err) => console.error('Google ads sync failed:', err instanceof Error ? err.message : err));
   setTimeout(run, 90_000).unref?.();
   setInterval(run, hours * 3_600_000).unref?.();

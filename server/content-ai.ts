@@ -5,6 +5,7 @@
 // Settings (environment):
 //   ANTHROPIC_API_KEY   a Claude API key (console.anthropic.com), shared with the ads analysis
 import { audienceProfile, audienceText } from './audience.ts';
+import { googleInsights } from './google-insights.ts';
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
@@ -167,6 +168,7 @@ export function context(db: Db, today: string) {
     scheduled_at: string | null;
   }[];
   const who = audienceText(audienceProfile(db));
+  const searched = googleInsights(db).search_terms.filter((s) => s.clicks > 0).slice(0, 12);
   const lines = [
     `Today in India: ${today}.`,
     '',
@@ -202,6 +204,9 @@ export function context(db: Db, today: string) {
     '',
     'Who buys (write for these people; never mention ages, gender or these figures in a post):',
     ...(who.length ? who : ['- (not known yet)']),
+    '',
+    'What people searched on Google before clicking our ads (their words; use them, never quote figures):',
+    ...(searched.length ? searched.map((s) => `- "${s.term}"${s.conversions > 0 ? ' (bought)' : ''}`) : ['- (no Google data yet)']),
     '',
     'Active discount codes:',
     ...(coupons.length ? coupons.map((c) => `- ${c.code.toUpperCase()}: ${c.label}${c.expires ? `, ends ${c.expires}` : ''}`) : ['- (none)']),

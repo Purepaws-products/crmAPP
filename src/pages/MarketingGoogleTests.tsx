@@ -1,0 +1,620 @@
+// Ads, Google: creative tests. Same keywords, same budget, 2–5 search ads rotating evenly. Build a
+// test here, create it in Google (paused), start it when ready, and see which ad brings store orders.
+import { useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, FlaskConical, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { AD_GENDERS, AD_GENDER_LABELS } from '../../shared/audience.ts';
+import { MAX_DAILY_TOTAL } from '../../shared/ad-tests.ts';
+import {
+  GOOGLE_INDIA,
+  excludedAges,
+  GOOGLE_LIMITS as L,
+  GOOGLE_MIN_DAILY_PER_AD,
+  GOOGLE_TEST_STATUS_LABELS,
+  type GoogleAdInput,
+  type GooglePlace,
+  type GoogleTest,
+  type GoogleTestAd,
+  type GoogleTestInput,
+} from '../../shared/google-tests.ts';
+import {
+  useAddGoogleAd,
+  useCreateGoogleTest,
+  useDeleteGoogleTest,
+  useGoogleAdIdeas,
+  useGoogleAdsStatus,
+  useGooglePlaces,
+  useGoogleTest,
+  useGoogleTestAction,
+  useGoogleTests,
+  useGoogleTestSuggestions,
+  usePauseGoogleAd,
+  useRemoveGoogleAd,
+  useSetGoogleAutopilot,
+  useUpdateGoogleAd,
+  useUpdateGoogleTest,
+} from '../api.ts';
+import { fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
+import { useToast } from '../components/Toast.tsx';
+import { VerdictBadge } from './MarketingInsights.tsx';
+
+const money = (n: number | null) => (n == null ? '–' : fmtCurrency(Math.round(n)));
+const indiaToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+const statusClass = (s: GoogleTest['status']) => (s === 'running' ? ' won' : s === 'finished' || s === 'stopped' ? ' lost' : '');
+const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
+const APPROVAL: Record<string, string> = { APPROVED: 'Approved', APPROVED_LIMITED: 'Approved, limited', DISAPPROVED: 'Disapproved', AREA_OF_INTEREST_ONLY: 'Limited', UNKNOWN: 'In review', UNSPECIFIED: 'In review' };
+
+// ---------- list ----------
+
+export function GoogleTestsPage() {
+  const status = useGoogleAdsStatus();
+  const tests = useGoogleTests();
+  const [params] = useSearchParams();
+  const [adding, setAdding] = useState(params.has('new'));
+  const connected = status.data?.connected;
+  return (
+    <>
+      <div className="page-header">
+        <div>
+          <Link to="/marketing?platform=google" className="back-link"><ArrowLeft aria-hidden /> Ads · Google</Link>
+          <h1>Google ad tests</h1>
+          <p className="muted">Same searches, same budget, different ads. The one that brings store orders cheapest wins.</p>
+        </div>
+        {connected && !adding && (
+          <div className="header-actions">
+            <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus aria-hidden /> New test</button>
+          </div>
+        )}
+      </div>
+      {status.data && !connected && <div className="empty">Connect Google Ads on the Ads page first.</div>}
+      {adding && connected && <NewTest onCancel={() => setAdding(false)} />}
+      {tests.isLoading && <div className="loading">Loading…</div>}
+      {tests.data && tests.data.length === 0 && !adding && connected && (
+        <div className="card"><div className="card-body">
+          <p>No tests yet. A test shows 2 to 5 search ads to people searching the same keywords, taking turns evenly, so you can see which words sell.</p>
+          <p className="subtle">Nothing spends until you press Start, the app pauses each test on its last day, and it keeps any test under {fmtCurrency(MAX_DAILY_TOTAL)} a day.</p>
+        </div></div>
+      )}
+      {tests.data && tests.data.length > 0 && (
+        <div className="card">
+          <div className="table-wrap"><table className="table">
+            <thead>
+              <tr><th>Test</th><th>Status</th><th className="right">Ads</th><th className="right">A day</th><th>Runs</th><th className="right">Spent</th><th className="right">Store orders</th></tr>
+            </thead>
+            <tbody>
+              {tests.data.map((t) => (
+                <tr key={t.id}>
+                  <td><Link to={`/marketing/google-tests/${t.id}`}>{t.name}</Link>{t.autopilot && <span className="subtle"> · test mode</span>}</td>
+                  <td><span className={`badge${statusClass(t.status)}`}>{GOOGLE_TEST_STATUS_LABELS[t.status]}</span></td>
+                  <td className="right num">{t.ads.length}</td>
+                  <td className="right num">{money(t.daily_budget)}</td>
+                  <td>{fmtDate(t.start_date)}{t.end_date ? ` – ${fmtDate(t.end_date)}` : ` · ${t.days} days`}</td>
+                  <td className="right num">{money(t.ads.reduce((s, a) => s + a.spend, 0))}</td>
+                  <td className="right num">{fmtNumber(t.ads.reduce((s, a) => s + a.store_orders, 0))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function NewTest({ onCancel }: { onCancel: () => void }) {
+  const tips = useGoogleTestSuggestions();
+  const create = useCreateGoogleTest();
+  const nav = useNavigate();
+  const toast = useToast();
+  if (tips.isLoading) return <div className="loading">Loading…</div>;
+  const blank: GoogleTestInput = {
+    name: '',
+    daily_budget: 300,
+    max_cpc: 10,
+    days: 14,
+    start_date: indiaToday(),
+    locations: tips.data?.locations ?? [GOOGLE_INDIA],
+    age_min: tips.data?.audience?.age_min ?? 18,
+    age_max: tips.data?.audience?.age_max ?? 65,
+    gender: tips.data?.audience?.gender ?? 'all',
+    keywords: tips.data?.keywords ?? [],
+    link: 'https://kochinjerkycompany.com/',
+    coupon_code: null,
+  };
+  return (
+    <div className="card">
+      <div className="card-header"><h2>New Google ad test</h2></div>
+      <div className="card-body">
+        <TestForm
+          initial={blank}
+          ads={2}
+          busy={create.isPending}
+          submitLabel="Save and write the ads"
+          onCancel={onCancel}
+          onSubmit={(s) => create.mutate(s, { onSuccess: (t) => nav(`/marketing/google-tests/${t.id}`), onError: (e) => toast(e.message) })}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ---------- settings form ----------
+
+function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { initial: GoogleTestInput; ads: number; busy: boolean; submitLabel: string; onSubmit: (s: GoogleTestInput) => void; onCancel?: () => void }) {
+  const [s, setS] = useState(initial);
+  const [keywords, setKeywords] = useState(initial.keywords.join('\n'));
+  const set = <K extends keyof GoogleTestInput>(k: K, v: GoogleTestInput[K]) => setS((x) => ({ ...x, [k]: v }));
+  const n = Math.max(2, ads);
+  const min = GOOGLE_MIN_DAILY_PER_AD * n;
+  const clicks = s.max_cpc ? Math.floor(s.daily_budget / s.max_cpc) : 0;
+  const tips = useGoogleTestSuggestions().data;
+  const who = tips?.audience;
+  const left = excludedAges(s.age_min, s.age_max).length;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onSubmit({ ...s, keywords: lines(keywords), coupon_code: s.coupon_code?.trim() || null });
+  };
+  return (
+    <form className="test-form" onSubmit={submit}>
+      <label className="field wide">
+        <span>Name</span>
+        <input className="input" required minLength={2} maxLength={80} placeholder="Gift box vs high protein" value={s.name} onChange={(e) => set('name', e.target.value)} />
+      </label>
+      <label className="field">
+        <span>Budget for the whole test, a day (₹)</span>
+        <input className="input num" type="number" min={min} max={MAX_DAILY_TOTAL} step={10} value={s.daily_budget} onChange={(e) => set('daily_budget', Number(e.target.value))} />
+        <small className={s.daily_budget < min || s.daily_budget > MAX_DAILY_TOTAL ? 'warn' : 'subtle'}>
+          The ads share it. At least {money(min)} for {n} ads; up to {money(s.daily_budget * s.days)} in all.
+        </small>
+      </label>
+      <label className="field">
+        <span>Most for one click (₹)</span>
+        <input className="input num" type="number" min={1} max={200} step={1} value={s.max_cpc} onChange={(e) => set('max_cpc', Number(e.target.value))} />
+        <small className="subtle">At least {fmtNumber(clicks)} clicks a day for the budget. Raise it if Google says ads are "below first page bid".</small>
+      </label>
+      <label className="field">
+        <span>Days</span>
+        <input className="input num" type="number" min={3} max={30} value={s.days} onChange={(e) => set('days', Number(e.target.value))} />
+        <small className="subtle">14 days gives each ad enough searches to compare.</small>
+      </label>
+      <label className="field">
+        <span>First day</span>
+        <input className="input" type="date" min={indiaToday()} value={s.start_date} onChange={(e) => set('start_date', e.target.value)} />
+      </label>
+      <label className="field wide">
+        <span>Keywords, one a line</span>
+        <textarea className="input" rows={6} value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder={'beef jerky\nbuy jerky online'} />
+        <small className="subtle">
+          The ads show when someone searches these words (in this order, with anything around them). {lines(keywords).length} of {L.maxKeywords}. Filled in from searches that already sold, when there are any.
+        </small>
+      </label>
+      {who && (
+        <div className="field wide">
+          <span>Best audience so far</span>
+          <div className="btn-row">
+            {AD_GENDER_LABELS[who.gender]}, {who.age_min} to {who.age_max === 65 ? '65+' : who.age_max}
+            {tips!.locations.length > 0 && tips!.locations[0].id !== GOOGLE_INDIA.id && `, in ${tips!.locations.map((p) => p.name).join(', ')}`}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setS((x) => ({ ...x, age_min: who.age_min, age_max: who.age_max, gender: who.gender, locations: tips!.locations.length ? tips!.locations : x.locations }))}
+            >
+              Use it
+            </button>
+          </div>
+          <small className="subtle">From Who buys on the Ads page. You can change any of it below.</small>
+        </div>
+      )}
+      <div className="field">
+        <span>Show to</span>
+        <div className="seg" role="group" aria-label="Show to">
+          {AD_GENDERS.map((g) => (
+            <button key={g} type="button" aria-pressed={(s.gender ?? 'all') === g} onClick={() => set('gender', g)}>{AD_GENDER_LABELS[g]}</button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <span>Ages</span>
+        <div className="btn-row">
+          <input className="input num age" type="number" min={18} max={65} aria-label="Youngest" value={s.age_min ?? 18} onChange={(e) => set('age_min', Number(e.target.value))} />
+          to
+          <input className="input num age" type="number" min={18} max={65} aria-label="Oldest" value={s.age_max ?? 65} onChange={(e) => set('age_max', Number(e.target.value))} />
+        </div>
+        <small className="subtle">Google works in age groups (18–24, 25–34 …): {left ? `${left} group${left === 1 ? ' is' : 's are'} left out.` : 'all ages.'} People Google can't place by age still see the ads.</small>
+      </div>
+      <GooglePlaces value={s.locations} onChange={(v) => set('locations', v)} />
+      <label className="field">
+        <span>Shop page the ads open</span>
+        <input className="input" type="url" required value={s.link} onChange={(e) => set('link', e.target.value)} />
+      </label>
+      <label className="field">
+        <span>Discount code (optional)</span>
+        <input className="input" maxLength={60} placeholder="GOOGLE10" value={s.coupon_code ?? ''} onChange={(e) => set('coupon_code', e.target.value)} />
+        <small className="subtle">Orders that use it count for this test too. Make the code in WooCommerce first.</small>
+      </label>
+      <div className="field wide btn-row">
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
+        {onCancel && <button type="button" className="btn" onClick={onCancel}>Cancel</button>}
+      </div>
+    </form>
+  );
+}
+
+function GooglePlaces({ value, onChange }: { value: GooglePlace[]; onChange: (v: GooglePlace[]) => void }) {
+  const places = useGooglePlaces();
+  const [q, setQ] = useState('');
+  const has = (p: GooglePlace) => value.some((v) => v.id === p.id);
+  const pick = (p: GooglePlace) => onChange(p.id === GOOGLE_INDIA.id ? [GOOGLE_INDIA] : [...value.filter((v) => v.id !== GOOGLE_INDIA.id), p]);
+  const options = (places.data ?? []).filter((p) => !has(p) && q.trim().length >= 1 && p.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8);
+  return (
+    <div className="field wide">
+      <span>Where</span>
+      <div className="chips">
+        {value.map((p) => (
+          <span key={p.id} className="chip">
+            {p.name}
+            {value.length > 1 && <button type="button" aria-label={`Remove ${p.name}`} onClick={() => onChange(value.filter((v) => v.id !== p.id))}><X aria-hidden /></button>}
+          </span>
+        ))}
+      </div>
+      <input className="input" placeholder={places.isError ? "Couldn't read Google's places" : 'Add a state…'} value={q} onChange={(e) => setQ(e.target.value)} disabled={places.isError} />
+      {options.length > 0 && (
+        <ul className="pick-list">
+          {options.map((p) => <li key={p.id}><button type="button" className="link-btn" onClick={() => (pick(p), setQ(''))}>{p.name}</button></li>)}
+        </ul>
+      )}
+      <small className="subtle">Pick India, or the states where your buyers are (filled in from Who buys when known).</small>
+    </div>
+  );
+}
+
+// ---------- one test ----------
+
+export function GoogleTestPage() {
+  const id = Number(useParams().id);
+  const q = useGoogleTest(id);
+  const t = q.data;
+  if (q.isLoading) return <div className="loading">Loading…</div>;
+  if (!t) return <div className="empty">This test couldn't be found. <Link to="/marketing/google-tests">All tests</Link></div>;
+  const n = t.ads.length;
+  return (
+    <>
+      <div className="page-header">
+        <div>
+          <Link to="/marketing/google-tests" className="back-link"><ArrowLeft aria-hidden /> Google ad tests</Link>
+          <h1>{t.name} <span className={`badge${statusClass(t.status)}`}>{GOOGLE_TEST_STATUS_LABELS[t.status]}</span></h1>
+          <p className="muted">
+            {n} ad{n === 1 ? '' : 's'} sharing {money(t.daily_budget)} a day, up to {money(t.max_cpc)} a click · {t.days} days from {fmtDate(t.start_date)}
+            {t.end_date && ` to ${fmtDate(t.end_date)}`}
+            {t.started_at && ` · started ${fmtRelative(t.started_at)}`}
+          </p>
+        </div>
+        <TestButtons t={t} />
+      </div>
+      {t.error && t.status === 'draft' && (
+        <div className="card alert-card"><div className="card-body"><p className="warn">Google refused it: {t.error} Nothing was made. Fix it and press Create in Google again.</p></div></div>
+      )}
+      {t.status === 'draft' ? <DraftSettings t={t} /> : <Autopilot t={t} />}
+      <Ads t={t} />
+      {t.status === 'draft' && n < L.maxAds && <ClaudeAds t={t} />}
+      {t.status === 'draft' && n < L.maxAds && <AdEditor t={t} />}
+      <ActionLog actions={t.actions} />
+    </>
+  );
+}
+
+function TestButtons({ t }: { t: GoogleTest }) {
+  const act = useGoogleTestAction(t.id);
+  const del = useDeleteGoogleTest();
+  const nav = useNavigate();
+  const toast = useToast();
+  const n = t.ads.length;
+  const live = t.ads.filter((a) => !a.paused_reason).length;
+  const ended = !!t.end_date && t.end_date < indiaToday();
+  const run = (a: 'create' | 'start' | 'stop', ok: string) => act.mutate(a, { onSuccess: () => toast(ok), onError: (e) => toast(e.message) });
+  const busy = act.isPending;
+  return (
+    <div className="header-actions">
+      {t.status === 'draft' && (
+        <>
+          <button className="btn" disabled={del.isPending} onClick={() => window.confirm(`Delete the draft "${t.name}"?`) && del.mutate(t.id, { onSuccess: () => nav('/marketing/google-tests') })}>
+            <Trash2 aria-hidden /> Delete
+          </button>
+          <button className="btn btn-primary" disabled={busy || n < L.minAds} title={n < L.minAds ? 'Write at least two ads' : undefined} onClick={() => run('create', 'Created in Google, paused')}>
+            <FlaskConical aria-hidden /> {busy ? 'Creating…' : 'Create in Google (paused)'}
+          </button>
+        </>
+      )}
+      {(t.status === 'created' || t.status === 'stopped') && (
+        <button
+          className="btn btn-primary"
+          disabled={busy || ended || !live}
+          title={ended ? 'Its end date has passed: make a new test' : !live ? 'Every ad is paused: resume one first' : undefined}
+          onClick={() =>
+            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(t.daily_budget)} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}, at most ${fmtCurrency(t.max_cpc)} a click.`) &&
+            run('start', 'Started: the ads show once Google approves them')
+          }
+        >
+          <Play aria-hidden /> {busy ? 'Starting…' : `Start · ${fmtCurrency(t.daily_budget)} a day`}
+        </button>
+      )}
+      {t.status === 'running' && (
+        <button className="btn" disabled={busy} onClick={() => window.confirm(`Stop "${t.name}"? The campaign pauses.`) && run('stop', 'Stopped')}>
+          <Square aria-hidden /> {busy ? 'Stopping…' : 'Stop'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DraftSettings({ t }: { t: GoogleTest }) {
+  const save = useUpdateGoogleTest(t.id);
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="card">
+      <div className="card-header">
+        <h2>Settings</h2>
+        <button className="btn btn-sm" onClick={() => setOpen(!open)}>{open ? 'Close' : 'Change'}</button>
+      </div>
+      <div className="card-body">
+        {!open ? (
+          <p className="subtle">
+            {AD_GENDER_LABELS[t.gender ?? 'all']}, ages {t.age_min ?? 18}–{t.age_max ?? 65} · {t.keywords.length} keyword{t.keywords.length === 1 ? '' : 's'} ({t.keywords.slice(0, 5).join(', ')}{t.keywords.length > 5 ? '…' : ''}) · {t.locations.map((p) => p.name).join(', ')} · opens {t.link}
+            {t.coupon_code && ` · code ${t.coupon_code.toUpperCase()}`}
+          </p>
+        ) : (
+          <TestForm
+            initial={t}
+            ads={t.ads.length}
+            busy={save.isPending}
+            submitLabel="Save"
+            onCancel={() => setOpen(false)}
+            onSubmit={(s) => save.mutate(s, { onSuccess: () => setOpen(false), onError: (e) => toast(e.message) })}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Autopilot({ t }: { t: GoogleTest }) {
+  const set = useSetGoogleAutopilot(t.id);
+  const toast = useToast();
+  return (
+    <div className="card">
+      <div className="card-body autopilot">
+        <label className="check">
+          <input type="checkbox" checked={t.autopilot} disabled={set.isPending || t.status === 'finished'} onChange={(e) => set.mutate(e.target.checked, { onError: (err) => toast(err.message) })} />
+          <strong>Test mode</strong>
+        </label>
+        <p className="subtle">
+          After each Google sync, once the test has run 3 days, the app pauses any ad judged <em>Drop</em>. It only pauses: it never raises the budget or a bid, never starts anything,
+          and always leaves one ad running. On the last day it pauses the whole campaign either way. Everything it does is listed below.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Roughly how the ad looks on Google: the first headlines, the link words, the first description. */
+function SearchPreview({ a, link }: { a: GoogleAdInput; link: string }) {
+  let host = 'kochinjerkycompany.com';
+  try {
+    host = new URL(a.link ?? link).hostname.replace(/^www\./, '');
+  } catch {
+    // keep the default
+  }
+  return (
+    <div className="serp">
+      <span className="serp-url">Sponsored · {[host, a.path1, a.path2].filter(Boolean).join(' › ')}</span>
+      <span className="serp-title">{a.headlines.slice(0, 3).join(' | ')}</span>
+      <span className="serp-text">{a.descriptions.slice(0, 2).join(' ')}</span>
+    </div>
+  );
+}
+
+function Ads({ t }: { t: GoogleTest }) {
+  const remove = useRemoveGoogleAd(t.id);
+  const pause = usePauseGoogleAd(t.id);
+  const toast = useToast();
+  const [editing, setEditing] = useState<number | null>(null);
+  const inGoogle = t.status !== 'draft';
+  if (!t.ads.length) return <div className="card"><div className="card-body"><p className="subtle">Write two to five ads to compare. Make each one different on purpose: a different promise, not a few changed words.</p></div></div>;
+  const running = t.ads.filter((a) => a.ad_id && !a.paused_reason).length;
+  return (
+    <div className="card">
+      <div className="card-header"><h2>Ads</h2>{inGoogle && <span className="subtle">Results since the start, updated with each Google sync</span>}</div>
+      <div className="table-wrap"><table className="table">
+        <thead>
+          <tr>
+            <th>Ad</th>
+            {inGoogle && <><th className="right">Spent</th><th className="right">Clicks</th><th className="right">Click rate</th><th className="right">Store orders</th><th className="right">Per order</th><th>Verdict</th></>}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {t.ads.map((a: GoogleTestAd) =>
+            editing === a.id ? (
+              <tr key={a.id}><td colSpan={inGoogle ? 8 : 2}><AdEditor t={t} ad={a} onDone={() => setEditing(null)} /></td></tr>
+            ) : (
+              <tr key={a.id}>
+                <td>
+                  <span className="cell-primary">{a.label}</span>
+                  <SearchPreview a={a} link={t.link} />
+                  <span className="cell-secondary">
+                    {a.headlines.length} headlines, {a.descriptions.length} descriptions
+                    {a.approval && ` · ${APPROVAL[a.approval] ?? a.approval.toLowerCase()}`}
+                    {a.paused_reason && ` · ${a.paused_reason}`}
+                  </span>
+                </td>
+                {inGoogle && (
+                  <>
+                    <td className="right num">{money(a.spend)}</td>
+                    <td className="right num">{fmtNumber(a.clicks)}</td>
+                    <td className="right num">{a.impressions ? `${((a.clicks / a.impressions) * 100).toFixed(1)}%` : '–'}</td>
+                    <td className="right num">{fmtNumber(a.store_orders)}</td>
+                    <td className="right num">{a.store_orders ? money(a.spend / a.store_orders) : '–'}</td>
+                    <td><VerdictBadge v={a.verdict} /></td>
+                  </>
+                )}
+                <td className="right">
+                  {!inGoogle && (
+                    <div className="btn-row">
+                      <button className="btn btn-sm" onClick={() => setEditing(a.id)}>Edit</button>
+                      <button className="btn btn-sm" aria-label={`Remove ${a.label}`} onClick={() => remove.mutate(a.id, { onError: (e) => toast(e.message) })}><Trash2 aria-hidden /></button>
+                    </div>
+                  )}
+                  {inGoogle && a.ad_id && t.status !== 'finished' && (
+                    <button
+                      className="btn btn-sm"
+                      disabled={pause.isPending || (!a.paused_reason && running <= 1)}
+                      title={!a.paused_reason && running <= 1 ? 'The last ad running: stop the test instead' : undefined}
+                      onClick={() => pause.mutate({ ad: a.id, pause: !a.paused_reason }, { onError: (e) => toast(e.message) })}
+                    >
+                      {a.paused_reason ? <><Play aria-hidden /> Resume</> : <><Pause aria-hidden /> Pause</>}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ),
+          )}
+        </tbody>
+      </table></div>
+    </div>
+  );
+}
+
+function Count({ list, max }: { list: string[]; max: number }) {
+  const long = list.filter((x) => x.length > max).length;
+  return <small className={long ? 'warn' : 'subtle'}>{list.length} written{long ? ` · ${long} longer than ${max} letters` : ''}</small>;
+}
+
+function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?: () => void }) {
+  const add = useAddGoogleAd(t.id);
+  const update = useUpdateGoogleAd(t.id);
+  const tips = useGoogleTestSuggestions();
+  const toast = useToast();
+  const [label, setLabel] = useState(ad?.label ?? '');
+  const [heads, setHeads] = useState(ad?.headlines.join('\n') ?? 'Kochin Jerky Company\n');
+  const [descs, setDescs] = useState(ad?.descriptions.join('\n') ?? '');
+  const [path1, setPath1] = useState(ad?.path1 ?? '');
+  const [path2, setPath2] = useState(ad?.path2 ?? '');
+  const busy = add.isPending || update.isPending;
+  const input: GoogleAdInput = { label: label.trim(), headlines: lines(heads), descriptions: lines(descs), path1: path1.trim() || null, path2: path2.trim() || null, link: ad?.link ?? null };
+  const reset = () => {
+    setLabel('');
+    setHeads('Kochin Jerky Company\n');
+    setDescs('');
+    setPath1('');
+    setPath2('');
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (ad) update.mutate({ ad: ad.id, input }, { onSuccess: () => onDone?.(), onError: (err) => toast(err.message) });
+    else add.mutate(input, { onSuccess: () => (reset(), toast('Ad added')), onError: (err) => toast(err.message) });
+  };
+  const phrases = tips.data?.phrases ?? [];
+  const inner = (
+    <form className="test-form" onSubmit={submit}>
+      <label className="field wide">
+        <span>Name of this ad</span>
+        <input className="input" required maxLength={60} placeholder="High protein angle" value={label} onChange={(e) => setLabel(e.target.value)} />
+      </label>
+      <label className="field">
+        <span>Headlines, one a line ({L.minHeadlines}–{L.maxHeadlines}, up to {L.headline} letters)</span>
+        <textarea className="input" rows={8} value={heads} onChange={(e) => setHeads(e.target.value)} placeholder={'Kerala Beef Jerky\n25g Protein a Pack\nFree Shipping Over ₹499'} />
+        <Count list={lines(heads)} max={L.headline} />
+      </label>
+      <label className="field">
+        <span>Descriptions, one a line ({L.minDescriptions}–{L.maxDescriptions}, up to {L.description} letters)</span>
+        <textarea className="input" rows={8} value={descs} onChange={(e) => setDescs(e.target.value)} placeholder="Slow-dried beef with Kerala spices. No preservatives. Order online, delivered across India." />
+        <Count list={lines(descs)} max={L.description} />
+      </label>
+      <div className="field">
+        <span>Link words (optional, up to {L.path} letters each)</span>
+        <div className="btn-row">
+          <input className="input" maxLength={L.path} placeholder="beef-jerky" value={path1} onChange={(e) => setPath1(e.target.value)} />
+          <input className="input" maxLength={L.path} placeholder="kerala" value={path2} disabled={!path1.trim()} onChange={(e) => setPath2(e.target.value)} />
+        </div>
+      </div>
+      <div className="field">
+        <span>How it may look</span>
+        <SearchPreview a={input} link={t.link} />
+        {phrases.length > 0 && <small className="subtle">Searches that already sold: {phrases.slice(0, 6).join(', ')}. Using their words in headlines helps.</small>}
+      </div>
+      <div className="field wide btn-row">
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : ad ? 'Save' : 'Add this ad'}</button>
+        {onDone && <button type="button" className="btn" onClick={onDone}>Cancel</button>}
+      </div>
+    </form>
+  );
+  if (ad) return inner;
+  return (
+    <div className="card">
+      <div className="card-header"><h2>Write an ad</h2><span className="subtle hide-sm">Google mixes the headlines and descriptions, so each must make sense on its own</span></div>
+      <div className="card-body">{inner}</div>
+    </div>
+  );
+}
+
+/** Claude writes the ads (like the content studio does for Meta tests); they land in the draft to read and edit. */
+function ClaudeAds({ t }: { t: GoogleTest }) {
+  const write = useGoogleAdIdeas(t.id);
+  const toast = useToast();
+  const room = L.maxAds - t.ads.length;
+  const [count, setCount] = useState(Math.min(3, room));
+  const [brief, setBrief] = useState('');
+  const [done, setDone] = useState<{ summary: string; notes: string[] } | null>(null);
+  const n = Math.min(count, room);
+  return (
+    <div className="card">
+      <div className="card-header"><h2><Sparkles aria-hidden style={{ width: 18, height: 18 }} /> Let Claude write the ads</h2></div>
+      <div className="card-body">
+        <p className="subtle">Claude reads your brand guide, products, best sellers, who buys and what people searched, and writes ads that each lead on a different reason to buy. They're added below for you to read and change.</p>
+        <div className="test-form">
+          <label className="field">
+            <span>How many</span>
+            <input className="input num" type="number" min={1} max={room} value={n} onChange={(e) => setCount(Number(e.target.value))} />
+          </label>
+          <label className="field wide">
+            <span>Anything to aim for (optional)</span>
+            <input className="input" maxLength={1500} placeholder="Christmas gifting vs everyday protein snack" value={brief} onChange={(e) => setBrief(e.target.value)} />
+          </label>
+          <div className="field wide btn-row">
+            <button
+              className="btn btn-primary"
+              disabled={write.isPending || n < 1}
+              onClick={() => write.mutate({ count: n, brief }, { onSuccess: (r) => (setDone(r), toast(`${r.test.ads.length - t.ads.length} ads added`)), onError: (e) => toast(e.message) })}
+            >
+              {write.isPending ? 'Writing… (up to a minute)' : `Write ${n} ad${n === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        </div>
+        {done && (
+          <>
+            <p>{done.summary}</p>
+            {done.notes.length > 0 && <ul className="warn">{done.notes.map((x) => <li key={x}>{x}</li>)}</ul>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ActionLog({ actions }: { actions: { id: number; at: string; by: string; detail: string; ok: boolean }[] }) {
+  if (!actions.length) return null;
+  return (
+    <div className="card">
+      <div className="card-header"><h2>What changed in Google</h2></div>
+      <ul className="ad-list">
+        {actions.map((a) => (
+          <li key={a.id}>
+            <span className={a.ok ? undefined : 'warn'}>{a.ok ? '' : 'Failed: '}{a.detail}</span>
+            <span className="subtle">{a.by === 'autopilot' ? 'Test mode' : 'You'} · {fmtRelative(a.at)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

@@ -1,0 +1,548 @@
+// Creative tests in Google Ads, built from the CRM (see shared/google-tests.ts).
+//
+// "Create in Google" makes, in one all-or-nothing change: a budget, a Search campaign (paused,
+// manual cost per click, Google Search only, our Final URL suffix so orders name their ad), its
+// places and English, one ad group that rotates ads evenly, the keywords, and one responsive search
+// ad per variant. Nothing spends until the owner presses Start. After the end date the app pauses
+// the campaign. Test mode, when on, may pause an ad judged Drop after its first 3 days; it never
+// raises a budget or bid, never starts anything, and always leaves one ad running. Every change is
+// logged in ad_actions (platform 'google').
+import { getSetting, setSetting, transaction, type Db } from './db.ts';
+import type { GoogleAdsConfig, GoogleMutate, GoogleSearch } from './google-ads.ts';
+import { GoogleAdsError } from './google-ads.ts';
+import { judge, orderEconomics, setCampaignCoupon } from './marketing.ts';
+import { googleInsights } from './google-insights.ts';
+import { audienceProfile } from './audience.ts';
+import { HttpError } from './http.ts';
+import { GOOGLE_URL_SUFFIX } from '../shared/marketing.ts';
+import { MAX_DAILY_TOTAL, type AdAction, type AdTestStatus } from '../shared/ad-tests.ts';
+import {
+  GOOGLE_INDIA,
+  excludedAges,
+  GOOGLE_LIMITS as L,
+  GOOGLE_MAX_CPC,
+  GOOGLE_MIN_DAILY_PER_AD,
+  type GoogleAdInput,
+  type GooglePlace,
+  type GoogleTest,
+  type GoogleTestAd,
+  type GoogleTestInput,
+  type GoogleTestSuggestions,
+} from '../shared/google-tests.ts';
+
+const iso = () => new Date().toISOString();
+const SOLD = "o.payment_status IN ('paid', 'cod', 'credit') AND o.stage != 'cancelled'";
+const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const indiaToday = (now = new Date()) => new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+const micros = (rupees: number) => String(Math.round(rupees * 1_000_000));
+type Row = Record<string, unknown>;
+const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Row) : {});
+const lastId = (resourceName: unknown) => String(resourceName ?? '').split('/').pop()?.split('~').pop() ?? '';
+
+// ---------- reading ----------
+
+interface TestRow {
+  id: number;
+  name: string;
+  settings: string;
+  status: AdTestStatus;
+  campaign_id: string | null;
+  ad_group_id: string | null;
+  autopilot: number;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+}
+interface AdRow {
+  id: number;
+  ad: string;
+  ad_id: string | null;
+  approval: string | null;
+  paused_reason: string | null;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  conversions: number;
+}
+
+export function getGoogleTest(db: Db, id: number, today = indiaToday()): GoogleTest | null {
+  const t = db.prepare('SELECT * FROM google_tests WHERE id = ?').get(id) as TestRow | undefined;
+  if (!t) return null;
+  const settings = JSON.parse(t.settings) as GoogleTestInput & { end_date?: string };
+  const e = orderEconomics(db, today);
+  const since = t.started_at ? indiaToday(new Date(t.started_at)) : settings.start_date;
+  // utm_content={creative} in our Final URL suffix is the ad id.
+  const ordersQ = db.prepare(
+    `SELECT COUNT(*) n, COALESCE(SUM(o.total), 0) revenue FROM orders o
+     WHERE o.attr_channel = 'google_ads' AND ${SOLD} AND o.attr_content = ? AND date(o.placed_at, '+330 minutes') >= ?`,
+  );
+  const ads = (db.prepare('SELECT * FROM google_test_ads WHERE test_id = ? ORDER BY id').all(id) as unknown as AdRow[]).map((a): GoogleTestAd => {
+    const o = a.ad_id ? (ordersQ.get(a.ad_id, since) as { n: number; revenue: number }) : { n: 0, revenue: 0 };
+    return {
+      ...(JSON.parse(a.ad) as GoogleAdInput),
+      id: a.id,
+      ad_id: a.ad_id,
+      approval: a.approval,
+      paused_reason: a.paused_reason,
+      spend: a.spend,
+      impressions: a.impressions,
+      clicks: a.clicks,
+      conversions: a.conversions,
+      store_orders: o.n,
+      store_revenue: o.revenue,
+      verdict: a.ad_id ? judge({ spend: a.spend, store_orders: o.n, add_to_cart: 0, tracked: true, coupon_code: null }, e) : null,
+    };
+  });
+  const { end_date, ...input } = settings;
+  return {
+    ...input,
+    id: t.id,
+    name: t.name,
+    status: t.status,
+    campaign_id: t.campaign_id,
+    ad_group_id: t.ad_group_id,
+    end_date: end_date ?? null,
+    autopilot: !!t.autopilot,
+    created_at: t.created_at,
+    started_at: t.started_at,
+    error: t.error,
+    ads,
+  };
+}
+
+export function listGoogleTests(db: Db): GoogleTest[] {
+  return (db.prepare('SELECT id FROM google_tests ORDER BY id DESC').all() as { id: number }[]).map((r) => getGoogleTest(db, r.id)!);
+}
+
+export function listGoogleActions(db: Db, testId: number): AdAction[] {
+  const rows = db.prepare("SELECT * FROM ad_actions WHERE platform = 'google' AND test_id = ? ORDER BY id DESC").all(testId) as unknown as (Omit<AdAction, 'ok'> & { ok: number })[];
+  return rows.map((r) => ({ ...r, ok: !!r.ok }));
+}
+
+function log(db: Db, a: Omit<AdAction, 'id' | 'at'>) {
+  db.prepare("INSERT INTO ad_actions (platform, test_id, at, by, action, object_id, detail, ok) VALUES ('google', ?, ?, ?, ?, ?, ?, ?)").run(
+    a.test_id,
+    iso(),
+    a.by,
+    a.action,
+    a.object_id,
+    a.detail.slice(0, 500),
+    a.ok ? 1 : 0,
+  );
+}
+
+// ---------- drafts ----------
+
+const clean = (list: string[]) => [...new Map(list.map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).map((x) => [x.toLowerCase(), x])).values()];
+
+export function cleanTest(s: GoogleTestInput): GoogleTestInput {
+  return { ...s, name: s.name.trim(), keywords: clean(s.keywords.map((k) => k.toLowerCase().replace(/^["[]|["\]]$/g, ''))), coupon_code: s.coupon_code?.trim().toLowerCase() || null };
+}
+
+export function cleanAd(a: GoogleAdInput): GoogleAdInput {
+  return {
+    ...a,
+    label: a.label.trim(),
+    headlines: clean(a.headlines),
+    descriptions: clean(a.descriptions),
+    path1: a.path1?.trim().replace(/\s+/g, '-') || null,
+    path2: a.path1?.trim() ? a.path2?.trim().replace(/\s+/g, '-') || null : null,
+    link: a.link?.trim() || null,
+  };
+}
+
+export function checkGoogleTest(s: GoogleTestInput, ads: number) {
+  if (!s.keywords.length) throw new HttpError(400, 'Add at least one keyword: the searches the ads should show on.');
+  if (s.keywords.length > L.maxKeywords) throw new HttpError(400, `At most ${L.maxKeywords} keywords.`);
+  const long = s.keywords.find((k) => k.length > L.keyword || k.split(' ').length > 10);
+  if (long) throw new HttpError(400, `"${long}" is too long for a keyword (${L.keyword} letters, 10 words at most).`);
+  if (!s.locations.length) throw new HttpError(400, 'Pick where the ads show: India or some states.');
+  if ((s.age_min ?? 18) > (s.age_max ?? 65)) throw new HttpError(400, 'The youngest age is above the oldest.');
+  if (excludedAges(s.age_min, s.age_max).length === 6) throw new HttpError(400, 'That age range leaves out every Google age group.');
+  if (s.max_cpc < 1 || s.max_cpc > GOOGLE_MAX_CPC) throw new HttpError(400, `The most per click must be between ₹1 and ₹${GOOGLE_MAX_CPC}.`);
+  if (s.max_cpc > s.daily_budget) throw new HttpError(400, 'The most per click is more than the whole daily budget.');
+  if (ads && s.daily_budget < GOOGLE_MIN_DAILY_PER_AD * ads)
+    throw new HttpError(400, `With ${ads} ads give the test at least ₹${GOOGLE_MIN_DAILY_PER_AD * ads} a day (₹${GOOGLE_MIN_DAILY_PER_AD} for each), or Google can't show each enough to compare.`);
+  if (s.daily_budget > MAX_DAILY_TOTAL) throw new HttpError(400, `This app keeps one test under ₹${MAX_DAILY_TOTAL} a day.`);
+  if (!/^https:\/\//.test(s.link)) throw new HttpError(400, 'The link must start with https://');
+}
+
+export function checkGoogleAd(a: GoogleAdInput) {
+  if (!a.label) throw new HttpError(400, 'Give the ad a short name, so you can tell the ads apart.');
+  if (a.headlines.length < L.minHeadlines || a.headlines.length > L.maxHeadlines) throw new HttpError(400, `Write ${L.minHeadlines} to ${L.maxHeadlines} headlines (different from each other).`);
+  if (a.descriptions.length < L.minDescriptions || a.descriptions.length > L.maxDescriptions)
+    throw new HttpError(400, `Write ${L.minDescriptions} to ${L.maxDescriptions} descriptions (different from each other).`);
+  const h = a.headlines.find((x) => x.length > L.headline);
+  if (h) throw new HttpError(400, `"${h}" is ${h.length} letters: headlines can have ${L.headline} at most.`);
+  const d = a.descriptions.find((x) => x.length > L.description);
+  if (d) throw new HttpError(400, `A description is ${d.length} letters: ${L.description} at most.`);
+  for (const p of [a.path1, a.path2]) if (p && p.length > L.path) throw new HttpError(400, `"${p}" is too long for the link words (${L.path} letters each).`);
+  if (a.link && !/^https:\/\//.test(a.link)) throw new HttpError(400, "The ad's link must start with https://");
+  // Google refuses ads in all capitals or with a lot of !!!.
+  const shout = [...a.headlines, ...a.descriptions].find((x) => /!.*!/.test(x) || (x.replace(/[^A-Za-z]/g, '').length >= 4 && x === x.toUpperCase()));
+  if (shout) throw new HttpError(400, `"${shout}": Google refuses text in capitals or with more than one "!".`);
+}
+
+const draft = (db: Db, id: number) => {
+  const t = getGoogleTest(db, id);
+  if (!t) throw new HttpError(404, 'No such test');
+  if (t.status !== 'draft') throw new HttpError(409, 'This test is already in Google. Make a new test to change it.');
+  return t;
+};
+
+export function createGoogleTest(db: Db, input: GoogleTestInput) {
+  const s = cleanTest(input);
+  checkGoogleTest(s, 0);
+  const r = db.prepare('INSERT INTO google_tests (name, settings, created_at) VALUES (?, ?, ?)').run(s.name, JSON.stringify(s), iso());
+  return getGoogleTest(db, Number(r.lastInsertRowid))!;
+}
+
+export function updateGoogleTest(db: Db, id: number, input: GoogleTestInput) {
+  const t = draft(db, id);
+  const s = cleanTest(input);
+  checkGoogleTest(s, t.ads.length);
+  db.prepare('UPDATE google_tests SET name = ?, settings = ? WHERE id = ?').run(s.name, JSON.stringify(s), id);
+  return getGoogleTest(db, id)!;
+}
+
+export function deleteGoogleTest(db: Db, id: number) {
+  draft(db, id);
+  db.prepare('DELETE FROM google_tests WHERE id = ?').run(id);
+}
+
+export function addGoogleAd(db: Db, testId: number, input: GoogleAdInput) {
+  const t = draft(db, testId);
+  if (t.ads.length >= L.maxAds) throw new HttpError(400, `A test can have ${L.maxAds} ads at most.`);
+  const a = cleanAd(input);
+  checkGoogleAd(a);
+  db.prepare('INSERT INTO google_test_ads (test_id, ad) VALUES (?, ?)').run(testId, JSON.stringify(a));
+  return getGoogleTest(db, testId)!;
+}
+
+export function updateGoogleAd(db: Db, testId: number, adId: number, input: GoogleAdInput) {
+  draft(db, testId);
+  const a = cleanAd(input);
+  checkGoogleAd(a);
+  const r = db.prepare('UPDATE google_test_ads SET ad = ? WHERE id = ? AND test_id = ?').run(JSON.stringify(a), adId, testId);
+  if (!r.changes) throw new HttpError(404, 'No such ad');
+  return getGoogleTest(db, testId)!;
+}
+
+export function removeGoogleAd(db: Db, testId: number, adId: number) {
+  draft(db, testId);
+  db.prepare('DELETE FROM google_test_ads WHERE id = ? AND test_id = ?').run(adId, testId);
+  return getGoogleTest(db, testId)!;
+}
+
+// ---------- places and starting points ----------
+
+/** India's states as Google names them, read once and kept. */
+export async function googleStates(db: Db, search: GoogleSearch): Promise<GooglePlace[]> {
+  try {
+    const kept = JSON.parse(getSetting(db, 'google_states') || '[]') as GooglePlace[];
+    if (kept.length) return [GOOGLE_INDIA, ...kept];
+  } catch {
+    // read again
+  }
+  const rows = await search(
+    "SELECT geo_target_constant.id, geo_target_constant.name FROM geo_target_constant WHERE geo_target_constant.country_code = 'IN' AND geo_target_constant.target_type IN ('State', 'Union Territory') AND geo_target_constant.status = 'ENABLED'",
+  );
+  const states = rows
+    .map((r) => obj(r.geoTargetConstant))
+    .map((g) => ({ id: String(g.id ?? ''), name: String(g.name ?? '') }))
+    .filter((g) => g.id && g.name)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (states.length) setSetting(db, 'google_states', JSON.stringify(states));
+  return [GOOGLE_INDIA, ...states];
+}
+
+/** Keywords from searches that already worked, states where buyers are, phrases for headlines. */
+export function googleTestSuggestions(db: Db): GoogleTestSuggestions {
+  const i = googleInsights(db);
+  const good = i.search_terms.filter((t) => t.action === 'add' || t.action === 'keep');
+  const keywords = clean([...good.map((t) => t.term), ...i.keywords.filter((k) => k.conversions > 0).map((k) => k.text)]).slice(0, 15);
+  let states: GooglePlace[] = [];
+  const who = audienceProfile(db).suggestion;
+  try {
+    const kept = JSON.parse(getSetting(db, 'google_states') || '[]') as GooglePlace[];
+    const want = who?.states ?? [];
+    states = kept.filter((g) => want.some((w) => w.toLowerCase() === g.name.toLowerCase()));
+  } catch {
+    states = [];
+  }
+  return {
+    keywords: keywords.length ? keywords : ['beef jerky', 'buy jerky online', 'meat snacks', 'kerala beef fry snack', 'high protein snacks'],
+    locations: states.length ? states : [GOOGLE_INDIA],
+    // Ages and gender only from real buying signals (Who buys says when they're only clicks).
+    audience: who && who.confidence !== 'thin' ? { age_min: who.age_min, age_max: who.age_max, gender: who.gender, reasons: who.reasons } : null,
+    phrases: good.slice(0, 10).map((t) => t.term),
+  };
+}
+
+// ---------- creating in Google ----------
+
+/** Google renamed some fields between versions: on "Unknown name", fix the operation and try again. */
+function unknownField(err: unknown): string | null {
+  const m = /Unknown name \\?"(\w+)\\?"/.exec(err instanceof Error ? err.message : String(err));
+  return m ? m[1] : null;
+}
+
+export function testOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: GoogleTest, endDate: string) {
+  const c = `customers/${cfg.customerId}`;
+  const budget = `${c}/campaignBudgets/-1`;
+  const campaign = `${c}/campaigns/-2`;
+  const adGroup = `${c}/adGroups/-3`;
+  const ops: Record<string, unknown>[] = [
+    { campaignBudgetOperation: { create: { resourceName: budget, name: `${t.name} – CRM test ${t.id} budget`, amountMicros: micros(t.daily_budget), deliveryMethod: 'STANDARD', explicitlyShared: false } } },
+    {
+      campaignOperation: {
+        create: {
+          resourceName: campaign,
+          name: `${t.name} – CRM test ${t.id}`,
+          status: 'PAUSED',
+          advertisingChannelType: 'SEARCH',
+          campaignBudget: budget,
+          manualCpc: { enhancedCpcEnabled: false },
+          networkSettings: { targetGoogleSearch: true, targetSearchNetwork: false, targetContentNetwork: false, targetPartnerSearchNetwork: false },
+          finalUrlSuffix: GOOGLE_URL_SUFFIX,
+          endDateTime: `${endDate} 23:59:59`,
+          containsEuPoliticalAdvertising: 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING',
+        },
+      },
+    },
+    ...t.locations.map((p) => ({ campaignCriterionOperation: { create: { campaign, location: { geoTargetConstant: `geoTargetConstants/${p.id}` } } } })),
+    { campaignCriterionOperation: { create: { campaign, language: { languageConstant: 'languageConstants/1000' } } } }, // English
+    {
+      adGroupOperation: {
+        create: { resourceName: adGroup, campaign, name: `${t.name} – all ads`, status: 'ENABLED', type: 'SEARCH_STANDARD', cpcBidMicros: micros(t.max_cpc), adRotationMode: 'ROTATE_FOREVER' },
+      },
+    },
+    ...t.keywords.map((text) => ({ adGroupCriterionOperation: { create: { adGroup, status: 'ENABLED', keyword: { text, matchType: 'PHRASE' } } } })),
+    // Who sees it: leave out the age groups outside the range and the other gender (like Meta's audience).
+    ...excludedAges(t.age_min, t.age_max).map((type) => ({ adGroupCriterionOperation: { create: { adGroup, negative: true, ageRange: { type } } } })),
+    ...(t.gender === 'men' || t.gender === 'women'
+      ? [{ adGroupCriterionOperation: { create: { adGroup, negative: true, gender: { type: t.gender === 'men' ? 'FEMALE' : 'MALE' } } } }]
+      : []),
+    ...t.ads.map((a) => ({
+      adGroupAdOperation: {
+        create: {
+          adGroup,
+          status: 'ENABLED',
+          ad: {
+            name: a.label,
+            finalUrls: [a.link ?? t.link],
+            responsiveSearchAd: {
+              headlines: a.headlines.map((text) => ({ text })),
+              descriptions: a.descriptions.map((text) => ({ text })),
+              ...(a.path1 ? { path1: a.path1 } : {}),
+              ...(a.path2 ? { path2: a.path2 } : {}),
+            },
+          },
+        },
+      },
+    })),
+  ];
+  return ops;
+}
+
+export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'customerId'>, mutate: GoogleMutate, id: number, now = new Date()) {
+  const t = draft(db, id);
+  checkGoogleTest(t, t.ads.length);
+  if (t.ads.length < L.minAds) throw new HttpError(400, `Add at least ${L.minAds} ads to compare.`);
+  for (const a of t.ads) checkGoogleAd(a);
+  const start = t.start_date > indiaToday(now) ? t.start_date : indiaToday(now);
+  const endDate = shift(start, t.days - 1);
+  const ops = testOperations(cfg, t, endDate);
+  const camp = obj(obj(ops[1]).campaignOperation).create as Row;
+  const group = obj(ops.find((o) => o.adGroupOperation)!.adGroupOperation).create as Row;
+
+  let results: Row[] | null = null;
+  for (let attempt = 0; attempt < 4 && !results; attempt++) {
+    try {
+      results = await mutate(ops);
+    } catch (err) {
+      const field = unknownField(err);
+      if (field === 'endDateTime') {
+        delete camp.endDateTime;
+        camp.endDate = endDate;
+        continue;
+      }
+      if (field && field in camp) {
+        delete camp[field];
+        continue;
+      }
+      if (field && field in group) {
+        delete group[field];
+        continue;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      db.prepare('UPDATE google_tests SET error = ? WHERE id = ?').run(msg.slice(0, 500), id);
+      log(db, { test_id: id, by: 'owner', action: 'create', object_id: null, detail: `Create "${t.name}" in Google: ${msg}`, ok: false });
+      throw new HttpError(err instanceof GoogleAdsError ? 502 : 500, msg);
+    }
+  }
+  if (!results) throw new HttpError(502, 'Google kept refusing the campaign settings.');
+
+  const campaignId = lastId(results.map((r) => obj(r.campaignResult).resourceName).find(Boolean));
+  const adGroupId = lastId(results.map((r) => obj(r.adGroupResult).resourceName).find(Boolean));
+  const adIds = results.map((r) => obj(r.adGroupAdResult).resourceName).filter(Boolean).map(lastId);
+  transaction(db, () => {
+    db.prepare("UPDATE google_tests SET status = 'created', campaign_id = ?, ad_group_id = ?, error = NULL, settings = ? WHERE id = ?").run(
+      campaignId,
+      adGroupId,
+      JSON.stringify({ ...cleanTest(t), end_date: endDate }),
+      id,
+    );
+    t.ads.forEach((a, i) => db.prepare('UPDATE google_test_ads SET ad_id = ? WHERE id = ?').run(adIds[i] ?? null, a.id));
+  });
+  if (t.coupon_code) setCampaignCoupon(db, campaignId, t.coupon_code, 'google');
+  log(db, {
+    test_id: id,
+    by: 'owner',
+    action: 'create',
+    object_id: campaignId,
+    detail: `Created "${t.name}" in Google, paused: ${t.ads.length} ads, ${t.keywords.length} keywords, ₹${t.daily_budget} a day, up to ₹${t.max_cpc} a click, until ${endDate}`,
+    ok: true,
+  });
+  return getGoogleTest(db, id)!;
+}
+
+// ---------- starting, stopping, pausing ----------
+
+async function setStatus(db: Db, cfg: Pick<GoogleAdsConfig, 'customerId'>, mutate: GoogleMutate, testId: number, what: { campaign: string } | { adGroup: string; ad: string }, status: 'ENABLED' | 'PAUSED', by: AdAction['by'], action: string, detail: string) {
+  const c = `customers/${cfg.customerId}`;
+  const op =
+    'campaign' in what
+      ? { campaignOperation: { update: { resourceName: `${c}/campaigns/${what.campaign}`, status }, updateMask: 'status' } }
+      : { adGroupAdOperation: { update: { resourceName: `${c}/adGroupAds/${what.adGroup}~${what.ad}`, status }, updateMask: 'status' } };
+  const objectId = 'campaign' in what ? what.campaign : what.ad;
+  try {
+    await mutate([op]);
+    log(db, { test_id: testId, by, action, object_id: objectId, detail, ok: true });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    log(db, { test_id: testId, by, action, object_id: objectId, detail: `${detail}: ${msg}`, ok: false });
+    throw new HttpError(502, `Google refused: ${msg}`);
+  }
+}
+
+export async function startGoogleTest(db: Db, cfg: Pick<GoogleAdsConfig, 'customerId'>, mutate: GoogleMutate, id: number, now = new Date()) {
+  const t = getGoogleTest(db, id);
+  if (!t?.campaign_id || (t.status !== 'created' && t.status !== 'stopped')) throw new HttpError(409, 'Create the test in Google first.');
+  if (t.end_date && t.end_date < indiaToday(now)) throw new HttpError(409, "This test's end date has passed. Make a new test.");
+  const live = t.ads.filter((a) => !a.paused_reason).length;
+  if (!live) throw new HttpError(409, 'Every ad is paused. Resume at least one first.');
+  await setStatus(db, cfg, mutate, id, { campaign: t.campaign_id }, 'ENABLED', 'owner', 'start', `Started "${t.name}": ${live} ads sharing ₹${t.daily_budget} a day`);
+  db.prepare("UPDATE google_tests SET status = 'running', started_at = COALESCE(started_at, ?) WHERE id = ?").run(iso(), id);
+  return getGoogleTest(db, id)!;
+}
+
+export async function stopGoogleTest(db: Db, cfg: Pick<GoogleAdsConfig, 'customerId'>, mutate: GoogleMutate, id: number) {
+  const t = getGoogleTest(db, id);
+  if (!t?.campaign_id || t.status !== 'running') throw new HttpError(409, 'This test is not running.');
+  await setStatus(db, cfg, mutate, id, { campaign: t.campaign_id }, 'PAUSED', 'owner', 'stop', `Stopped "${t.name}"`);
+  db.prepare("UPDATE google_tests SET status = 'stopped' WHERE id = ?").run(id);
+  return getGoogleTest(db, id)!;
+}
+
+export async function pauseGoogleAd(db: Db, cfg: Pick<GoogleAdsConfig, 'customerId'>, mutate: GoogleMutate, testId: number, adRowId: number, pause: boolean) {
+  const t = getGoogleTest(db, testId);
+  const a = t?.ads.find((x) => x.id === adRowId);
+  if (!t?.ad_group_id || !a?.ad_id) throw new HttpError(404, 'No such ad in Google');
+  if (pause && t.ads.filter((x) => x.ad_id && !x.paused_reason && x.id !== a.id).length === 0) throw new HttpError(409, 'This is the last ad running. Stop the test instead.');
+  await setStatus(db, cfg, mutate, testId, { adGroup: t.ad_group_id, ad: a.ad_id }, pause ? 'PAUSED' : 'ENABLED', 'owner', pause ? 'pause' : 'resume', `${pause ? 'Paused' : 'Resumed'} "${a.label}"`);
+  db.prepare('UPDATE google_test_ads SET paused_reason = ? WHERE id = ?').run(pause ? 'Paused by you' : null, adRowId);
+  return getGoogleTest(db, testId)!;
+}
+
+export function setGoogleAutopilot(db: Db, id: number, on: boolean) {
+  if (!getGoogleTest(db, id)) throw new HttpError(404, 'No such test');
+  db.prepare('UPDATE google_tests SET autopilot = ? WHERE id = ?').run(on ? 1 : 0, id);
+  log(db, { test_id: id, by: 'owner', action: on ? 'autopilot_on' : 'autopilot_off', object_id: null, detail: on ? 'Test mode on: the app may pause losing ads' : 'Test mode off', ok: true });
+  return getGoogleTest(db, id)!;
+}
+
+// ---------- results and test mode ----------
+
+/** Each test ad's results since its test started, and Google's review of it. */
+export async function syncGoogleTests(db: Db, search: GoogleSearch, now = new Date()) {
+  const today = indiaToday(now);
+  let n = 0;
+  for (const t of listGoogleTests(db).filter((x) => x.campaign_id && /^\d+$/.test(x.campaign_id))) {
+    if (t.status === 'finished' && t.end_date && shift(t.end_date, 14) < today) continue; // late conversions settle within two weeks
+    const since = t.started_at ? indiaToday(new Date(t.started_at)) : t.start_date;
+    const until = t.end_date && t.end_date < today ? t.end_date : today;
+    const rows =
+      since > until
+        ? []
+        : await search(
+            `SELECT ad_group_ad.ad.id, ad_group_ad.policy_summary.approval_status, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM ad_group_ad WHERE campaign.id = ${t.campaign_id} AND segments.date BETWEEN '${since}' AND '${until}'`,
+          );
+    const review = await search(`SELECT ad_group_ad.ad.id, ad_group_ad.policy_summary.approval_status FROM ad_group_ad WHERE campaign.id = ${t.campaign_id}`);
+    const by = new Map<string, { spend: number; impressions: number; clicks: number; conversions: number }>();
+    for (const r of rows) {
+      const id = String(obj(obj(r.adGroupAd).ad).id ?? '');
+      const m = obj(r.metrics);
+      const x = by.get(id) ?? { spend: 0, impressions: 0, clicks: 0, conversions: 0 };
+      x.spend += (Number(m.costMicros) || 0) / 1_000_000;
+      x.impressions += Number(m.impressions) || 0;
+      x.clicks += Number(m.clicks) || 0;
+      x.conversions += Number(m.conversions) || 0;
+      by.set(id, x);
+    }
+    const approval = new Map(review.map((r) => [String(obj(obj(r.adGroupAd).ad).id ?? ''), String(obj(obj(r.adGroupAd).policySummary).approvalStatus ?? '') || null]));
+    transaction(db, () => {
+      for (const a of t.ads) {
+        if (!a.ad_id) continue;
+        const x = by.get(a.ad_id) ?? { spend: 0, impressions: 0, clicks: 0, conversions: 0 };
+        db.prepare('UPDATE google_test_ads SET spend = ?, impressions = ?, clicks = ?, conversions = ?, approval = ? WHERE id = ?').run(
+          x.spend,
+          x.impressions,
+          x.clicks,
+          x.conversions,
+          approval.get(a.ad_id) ?? a.approval,
+          a.id,
+        );
+        n++;
+      }
+    });
+  }
+  return n;
+}
+
+export const GOOGLE_AUTOPILOT_GRACE_DAYS = 3;
+
+/**
+ * After each sync: pauses tests past their end date (always: that only stops spending), and in tests
+ * with test mode on, pauses ads judged Drop after the first 3 days, never the last one running.
+ */
+export async function runGoogleAutopilot(db: Db, cfg: Pick<GoogleAdsConfig, 'customerId'>, mutate: GoogleMutate, now = new Date()) {
+  const today = indiaToday(now);
+  const paused: string[] = [];
+  for (const t of listGoogleTests(db).filter((x) => x.status === 'running')) {
+    if (t.end_date && t.end_date < today) {
+      try {
+        await setStatus(db, cfg, mutate, t.id, { campaign: t.campaign_id! }, 'PAUSED', 'autopilot', 'finish', `"${t.name}" reached its end date: paused`);
+        db.prepare("UPDATE google_tests SET status = 'finished' WHERE id = ?").run(t.id);
+      } catch {
+        // Logged; try again after the next sync.
+      }
+      continue;
+    }
+    if (!t.autopilot || !t.started_at || !t.ad_group_id) continue;
+    if (shift(indiaToday(new Date(t.started_at)), GOOGLE_AUTOPILOT_GRACE_DAYS) > today) continue;
+    let running = t.ads.filter((a) => a.ad_id && !a.paused_reason);
+    for (const a of running) {
+      if (a.verdict?.verdict !== 'drop' || running.length <= 1) continue;
+      try {
+        await setStatus(db, cfg, mutate, t.id, { adGroup: t.ad_group_id, ad: a.ad_id! }, 'PAUSED', 'autopilot', 'pause', `Paused "${a.label}": ${a.verdict.reason}`);
+        db.prepare('UPDATE google_test_ads SET paused_reason = ? WHERE id = ?').run(`Paused by test mode: ${a.verdict.reason}`, a.id);
+        paused.push(a.label);
+        running = running.filter((x) => x.id !== a.id);
+      } catch {
+        // Logged; try again after the next sync.
+      }
+    }
+  }
+  return paused;
+}

@@ -1,3 +1,4 @@
+import type { GoogleAdInput, GooglePlace, GoogleTest, GoogleTestInput, GoogleTestSuggestions } from '../shared/google-tests.ts';
 import type { GoogleInsights } from '../shared/google-insights.ts';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
@@ -994,6 +995,15 @@ export const useSendTestAdReport = () =>
 
 export const useAudiences = () => useQuery({ queryKey: ['meta-audiences'], queryFn: () => request<AudienceStatus[]>('/marketing/audiences') });
 
+export const useGoogleAudiences = () => useQuery({ queryKey: ['google-audiences'], queryFn: () => request<AudienceStatus[]>('/marketing/google/audiences') });
+export function useSendGoogleAudience() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: AudienceKey) => request<AudienceStatus[]>(`/marketing/google/audiences/${key}/send`, { method: 'POST' }),
+    onSuccess: (s) => qc.setQueryData(['google-audiences'], s),
+  });
+}
+
 export function useSendAudience() {
   const qc = useQueryClient();
   return useMutation({
@@ -1064,6 +1074,57 @@ export function useDeleteAdTest() {
   return useMutation({
     mutationFn: (id: number) => request<{ ok: true }>(`/marketing/tests/${id}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['ad-tests'] }),
+  });
+}
+
+// ---------- Google creative tests ----------
+
+type GoogleTestWithActions = GoogleTest & { actions: AdAction[] };
+const gTestKey = (id: number) => ['google-test', id];
+
+export const useGoogleTests = () => useQuery({ queryKey: ['google-tests'], queryFn: () => request<GoogleTest[]>('/marketing/google/tests') });
+export const useGoogleTest = (id: number) => useQuery({ queryKey: gTestKey(id), queryFn: () => request<GoogleTestWithActions>(`/marketing/google/tests/${id}`), enabled: id > 0 });
+export const useGoogleTestSuggestions = () => useQuery({ queryKey: ['google-test-suggestions'], queryFn: () => request<GoogleTestSuggestions>('/marketing/google/tests/suggestions') });
+export const useGooglePlaces = () => useQuery({ queryKey: ['google-places'], queryFn: () => request<GooglePlace[]>('/marketing/google/places'), staleTime: 60 * 60_000, retry: false });
+
+function useGoogleTestMutation<V>(fn: (v: V) => Promise<GoogleTest>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (t) => {
+      qc.invalidateQueries({ queryKey: ['google-tests'] });
+      qc.invalidateQueries({ queryKey: gTestKey(t.id) });
+    },
+  });
+}
+const gt = (id: number) => `/marketing/google/tests/${id}`;
+export const useCreateGoogleTest = () => useGoogleTestMutation((s: GoogleTestInput) => request<GoogleTest>('/marketing/google/tests', { method: 'POST', body: JSON.stringify(s) }));
+export const useUpdateGoogleTest = (id: number) => useGoogleTestMutation((s: GoogleTestInput) => request<GoogleTest>(gt(id), { method: 'PUT', body: JSON.stringify(s) }));
+export const useAddGoogleAd = (id: number) => useGoogleTestMutation((a: GoogleAdInput) => request<GoogleTest>(`${gt(id)}/ads`, { method: 'POST', body: JSON.stringify(a) }));
+export const useUpdateGoogleAd = (id: number) =>
+  useGoogleTestMutation(({ ad, input }: { ad: number; input: GoogleAdInput }) => request<GoogleTest>(`${gt(id)}/ads/${ad}`, { method: 'PUT', body: JSON.stringify(input) }));
+export const useRemoveGoogleAd = (id: number) => useGoogleTestMutation((ad: number) => request<GoogleTest>(`${gt(id)}/ads/${ad}`, { method: 'DELETE' }));
+export const useGoogleTestAction = (id: number) => useGoogleTestMutation((action: 'create' | 'start' | 'stop') => request<GoogleTest>(`${gt(id)}/${action}`, { method: 'POST' }));
+export const usePauseGoogleAd = (id: number) =>
+  useGoogleTestMutation(({ ad, pause }: { ad: number; pause: boolean }) => request<GoogleTest>(`${gt(id)}/ads/${ad}/pause`, { method: 'POST', body: JSON.stringify({ pause }) }));
+export const useSetGoogleAutopilot = (id: number) => useGoogleTestMutation((on: boolean) => request<GoogleTest>(`${gt(id)}/autopilot`, { method: 'PUT', body: JSON.stringify({ on }) }));
+/** Claude writes search ads into a draft Google test. */
+export function useGoogleAdIdeas(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { count: number; brief: string }) =>
+      request<{ summary: string; test: GoogleTest; notes: string[] }>('/content/google-ad-ideas', { method: 'POST', body: JSON.stringify({ test_id: id, ...v }) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['google-tests'] });
+      qc.invalidateQueries({ queryKey: gTestKey(id) });
+    },
+  });
+}
+export function useDeleteGoogleTest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => request<{ ok: true }>(gt(id), { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['google-tests'] }),
   });
 }
 

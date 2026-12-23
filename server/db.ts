@@ -544,6 +544,8 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_ADS);
   const adCols = new Set((db.prepare('PRAGMA table_info(ad_objects)').all() as { name: string }[]).map((c) => c.name));
   if (!adCols.has('url_tags')) db.exec('ALTER TABLE ad_objects ADD COLUMN url_tags TEXT');
+  const actionCols = new Set((db.prepare('PRAGMA table_info(ad_actions)').all() as { name: string }[]).map((c) => c.name));
+  if (!actionCols.has('platform')) db.exec("ALTER TABLE ad_actions ADD COLUMN platform TEXT NOT NULL DEFAULT 'meta'");
   db.exec(SCHEMA_ACC);
   db.exec(SCHEMA_ACC_BANK);
   db.exec(SCHEMA_ACC_RULES);
@@ -675,6 +677,34 @@ CREATE TABLE IF NOT EXISTS ad_test_variants (
   paused_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ad_test_variants_test ON ad_test_variants(test_id);
+
+-- Creative tests in Google (see shared/google-tests.ts): one Search campaign, one ad per variant.
+CREATE TABLE IF NOT EXISTS google_tests (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL,
+  settings     TEXT NOT NULL,              -- JSON GoogleTestInput (+ end_date once created)
+  status       TEXT NOT NULL DEFAULT 'draft',
+  campaign_id  TEXT,
+  ad_group_id  TEXT,
+  autopilot    INTEGER NOT NULL DEFAULT 0,
+  error        TEXT,
+  created_at   TEXT NOT NULL,
+  started_at   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS google_test_ads (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  test_id       INTEGER NOT NULL REFERENCES google_tests(id) ON DELETE CASCADE,
+  ad            TEXT NOT NULL,             -- JSON GoogleAdInput
+  ad_id         TEXT,
+  approval      TEXT,                      -- Google's review of the ad
+  paused_reason TEXT,
+  spend         REAL NOT NULL DEFAULT 0,   -- since the test started, from the last sync
+  impressions   INTEGER NOT NULL DEFAULT 0,
+  clicks        INTEGER NOT NULL DEFAULT 0,
+  conversions   REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_google_test_ads_test ON google_test_ads(test_id);
 
 -- Every change the app makes in an ad account, by the owner or by test mode.
 CREATE TABLE IF NOT EXISTS ad_actions (

@@ -1,7 +1,8 @@
 // Ads page, Google tab: the setup check, what to do next, what people searched (block or add),
 // keywords and their quality, searches lost to budget or rank, and who clicks and buys.
 import { useState } from 'react';
-import { CheckCircle2, Search, Target, TriangleAlert } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CheckCircle2, FlaskConical, Search, Target, TriangleAlert } from 'lucide-react';
 import {
   GOOGLE_SPLIT_LABELS,
   SEARCH_TERM_ACTION_LABELS,
@@ -77,7 +78,7 @@ function SearchTerms({ i }: { i: GoogleInsights }) {
     <div className="card">
       <div className="card-header">
         <h2><Search aria-hidden style={{ width: 18, height: 18 }} /> What people searched</h2>
-        <span className="subtle hide-sm">Last 90 days, by spend</span>
+        <Link className="btn btn-sm" to="/marketing/google-tests?new=1"><FlaskConical aria-hidden /> Test new ads on these searches</Link>
       </div>
       {i.negatives.length > 0 && (
         <div className="card-body">

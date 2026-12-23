@@ -42,7 +42,7 @@ import { nudgeWhatsAppBot } from './chatbot.ts';
 import { marketingRouter } from './marketing-routes.ts';
 import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet, MetaPost } from './meta-ads.ts';
-import type { GoogleSearch } from './google-ads.ts';
+import type { GoogleMutate, GooglePost, GoogleSearch } from './google-ads.ts';
 import type { AnalysisCaller } from './marketing-analysis.ts';
 import { contentRouter } from './content-routes.ts';
 import { runnerRouter } from './content-video-routes.ts';
@@ -184,6 +184,9 @@ export interface AppOptions {
   metaPost?: MetaPost;
   /** Test hook: Google Ads queries. */
   googleSearch?: GoogleSearch;
+  /** Test hook: Google Ads changes. */
+  googleMutate?: GoogleMutate;
+  googlePost?: GooglePost;
   adsReportSender?: Sender | null;
   /** Test hooks for the content studio: Meta Graph client, Claude, the store fetch and the public address. */
   contentGraph?: Graph | null;
@@ -452,7 +455,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
       publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     },
   }));
-  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, googleSearch: opts.googleSearch, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
+  api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, googleSearch: opts.googleSearch, googleMutate: opts.googleMutate, googlePost: opts.googlePost, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');
