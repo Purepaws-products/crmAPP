@@ -30,6 +30,7 @@ import { getConnection, pageToken, type Graph } from './content-publish.ts';
 import { contactText, PERSON_QUESTION, storeFacts, todayLine } from './wa-assistant.ts';
 import { waSettings } from './whatsapp.ts';
 import { claudeProblem } from './claude-errors.ts';
+import { botReply, renderMeta } from './chatbot.ts';
 import {
   SOCIAL_CHANNELS,
   SOCIAL_CHANNEL_LABELS,
@@ -37,6 +38,7 @@ import {
   SOCIAL_REPLY_HOURS,
   type SocialChannel,
   type SocialChat,
+  type SocialConnectStep,
   type SocialKind,
   type SocialMessage,
   type SocialRun,
@@ -70,7 +72,8 @@ const flag = (db: Db, key: string, dflt: boolean) => {
 export function socialSettings(db: Db): SocialSettings {
   return {
     welcome_on: flag(db, 'social_welcome_on', true),
-    ai_on: flag(db, 'social_ai_on', true),
+    bot_on: flag(db, 'social_bot_on', true),
+    ai_on: flag(db, 'social_ai_on', false),
     instagram_on: flag(db, 'social_instagram_on', true),
     facebook_on: flag(db, 'social_facebook_on', true),
     shop_url: getSetting(db, 'social_shop_url') ?? process.env.WOO_URL?.trim().replace(/\/+$/, '') ?? '',
@@ -79,7 +82,7 @@ export function socialSettings(db: Db): SocialSettings {
 }
 
 export function saveSocialSettings(db: Db, s: Partial<SocialSettings>) {
-  for (const k of ['welcome_on', 'ai_on', 'instagram_on', 'facebook_on'] as const) if (s[k] != null) setSetting(db, `social_${k}`, s[k] ? '1' : '0');
+  for (const k of ['welcome_on', 'bot_on', 'ai_on', 'instagram_on', 'facebook_on'] as const) if (s[k] != null) setSetting(db, `social_${k}`, s[k] ? '1' : '0');
   if (s.shop_url != null) {
     const url = s.shop_url.trim();
     if (url && !/^https:\/\/[^\s]+$/i.test(url)) throw new HttpError(400, 'The shop link must start with https://');
@@ -175,10 +178,12 @@ export function handleSocialWebhook(db: Db, body: any, now = new Date()) {
       let attachment: string | null = null;
       let url: string | null = null;
       let mid: string | null = null;
+      let payload: string | null = null; // the quick reply or button tapped
       if (msg) {
         if (msg.is_deleted) continue;
         mid = msg.mid ? String(msg.mid) : null;
         text = typeof msg.text === 'string' ? msg.text : null;
+        payload = msg.quick_reply?.payload ? String(msg.quick_reply.payload) : null;
         const a = msg.attachments?.[0];
         if (a) {
           attachment = String(a.type ?? 'file');
@@ -189,14 +194,15 @@ export function handleSocialWebhook(db: Db, body: any, now = new Date()) {
       } else if (ev.postback) {
         mid = ev.postback.mid ? String(ev.postback.mid) : `pb:${userId}:${ev.timestamp}`;
         text = String(ev.postback.title ?? ev.postback.payload ?? '');
+        payload = ev.postback.payload ? String(ev.postback.payload) : null;
       } else continue; // reads, reactions, deliveries
       if (!mid || (!text && !attachment)) continue;
       ensureUser(db, channel, userId, now);
       const r = db
         .prepare(
-          `INSERT OR IGNORE INTO social_messages (channel, user_id, direction, kind, mid, text, attachment, attachment_url, status, created_at) VALUES (?, ?, 'in', 'customer', ?, ?, ?, ?, 'received', ?)`,
+          `INSERT OR IGNORE INTO social_messages (channel, user_id, direction, kind, mid, text, attachment, attachment_url, payload, status, created_at) VALUES (?, ?, 'in', 'customer', ?, ?, ?, ?, ?, 'received', ?)`,
         )
-        .run(channel, userId, mid, text, attachment, url, at);
+        .run(channel, userId, mid, text, attachment, url, payload, at);
       saved += Number(r.changes);
     }
   }
@@ -249,17 +255,17 @@ export function socialWebhook(db: Db, secret: string, secretForSignature = appSe
 
 // ---------- sending ----------
 
-/** Sends a text to someone on Instagram or Messenger; returns Meta's message id. */
-export type SocialSender = (channel: SocialChannel, userId: string, text: string) => Promise<string>;
+/** Sends a message (Meta's message object: text, quick replies, a template) on Instagram or Messenger; returns its id. */
+export type SocialSender = (channel: SocialChannel, userId: string, message: Record<string, unknown>) => Promise<string>;
 
 export function graphSender(db: Db, graph: Graph): SocialSender {
-  return async (_channel, userId, text) => {
+  return async (_channel, userId, message) => {
     const pageId = getConnection(db).page_id;
     if (!pageId) throw new HttpError(400, 'Connect the Facebook page in Content → settings first.');
     try {
       const token = await pageToken(graph, pageId);
       // Instagram messages go through the linked page too.
-      const r = await graph('POST', `${pageId}/messages`, { recipient: { id: userId }, messaging_type: 'RESPONSE', message: { text } }, token);
+      const r = await graph('POST', `${pageId}/messages`, { recipient: { id: userId }, messaging_type: 'RESPONSE', message }, token);
       return String(r?.message_id ?? '');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -268,28 +274,29 @@ export function graphSender(db: Db, graph: Graph): SocialSender {
   };
 }
 
-function queue(db: Db, channel: SocialChannel, userId: string, kind: SocialKind, text: string, now: Date) {
+export function queue(db: Db, channel: SocialChannel, userId: string, kind: SocialKind, text: string, now: Date, body?: Record<string, unknown>) {
   return Number(
     db
-      .prepare(`INSERT INTO social_messages (channel, user_id, direction, kind, text, status, created_at) VALUES (?, ?, 'out', ?, ?, 'queued', ?)`)
-      .run(channel, userId, kind, text.slice(0, SOCIAL_MAX_TEXT[channel]), iso(now)).lastInsertRowid,
+      .prepare(`INSERT INTO social_messages (channel, user_id, direction, kind, text, body, status, created_at) VALUES (?, ?, 'out', ?, ?, ?, 'queued', ?)`)
+      .run(channel, userId, kind, text.slice(0, SOCIAL_MAX_TEXT[channel]), body ? JSON.stringify(body) : null, iso(now)).lastInsertRowid,
   );
 }
 
 /** Sends everything queued, oldest first. A failure is kept on the message for the inbox. */
 export async function sendQueued(db: Db, send: SocialSender) {
-  const rows = db.prepare("SELECT id, channel, user_id, text FROM social_messages WHERE status = 'queued' ORDER BY id LIMIT 30").all() as {
+  const rows = db.prepare("SELECT id, channel, user_id, text, body FROM social_messages WHERE status = 'queued' ORDER BY id LIMIT 30").all() as {
     id: number;
     channel: SocialChannel;
     user_id: string;
     text: string;
+    body: string | null;
   }[];
   let sent = 0;
   for (const m of rows) {
     // Claimed first, so two runs never send the same message.
     if (!Number(db.prepare("UPDATE social_messages SET status = 'sending' WHERE id = ? AND status = 'queued'").run(m.id).changes)) continue;
     try {
-      const mid = await send(m.channel, m.user_id, m.text);
+      const mid = await send(m.channel, m.user_id, m.body ? (JSON.parse(m.body) as Record<string, unknown>) : { text: m.text });
       // An echo may already have set the id.
       db.prepare("UPDATE social_messages SET status = 'sent', mid = COALESCE(mid, ?), error = NULL WHERE id = ?").run(mid || null, m.id);
       sent++;
@@ -498,7 +505,11 @@ export async function runSocial(db: Db, deps: SocialDeps, now = new Date()) {
       }
     }
 
-    if (s.welcome_on && s.shop_url)
+    // The chat menu answers first (its own welcome includes the shop link).
+    if (s.bot_on) answered += runSocialBot(db, deps, s.ai_on, now);
+    if (answered) await sendQueued(db, deps.send);
+
+    if (s.welcome_on && s.shop_url && !s.bot_on)
       for (const w of dueWelcome(db, now)) {
         if (!channelOn(db, w.channel)) continue;
         queue(db, w.channel, w.user_id, 'welcome', welcomeText(db, w.channel, w.name), now);
@@ -705,6 +716,10 @@ export function socialStatus(db: Db, opts: { secret: string; publicUrl: string |
     webhook_url: opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, '')}/hooks/social/${socialWebhookToken(opts.secret)}` : null,
     last_webhook_at: getSetting(db, 'social_last_webhook_at') || null,
     connected_at: getSetting(db, 'social_connected_at') || null,
+    connect: (() => {
+      const raw = getSetting(db, 'social_connect_steps');
+      return raw ? (JSON.parse(raw) as { at: string; steps: SocialConnectStep[] }) : null;
+    })(),
     settings: socialSettings(db),
     contact: { phone: c.contact_phone, email: c.contact_email },
     counts: {
@@ -730,24 +745,131 @@ export function socialStatus(db: Db, opts: { secret: string; publicUrl: string |
  * Points the Meta app's page and Instagram webhooks here (Meta checks the address with a GET first)
  * and subscribes the app to the page's messages.
  */
-export async function connectSocial(db: Db, graph: Graph, webhookUrl: string, secret: string) {
+export async function connectSocial(
+  db: Db,
+  graph: Graph,
+  webhookUrl: string,
+  secret: string,
+  opts: { base?: string; fetchImpl?: typeof fetch } = {},
+): Promise<SocialConnectStep[]> {
   const id = appId();
   const sec = appSecret();
   if (!id || !sec) throw new HttpError(400, 'Set META_APP_ID and META_APP_SECRET (or the WHATSAPP_ ones) on the server first.');
   const conn = getConnection(db);
   if (!conn.page_id) throw new HttpError(400, 'Choose the Facebook page in Content → settings first.');
+  const base = opts.base ?? `https://graph.facebook.com/${process.env.META_GRAPH_VERSION?.trim() || 'v23.0'}`;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  // Like the WhatsApp registration: the token goes in the address and the fields as a form, and
+  // Meta's own reason is kept when it says no.
+  const post = async (path: string, token: string, fields: Record<string, string>) => {
+    const res = await fetchImpl(`${base}/${path}?access_token=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields).toString(),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const body = (await res.json().catch(() => null)) as any;
+    if (!res.ok || body?.error || body?.success === false) {
+      const e = body?.error ?? {};
+      throw Object.assign(new Error(e.error_user_msg || e.message || `Meta answered ${res.status}`), { code: e.code, subcode: e.error_subcode });
+    }
+  };
   const appToken = `${id}|${sec}`;
   const verify = socialWebhookToken(secret);
-  await graph('POST', `${id}/subscriptions`, { object: 'page', callback_url: webhookUrl, verify_token: verify, fields: 'messages,messaging_postbacks,message_echoes' }, appToken);
-  if (conn.instagram_id) await graph('POST', `${id}/subscriptions`, { object: 'instagram', callback_url: webhookUrl, verify_token: verify, fields: 'messages,messaging_postbacks' }, appToken);
-  const token = await pageToken(graph, conn.page_id);
-  try {
-    await graph('POST', `${conn.page_id}/subscribed_apps`, { subscribed_fields: 'messages,messaging_postbacks,message_echoes' }, token);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new HttpError(502, `The webhook is set, but Meta wouldn't link the page to the app. The token needs pages_messaging and pages_manage_metadata. (${msg.replace(/^.*?\(/, '').replace(/\)$/, '')})`);
-  }
-  setSetting(db, 'social_connected_at', iso());
+  const steps: SocialConnectStep[] = [];
+  const step = async (key: SocialConnectStep['key'], run: () => Promise<void>) => {
+    try {
+      await run();
+      steps.push({ key, ok: true, error: null, hint: null });
+    } catch (err) {
+      const e = err as Error & { code?: number };
+      steps.push({ key, ok: false, error: `${e.message}${e.code ? ` (code ${e.code})` : ''}`, hint: connectHint(key, e.message, e.code) });
+    }
+  };
+  await step('page_webhook', () =>
+    post(`${id}/subscriptions`, appToken, { object: 'page', callback_url: webhookUrl, verify_token: verify, fields: 'messages,messaging_postbacks,message_echoes', include_values: 'true' }),
+  );
+  if (conn.instagram_id)
+    await step('instagram_webhook', () =>
+      post(`${id}/subscriptions`, appToken, { object: 'instagram', callback_url: webhookUrl, verify_token: verify, fields: 'messages,messaging_postbacks', include_values: 'true' }),
+    );
+  await step('page_link', async () => post(`${conn.page_id}/subscribed_apps`, await pageToken(graph, conn.page_id!), { subscribed_fields: 'messages,messaging_postbacks,message_echoes' }));
+  setSetting(db, 'social_connect_steps', JSON.stringify({ at: iso(), steps }));
+  if (steps.filter((s) => s.key !== 'instagram_webhook').every((s) => s.ok)) setSetting(db, 'social_connected_at', iso());
+  return steps;
+}
+
+/** What to do about a step Meta refused, in plain words. */
+function connectHint(key: SocialConnectStep['key'], msg: string, code?: number): string {
+  const m = msg.toLowerCase();
+  if (m.includes('callback') || m.includes('verif') || code === 2200)
+    return "Meta couldn't reach the CRM's webhook address. Check that PUBLIC_URL is the site's https address, then try again.";
+  if (key === 'instagram_webhook')
+    return 'In developers.facebook.com → the CRM app → Add product, add "Instagram" (Instagram API with Facebook login), then press Connect again. Facebook messages work without it.';
+  if (key === 'page_webhook')
+    return 'In developers.facebook.com → the CRM app → Add product, add "Messenger", then press Connect again.';
+  if (code === 190) return 'Meta rejected the token (expired or revoked). Make a new System User token and update META_SOCIAL_TOKEN.';
+  if (code === 10 || code === 200 || (code != null && code >= 200 && code < 300) || m.includes('permission'))
+    return 'The System User token needs pages_messaging, pages_manage_metadata and instagram_manage_messages, and the Facebook page must be assigned to that System User with full control. Make a new token with these, update META_SOCIAL_TOKEN on the server, then press Connect again.';
+  return 'Meta refused this step; the message above says why.';
 }
 
 export const isChannel = (c: unknown): c is SocialChannel => SOCIAL_CHANNELS.includes(c as SocialChannel);
+
+// ---------- the chat menu ----------
+
+const markHandled = (db: Db, channel: string, user: string, id: number, now: Date) =>
+  db
+    .prepare(
+      'INSERT INTO bot_sessions (channel, user_key, last_in, started_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(channel, user_key) DO UPDATE SET last_in = MAX(last_in, excluded.last_in)',
+    )
+    .run(channel, user, id, iso(now), iso(now));
+
+/** Answers new Instagram and Messenger messages with the chat menu. Returns how many it answered. */
+function runSocialBot(db: Db, deps: SocialDeps, aiOn: boolean, now: Date) {
+  const rows = db
+    .prepare(
+      `SELECT i.id, i.channel, i.user_id, i.text, i.attachment, i.payload, u.name FROM social_messages i
+       JOIN social_users u ON u.channel = i.channel AND u.user_id = i.user_id
+       WHERE i.direction = 'in' AND i.created_at >= ?
+         AND i.id > COALESCE((SELECT last_in FROM bot_sessions b WHERE b.channel = i.channel AND b.user_key = i.user_id), 0)
+       ORDER BY i.id LIMIT 50`,
+    )
+    .all(iso(new Date(now.getTime() - LOOKBACK_MS))) as {
+    id: number;
+    channel: SocialChannel;
+    user_id: string;
+    text: string | null;
+    attachment: string | null;
+    payload: string | null;
+    name: string | null;
+  }[];
+  let answered = 0;
+  const noAnswer = (r: (typeof rows)[number], outcome: string, reason: string | null = null, reply: string | null = null) =>
+    db
+      .prepare('INSERT OR IGNORE INTO social_ai_runs (channel, user_id, inbound_id, outcome, reply, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(r.channel, r.user_id, r.id, outcome, reply, reason, iso(now));
+  for (const r of rows) {
+    if (!channelOn(db, r.channel)) {
+      markHandled(db, r.channel, r.user_id, r.id, now);
+      continue;
+    }
+    const teamActive = !!db
+      .prepare("SELECT 1 FROM social_messages WHERE channel = ? AND user_id = ? AND kind = 'team' AND created_at >= ?")
+      .get(r.channel, r.user_id, iso(new Date(now.getTime() - TEAM_QUIET_MS)));
+    const media = !!r.attachment && !['story_mention', 'share', 'ig_reel', 'reel'].includes(r.attachment);
+    const res = botReply(
+      db,
+      { channel: r.channel, sessionChannel: r.channel, user: r.user_id, phone: null, name: r.name || null, catalog: false, claude: aiOn && !!deps.caller, teamActive },
+      { text: r.text, payload: r.payload, media },
+      now,
+      r.id,
+    );
+    if (res.to_claude) continue; // the assistant answers it
+    for (const m of res.messages) for (const part of renderMeta(r.channel, m)) queue(db, r.channel, r.user_id, 'bot', part.text, now, part.body);
+    if (res.handoff) noAnswer(r, 'handoff', res.handoff, res.messages.map((m) => m.text).join('\n\n'));
+    else if (res.silent) noAnswer(r, 'none');
+    if (!res.silent) answered++;
+  }
+  return answered;
+}

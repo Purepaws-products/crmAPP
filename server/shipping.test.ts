@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { openDb, type Db } from './db.ts';
+import { openDb, setSetting, type Db } from './db.ts';
 import { createApp } from './app.ts';
 import { adjustStock, ensureCatalogue, getItemBySku } from './inventory.ts';
 import { autoDeliver, createOfflineOrder, getOrder, shipOrder, updateTracking, webhookToken } from './orders.ts';
@@ -281,6 +281,7 @@ describe('WhatsApp tracking replies', () => {
 
   test('answers "where is my order" with the status, AWB and link, at most every 6 hours', () => {
     const db = setup();
+    setSetting(db, 'wa_auto_menu_bot', '0'); // the old reply; the chat menu answers this when it is on
     const o = newOrder(db, { phone: '9847055555' });
     shipOrder(db, o.id, { source: 'app', courier: 'other', courier_name: 'DTDC', awb: 'D99887766' });
 

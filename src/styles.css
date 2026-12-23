@@ -946,6 +946,10 @@ table.batch-lines .select { min-width: 180px; }
 .wa-try-bubble { white-space: pre-wrap; padding: 8px 10px; border: 1px solid var(--line, #ddd); border-radius: 8px; background: var(--paper, #fff); }
 .wa-needs { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--red); border-radius: 4px; color: var(--red); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .social-badge { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted, inherit); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.social-steps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.social-steps .wa-error { color: var(--red); }
+.social-ok { color: #2e7d32; font-weight: 700; }
+.social-bad { color: var(--red); font-weight: 700; }
 .wa-notes { display: flex; flex-direction: column; align-items: stretch; max-width: 640px; }
 .wa-notes textarea { width: 100%; resize: vertical; font: inherit; }
 .wa-unread { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 8px; border-radius: 10px; background: var(--red); color: #fff; font-size: 11px; font-weight: 600; }
@@ -1322,3 +1326,22 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .quarter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
 .quarter-bar .select { width: auto; min-width: 220px; }
 .quarter-bar .btn { padding: 0 8px; }
+.bot-card { display: grid; gap: 16px; }
+.bot-hours, .bot-faqs { display: grid; gap: 6px; }
+.bot-days { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.bot-day, .bot-check { display: inline-flex; align-items: center; gap: 6px; }
+.input-time { width: 120px; }
+.bot-faq { display: grid; grid-template-columns: 200px minmax(0, 1fr) 220px auto; gap: 8px; align-items: start; }
+.bot-faq textarea { resize: vertical; font: inherit; }
+.bot-save { display: flex; gap: 8px; }
+.bot-chat { display: flex; flex-direction: column; gap: 8px; max-height: 480px; overflow-y: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.bot-chat .wa-bubble { max-width: 85%; }
+.bot-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.bot-link { display: inline-block; margin-top: 6px; font-weight: 600; color: inherit; }
+.bot-note { font-size: 12px; text-align: center; }
+@media (max-width: 760px) { .bot-faq { grid-template-columns: 1fr auto; } .bot-faq textarea, .bot-faq input:last-of-type { grid-column: 1 / -1; } }
+
+/* Ads page, Google tab: setup check */
+.check-list { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }
+.check-list li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: start; }
+.check-list svg { width: 18px; height: 18px; stroke-width: 1.75; margin-top: 1px; }

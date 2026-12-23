@@ -13,6 +13,8 @@ export const SOCIAL_MAX_TEXT: Record<SocialChannel, number> = { instagram: 1000,
 export interface SocialSettings {
   /** Send the shop link as the first message to someone new. */
   welcome_on: boolean;
+  /** The chat menu answers with buttons (without Claude). */
+  bot_on: boolean;
   /** Claude answers questions after the welcome. */
   ai_on: boolean;
   instagram_on: boolean;
@@ -48,6 +50,8 @@ export interface SocialStatus {
   webhook_url: string | null;
   last_webhook_at: string | null;
   connected_at: string | null;
+  /** The last press of Connect: each step Meta was asked to do, and why it refused. */
+  connect: { at: string; steps: SocialConnectStep[] } | null;
   settings: SocialSettings;
   contact: { phone: string; email: string };
   counts: { unread: number; needs_team: number; failed_24h: number };
@@ -65,10 +69,11 @@ export interface SocialChat {
   needs_team: string | null;
 }
 
-export type SocialKind = 'customer' | 'welcome' | 'ai' | 'contact' | 'team';
+export type SocialKind = 'customer' | 'welcome' | 'bot' | 'ai' | 'contact' | 'team';
 export const SOCIAL_KIND_LABELS: Record<SocialKind, string | null> = {
   customer: null,
   welcome: 'Shop link',
+  bot: 'Chat menu',
   ai: 'Assistant',
   contact: 'Contact details',
   team: 'Team',
@@ -100,4 +105,11 @@ export interface SocialTry {
   reply: string;
   action: 'reply' | 'handoff' | 'contact' | 'none';
   handoff_reason: string | null;
+}
+
+export interface SocialConnectStep {
+  key: 'page_webhook' | 'instagram_webhook' | 'page_link';
+  ok: boolean;
+  error: string | null;
+  hint: string | null;
 }

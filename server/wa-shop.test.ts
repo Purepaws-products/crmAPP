@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb, type Db } from './db.ts';
+import { openDb, setSetting, type Db } from './db.ts';
 import { ensureCatalogue } from './inventory.ts';
 import { getOrderRow, insertOrder } from './orders.ts';
 import { getThread, handleWebhook } from './whatsapp.ts';
@@ -313,6 +313,7 @@ describe('WhatsApp shop: cart to paid order', () => {
 
   test('"menu" gets the catalog; a tracking question does not', async () => {
     const db = await shop();
+    setSetting(db, 'wa_auto_menu_bot', '0'); // the old auto-catalog; the chat menu sends it when it is on
     const text = (body: string) => ({ from: PHONE, id: `wamid.t${mid++}`, timestamp: String(NOW.getTime() / 1000), type: 'text', text: { body } });
     deliver(db, hook([text('Where is my order?')]));
     assert.equal(sent(db, 'shop_catalog').length, 0);

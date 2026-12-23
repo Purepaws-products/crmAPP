@@ -6,6 +6,7 @@ import type { Db } from './db.ts';
 import { HttpError, parse } from './http.ts';
 import { analysisReady, claudeCaller, writeAnalysis, type AnalysisCaller } from './marketing-analysis.ts';
 import { marketingOverview, marketingSettings, saveMarketingSettings, setCampaignCoupon } from './marketing.ts';
+import { googleInsights, googleInsightsText, syncGoogleInsights } from './google-insights.ts';
 import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleSearch, syncGoogleAds, type GoogleSearch } from './google-ads.ts';
 import { MetaAdsError, httpMetaGet, httpMetaPost, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet, type MetaPost } from './meta-ads.ts';
 import { REPORT_TEMPLATE, buildWeeklyReport, reportSettings, reportWeek, saveReportSettings, sendReport } from './ads-report.ts';
@@ -92,7 +93,10 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     if (!cfg) throw new HttpError(400, `Connect Google Ads first. Missing on the server: ${missing.join(', ')}.`);
     if (opts.blocked) throw new HttpError(403, opts.blocked);
     if (!googleSyncRunning()) {
-      const run = syncGoogleAds(db, cfg, opts.googleSearch ?? httpGoogleSearch(cfg)).catch((err) => {
+      const search = opts.googleSearch ?? httpGoogleSearch(cfg);
+      const run = syncGoogleAds(db, cfg, search)
+        .then(() => syncGoogleInsights(db, search, { force: true }))
+        .catch((err) => {
         if (!(err instanceof GoogleAdsError)) console.error('Google ads sync failed:', err);
       });
       let timer: NodeJS.Timeout | undefined;
@@ -100,6 +104,11 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
       clearTimeout(timer);
     }
     res.json(gStatus());
+  });
+
+  /** Google details: search terms, keywords, splits, search share and the setup check. */
+  r.get('/google/insights', (_req, res) => {
+    res.json(googleInsights(db));
   });
 
   /** Who buys: ad results by age, gender and placement, and store orders by state. */
@@ -128,14 +137,15 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
 
   /** Gives a campaign its own discount code, so orders using it count for the campaign. */
   r.put('/campaigns/:id/coupon', (req, res) => {
-    const { code } = parse(z.object({ code: z.string().trim().max(60).nullable() }), req.body);
+    const { code, platform } = parse(z.object({ code: z.string().trim().max(60).nullable(), platform: z.enum(['meta', 'google']).default('meta') }), req.body);
     const id = String(req.params.id);
-    if (!db.prepare("SELECT 1 FROM ad_objects WHERE platform = 'meta' AND id = ? AND level = 'campaign'").get(id)) throw new HttpError(404, 'No such campaign');
+    if (!db.prepare("SELECT 1 FROM ad_objects WHERE platform = ? AND id = ? AND level = 'campaign'").get(platform, id)) throw new HttpError(404, 'No such campaign');
     if (code) {
-      const taken = db.prepare("SELECT campaign_id FROM ad_coupons WHERE platform = 'meta' AND code = ? AND campaign_id != ?").get(code.toLowerCase(), id);
+      // One code, one campaign, across Meta and Google: otherwise an order would count twice.
+      const taken = db.prepare('SELECT campaign_id FROM ad_coupons WHERE code = ? AND NOT (platform = ? AND campaign_id = ?)').get(code.toLowerCase(), platform, id);
       if (taken) throw new HttpError(409, 'That code is already given to another campaign. Each campaign needs its own code.');
     }
-    setCampaignCoupon(db, id, code || null);
+    setCampaignCoupon(db, id, code || null, platform);
     res.json({ ok: true });
   });
 
@@ -380,12 +390,13 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
 
   /** Asks Claude for a written read of the period's ads, and saves it. */
   r.post('/analysis', async (req, res) => {
-    const p = parse(period, req.body);
+    const p = parse(period.extend({ platform: z.enum(['meta', 'google']).default('meta') }), req.body);
     checkPeriod(p);
     const call = opts.analysisCaller ?? (analysisReady(env) ? claudeCaller(env.ANTHROPIC_API_KEY!.trim()) : null);
     if (!call) throw new HttpError(400, 'Add a Claude API key on the server (ANTHROPIC_API_KEY) to get written analysis.');
     try {
-      res.json(await writeAnalysis(db, overview(p.from, p.to), call, new Date(), audienceText(audienceProfile(db))));
+      const extra = p.platform === 'google' ? googleInsightsText(googleInsights(db)) : audienceText(audienceProfile(db));
+      res.json(await writeAnalysis(db, overview(p.from, p.to, p.platform), call, new Date(), extra));
     } catch (err) {
       console.error('Ad analysis failed:', err instanceof Error ? err.message : err);
       throw new HttpError(502, `The analysis couldn't be written: ${err instanceof Error ? err.message : String(err)}`);

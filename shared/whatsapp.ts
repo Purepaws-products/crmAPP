@@ -2,7 +2,7 @@
 // Business-initiated WhatsApp messages must use a template approved by Meta. The texts below are what
 // to submit in the WhatsApp partner's dashboard; the {{n}} variables are filled in by the app.
 
-export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder', 'tracking_reply', 'ai_reply'] as const;
+export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder', 'menu_bot', 'tracking_reply', 'ai_reply'] as const;
 export type WaAutomation = (typeof WA_AUTOMATIONS)[number];
 
 export type WaCategory = 'utility' | 'marketing';
@@ -113,6 +113,12 @@ export const ORDER_EVENT_TEMPLATES: Record<string, string> = {
 };
 
 export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; description: string; templates: string[] }> = {
+  menu_bot: {
+    label: 'Chat menu',
+    description:
+      'Answers customer messages with buttons, without Claude: products and prices, order tracking, delivery charges, product questions, problems with an order and bulk orders. Problems are collected in the chat and marked “Needs you”. The team’s phone is offered last, only in working hours',
+    templates: [],
+  },
   order_updates: {
     label: 'Order updates',
     description: 'Confirmed, shipped with tracking, out for delivery, delivered, and failed delivery',
@@ -139,9 +145,9 @@ export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; descripti
     templates: [],
   },
   ai_reply: {
-    label: 'Reply assistant',
+    label: 'Reply assistant (Claude)',
     description:
-      'Claude answers customer questions about products, prices, delivery and their orders, and sends the shop menu when they want to buy. Complaints, refunds and anything it isn’t sure of are passed to the team and marked “Needs you” in the inbox. It stays quiet for 2 hours after the team replies in a chat',
+      'Optional, uses the Claude API. With the chat menu on, it only answers messages the menu doesn’t understand (when “Pass to Claude” is ticked in the chat menu settings). Claude answers customer questions about products, prices, delivery and their orders, and sends the shop menu when they want to buy. Complaints, refunds and anything it isn’t sure of are passed to the team and marked “Needs you” in the inbox. It stays quiet for 2 hours after the team replies in a chat',
     templates: [],
   },
 };
@@ -160,6 +166,7 @@ export const WA_EVENT_LABELS: Record<string, string> = {
   opt_out_reply: 'Opt-out confirmation',
   tracking_reply: 'Tracking reply',
   ai_reply: 'Assistant',
+  menu_bot: 'Chat menu',
   ai_contact: 'Contact card',
   shop_catalog: 'Shop link',
   shop_address: 'Address request',

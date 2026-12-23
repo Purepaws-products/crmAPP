@@ -29,7 +29,8 @@ function setup(): Db {
   const db = openDb(':memory:');
   ensureCatalogue(db);
   setConnection(db, { page_id: PAGE, page_name: 'Kochin Jerky', instagram_id: IG, instagram_name: 'kochinjerky' });
-  saveSocialSettings(db, { shop_url: 'https://shop.example.in' });
+  // These tests cover the Claude assistant path; the chat menu has its own tests (chatbot.test.ts).
+  saveSocialSettings(db, { shop_url: 'https://shop.example.in', bot_on: false, ai_on: true });
   return db;
 }
 
@@ -42,8 +43,8 @@ const igText = (text: string, at = NOW, sender = USER) => ({
 function fakes(answer: Partial<SocialAnswer> = {}) {
   const sent: { channel: string; user: string; text: string }[] = [];
   const asked: string[] = [];
-  const send: SocialSender = async (channel, user, text) => {
-    sent.push({ channel, user, text });
+  const send: SocialSender = async (channel, user, message) => {
+    sent.push({ channel, user, text: String(message.text ?? '') });
     return `out${sent.length}`;
   };
   const caller: SocialCaller = async (_s, user) => {
@@ -163,5 +164,40 @@ describe('Instagram and Facebook chats', () => {
     const db = setup();
     assert.equal(shopLink(db, 'facebook'), 'https://shop.example.in/?utm_source=facebook&utm_medium=dm&utm_campaign=dm_welcome');
     assert.throws(() => saveSocialSettings(db, { welcome_text: 'Hello!' }), /\{link\}/);
+  });
+});
+
+describe('connecting with Meta', () => {
+  test("Meta's address check passes with the right token, and Connect reports each step", async () => {
+    const { default: express } = await import('express');
+    const { socialWebhook, socialWebhookToken, connectSocial } = await import('./social-chat.ts');
+    const db = setup();
+    process.env.WHATSAPP_APP_ID = 'app1';
+    process.env.WHATSAPP_APP_SECRET = 'shh';
+    const app = express();
+    app.use('/hooks/social', socialWebhook(db, 'secret'));
+    const server = app.listen(0);
+    try {
+      const port = (server.address() as { port: number }).port;
+      const tok = socialWebhookToken('secret');
+      const ok = await fetch(`http://127.0.0.1:${port}/hooks/social/${tok}?hub.mode=subscribe&hub.verify_token=${tok}&hub.challenge=42`);
+      assert.equal(await ok.text(), '42');
+
+      const calls: string[] = [];
+      const fakeFetch = (async (url: string, init: RequestInit) => {
+        calls.push(`${url.split('?')[0]} ${String(init.body)}`);
+        assert.match(url, /access_token=/);
+        if (String(init.body).includes('object=instagram'))
+          return new Response(JSON.stringify({ error: { message: 'Instagram product not added', code: 100 } }), { status: 400 });
+        return new Response(JSON.stringify({ success: true }));
+      }) as typeof fetch;
+      const graph = async () => ({ access_token: 'page-token' });
+      const steps = await connectSocial(db, graph as any, 'https://crm.example/hooks/social/x', 'secret', { base: 'https://graph.test', fetchImpl: fakeFetch });
+      assert.deepEqual(steps.map((s) => [s.key, s.ok]), [['page_webhook', true], ['instagram_webhook', false], ['page_link', true]]);
+      assert.match(steps[1].hint!, /Add product/);
+      assert.equal(calls.length, 3);
+    } finally {
+      server.close();
+    }
   });
 });

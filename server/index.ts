@@ -8,6 +8,7 @@ import { httpFetcher, scheduleSync, wooConfigFromEnv } from './woocommerce.ts';
 import { httpShopApi, scheduleShop } from './wa-shop.ts';
 import { claudeAssistantCaller, scheduleAssistant } from './wa-assistant.ts';
 import { claudeSocialCaller, graphProfile, graphSender, scheduleSocial } from './social-chat.ts';
+import { scheduleWhatsAppBot } from './chatbot.ts';
 import { emailConfigFromEnv, resendSender } from './email.ts';
 import { ensureDefaultWorkflows, scheduleWorkflows } from './workflows.ts';
 import { scheduleDailyBackups, snapshotBeforeStart } from './backup.ts';
@@ -72,6 +73,8 @@ if (wa.cfg && auth.password) {
   scheduleShop(db, httpShopApi(wa.cfg), httpTransport(wa.cfg), { storeUrl: woo?.url ?? null, fetcher: woo ? httpFetcher(woo) : null });
   // The reply assistant: Claude answers customer questions (switched on in WhatsApp settings).
   const claudeKey = process.env.ANTHROPIC_API_KEY?.trim();
+  // The chat menu: answers with buttons, without Claude (switched on in WhatsApp settings).
+  scheduleWhatsAppBot(db, httpTransport(wa.cfg));
   if (claudeKey) scheduleAssistant(db, claudeAssistantCaller(claudeKey), httpTransport(wa.cfg));
   console.log(`WhatsApp sending enabled (${wa.provider}).`);
 }

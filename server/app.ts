@@ -37,6 +37,8 @@ import { whatsappRouter } from './whatsapp-routes.ts';
 import { claudeAssistantCaller, type AssistantCaller } from './wa-assistant.ts';
 import { claudeSocialCaller, socialWebhook, type SocialCaller } from './social-chat.ts';
 import { socialRouter } from './social-routes.ts';
+import { botRouter } from './bot-routes.ts';
+import { nudgeWhatsAppBot } from './chatbot.ts';
 import { marketingRouter } from './marketing-routes.ts';
 import { accountsRouter } from './acc-routes.ts';
 import type { MetaGet, MetaPost } from './meta-ads.ts';
@@ -225,7 +227,10 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     next();
   });
   // WhatsApp delivery statuses and replies. Before the JSON parser: it reads the raw body itself.
-  app.use('/hooks/wa', waWebhook(db, auth.secret, undefined, (body, fresh) => handleShopWebhook(db, body, new Date(), fresh)));
+  app.use('/hooks/wa', waWebhook(db, auth.secret, undefined, (body, fresh) => {
+    handleShopWebhook(db, body, new Date(), fresh);
+    nudgeWhatsAppBot(); // the chat menu answers within a second or two
+  }));
   // Courier status updates (Shiprocket, Nimbuspost ...). Neutral path; the secret token is the credential.
   // Before the JSON parser: it keeps the raw body to check Nimbuspost's signature.
   // Instagram and Facebook Messenger messages. Before the JSON parser, like WhatsApp.
@@ -425,6 +430,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   api.use('/whatsapp', whatsappRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked, transport: opts.waTransport, shopApi: opts.waShopApi, storeProducts: opts.storeProducts,
     wooFetcher: opts.wooFetcher ?? (woo && !syncBlocked ? httpFetcher(woo) : null),
     assistantCaller: opts.assistantCaller !== undefined ? opts.assistantCaller : process.env.ANTHROPIC_API_KEY?.trim() ? claudeAssistantCaller(process.env.ANTHROPIC_API_KEY.trim()) : null }));
+  api.use('/bot', botRouter(db));
   api.use('/social', socialRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked,
     caller: opts.socialCaller !== undefined ? opts.socialCaller : process.env.ANTHROPIC_API_KEY?.trim() ? claudeSocialCaller(process.env.ANTHROPIC_API_KEY.trim()) : null }));
   api.get('/home', (_req, res) => {

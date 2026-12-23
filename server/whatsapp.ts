@@ -12,6 +12,7 @@ import { getSetting, setSetting, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { normalizeIndianPhone } from '../shared/orders.ts';
 import { TRACKING_QUESTION, trackingReplyText } from './tracking.ts';
+import { botOn } from './bot-settings.ts';
 import { CLOSED_STAGES, type Stage } from '../shared/domain.ts';
 import {
   WA_AUTOMATIONS,
@@ -266,7 +267,8 @@ export function httpTransport(cfg: WaConfig, fetchImpl: typeof fetch = fetch): W
 
 // ---------- settings and switches ----------
 
-export const automationOn = (db: Db, a: WaAutomation) => getSetting(db, `wa_auto_${a}`) === '1';
+// The chat menu is on unless switched off; the others are off until switched on.
+export const automationOn = (db: Db, a: WaAutomation) => (a === 'menu_bot' ? getSetting(db, `wa_auto_${a}`) !== '0' : getSetting(db, `wa_auto_${a}`) === '1');
 
 export function setAutomation(db: Db, a: WaAutomation, on: boolean) {
   if (on && !configured()) throw new HttpError(400, 'Connect WhatsApp first: the API key is not set on the server.');
@@ -757,7 +759,7 @@ export function handleWebhook(db: Db, body: any) {
           });
         } else if (START.test(text) && (existing.opted_out_at || existing.marketing_opted_out_at)) {
           upsertContact(db, phone, { opted_out_at: null, marketing_opted_out_at: null });
-        } else if (TRACKING_QUESTION.test(text) && automationOn(db, 'tracking_reply')) {
+        } else if (TRACKING_QUESTION.test(text) && automationOn(db, 'tracking_reply') && !botOn(db, 'whatsapp')) {
           queueTrackingReply(db, phone, key);
         }
       }
@@ -917,10 +919,12 @@ function storeInbound(db: Db, phone: string, msg: any, at: string): boolean {
     text = media?.caption ?? null;
   } else if (type === 'contacts') text = 'Shared a contact';
   else text = 'Sent a message WhatsApp can’t show here';
+  // The id of the button or list row tapped, for the chat menu.
+  const payload = msg.interactive?.button_reply?.id ?? msg.interactive?.list_reply?.id ?? msg.button?.payload ?? null;
   const r = db.prepare(
-    `INSERT OR IGNORE INTO wa_inbound (phone, wa_message_id, type, text, media_id, media_mime, filename, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(phone, msg.id ? String(msg.id) : null, type, text, media?.id ?? null, media?.mime_type ?? null, media?.filename ?? null, at);
+    `INSERT OR IGNORE INTO wa_inbound (phone, wa_message_id, type, text, media_id, media_mime, filename, payload, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(phone, msg.id ? String(msg.id) : null, type, text, media?.id ?? null, media?.mime_type ?? null, media?.filename ?? null, payload == null ? null : String(payload), at);
   return Number(r.changes) > 0;
 }
 

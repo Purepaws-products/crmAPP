@@ -524,6 +524,23 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_WA_CARTS);
   db.exec(SCHEMA_WA_AUTOMATION);
   db.exec(SCHEMA_SOCIAL_CHAT);
+  // The chat menu bot: where each person is in the menu, and which button they tapped.
+  db.exec(`CREATE TABLE IF NOT EXISTS bot_sessions (
+    channel    TEXT NOT NULL,            -- whatsapp | instagram | facebook | try
+    user_key   TEXT NOT NULL,            -- phone or Meta user id
+    state      TEXT,                     -- what the bot is waiting for, or null
+    data       TEXT,                     -- JSON for that state
+    misses     INTEGER NOT NULL DEFAULT 0, -- messages in a row it didn't understand
+    last_in    INTEGER NOT NULL DEFAULT 0, -- the last customer message it looked at
+    started_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (channel, user_key)
+  )`);
+  const waInCols = new Set((db.prepare('PRAGMA table_info(wa_inbound)').all() as { name: string }[]).map((c) => c.name));
+  if (!waInCols.has('payload')) db.exec('ALTER TABLE wa_inbound ADD COLUMN payload TEXT');
+  const socialCols = new Set((db.prepare('PRAGMA table_info(social_messages)').all() as { name: string }[]).map((c) => c.name));
+  if (!socialCols.has('payload')) db.exec('ALTER TABLE social_messages ADD COLUMN payload TEXT'); // the button tapped
+  if (!socialCols.has('body')) db.exec('ALTER TABLE social_messages ADD COLUMN body TEXT'); // the full message we send (JSON)
   db.exec(SCHEMA_ADS);
   const adCols = new Set((db.prepare('PRAGMA table_info(ad_objects)').all() as { name: string }[]).map((c) => c.name));
   if (!adCols.has('url_tags')) db.exec('ALTER TABLE ad_objects ADD COLUMN url_tags TEXT');
@@ -610,6 +627,21 @@ CREATE TABLE IF NOT EXISTS ad_audience (
   add_to_cart REAL NOT NULL DEFAULT 0,
   purchases   REAL NOT NULL DEFAULT 0,     -- as Meta counts them
   PRIMARY KEY (platform, breakdown, seg_a, seg_b, month)
+);
+
+-- Google Ads details for the last 90 days: search terms, keywords, ad groups, and results by device,
+-- age, gender, state, hour and weekday (see server/google-insights.ts). Replaced on each read.
+CREATE TABLE IF NOT EXISTS google_insights (
+  kind        TEXT NOT NULL,               -- search_term | keyword | ad_group | device | age | gender | region | hour | weekday
+  key         TEXT NOT NULL,
+  label       TEXT NOT NULL,
+  extra       TEXT,                        -- JSON: status, match type, quality score ...
+  spend       REAL NOT NULL DEFAULT 0,
+  impressions INTEGER NOT NULL DEFAULT 0,
+  clicks      INTEGER NOT NULL DEFAULT 0,
+  conversions REAL NOT NULL DEFAULT 0,     -- as Google counts them
+  conv_value  REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (kind, key)
 );
 
 -- A discount code given to one campaign, so orders using it count for that campaign.

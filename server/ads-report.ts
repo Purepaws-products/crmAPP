@@ -73,8 +73,11 @@ export function buildWeeklyReport(db: Db, monday: string, crmUrl: string | null)
   const ads = walkAds(o.campaigns).filter((a) => a.spend > 0);
   const best = ads.filter((a) => a.store_orders > 0).sort((a, b) => a.spend / a.store_orders - b.spend / b.store_orders)[0];
   const worst = ads.filter((a) => a.verdict?.verdict === 'drop').sort((a, b) => b.spend - a.spend)[0];
-  const alerts = adAlerts(db, e, to);
+  const alerts = [...adAlerts(db, e, to), ...adAlerts(db, e, to, 'google')];
   const cpo = t.store_orders ? t.spend / t.store_orders : null;
+  // Google, when it ran: one line beside Meta's figures.
+  const g = marketingOverview(db, from, to, metaAdsStatus(db, null, []), { today: to, platform: 'google' }).totals;
+  const googleLine = g.spend > 0 ? `${rupees(g.spend)} spent · ${g.store_orders} store orders (${rupees(g.store_revenue)})${g.store_orders ? ` · ${rupees(g.spend / g.store_orders)} per order` : ''}` : null;
 
   let todo: string;
   if (!t.spend) todo = 'No ads ran last week. Start the next test campaign.';
@@ -98,6 +101,7 @@ export function buildWeeklyReport(db: Db, monday: string, crmUrl: string | null)
   const lines = [
     `Ads last week (${week})`,
     `Spent ${rupees(t.spend)} · ${t.store_orders} store orders (${rupees(t.store_revenue)}) · ${cpo == null ? 'no orders yet' : `${rupees(cpo)} per order`} · goal ${rupees(e.target_cpa)}`,
+    ...(googleLine ? [`Google ads: ${googleLine}`] : []),
     `Best ad: ${params[5]}`,
     `Worst ad: ${params[6]}`,
     ...(alerts.length ? ['', 'Needs attention:', ...alerts.map((a) => `- ${a.name}: ${a.message}`)] : []),
@@ -113,6 +117,7 @@ ${[
   ['Spent', rupees(t.spend)],
   ['Store orders', `${t.store_orders} (${rupees(t.store_revenue)})`],
   ['Cost per order', `${cpo == null ? 'no orders yet' : rupees(cpo)} (goal ${rupees(e.target_cpa)}, break-even ${e.break_even_cpa == null ? 'unknown' : rupees(e.break_even_cpa)})`],
+  ...(googleLine ? [['Google ads', googleLine]] : []),
   ['Best ad', params[5]],
   ['Worst ad', params[6]],
 ]
@@ -152,7 +157,8 @@ export async function sendNewAlerts(db: Db, deps: ReportDeps, now = new Date()) 
   const s = reportSettings(db);
   if (!s.enabled || !s.alerts || (!s.emails.length && !s.phones.length)) return 0;
   const today = day(new Date(now.getTime() + IST));
-  const alerts = adAlerts(db, orderEconomics(db, today), today);
+  const econ = orderEconomics(db, today);
+  const alerts = [...adAlerts(db, econ, today), ...adAlerts(db, econ, today, 'google')];
   let sentAlerts: Record<string, string> = {};
   try {
     sentAlerts = JSON.parse(getSetting(db, 'ads_alerts_sent') || '{}');

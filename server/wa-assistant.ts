@@ -376,6 +376,6 @@ export function scheduleAssistant(db: Db, caller: AssistantCaller, transport: Wa
 /** The assistant's latest answers, for the settings screen. */
 export function assistantLog(db: Db, limit = 30) {
   return db
-    .prepare('SELECT phone, outcome, reply, reason, created_at FROM wa_ai_runs ORDER BY id DESC LIMIT ?')
+    .prepare("SELECT phone, outcome, reply, reason, created_at FROM wa_ai_runs WHERE outcome != 'bot_skip' ORDER BY id DESC LIMIT ?")
     .all(limit) as { phone: string; outcome: string; reply: string | null; reason: string | null; created_at: string }[];
 }

@@ -8,6 +8,7 @@ import { fmtCompactCurrency, fmtCurrency, fmtDate, fmtNumber, fmtRelative } from
 import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { WhoBuys } from './MarketingAudience.tsx';
+import { GoogleDetails } from './MarketingGoogle.tsx';
 import { CustomerLists, WeeklyReport } from './MarketingOutreach.tsx';
 import { AdAlerts, AdAnalysis, CampaignCode, DiscountCodes, OrderWorth, VerdictBadge } from './MarketingInsights.tsx';
 
@@ -250,20 +251,19 @@ function Overview({ data, days }: { data: MarketingOverview; days: number }) {
       </div>
 
       {isMeta && <WhoBuys />}
-      {isMeta && <AdAnalysis data={data} />}
+      <AdAnalysis data={data} />
       {isMeta ? <TrackingHint data={data} /> : <GoogleTracking data={data} />}
       <Campaigns rows={data.campaigns} data={data} />
+      {!isMeta && <GoogleDetails syncedAt={data.meta.last_sync_at} />}
       <OrderWorth e={data.economics} />
+      <DiscountCodes data={data} />
       {isMeta && (
-        <>
-          <DiscountCodes data={data} />
-          <div className="grid-2">
-            <WeeklyReport />
-            <CustomerLists />
-          </div>
-          <PastBursts data={data} />
-        </>
+        <div className="grid-2">
+          <WeeklyReport />
+          <CustomerLists />
+        </div>
       )}
+      <PastBursts data={data} />
     </>
   );
 }
@@ -417,7 +417,7 @@ function Campaigns({ rows, data }: { rows: AdRow[]; data: MarketingOverview }) {
                   {r.status && ` · ${STATUS[r.status] ?? r.status.toLowerCase().replace(/_/g, ' ')}`}
                   {r.daily_budget != null && ` · ${fmtCurrency(r.daily_budget)}/day`}
                   {r.level === 'campaign' && r.objective && data.platform === 'google' && ` · ${r.objective.toLowerCase().replace(/_/g, ' ')}`}
-                  {r.level === 'campaign' && data.platform === 'meta' && <> · <CampaignCode row={r} data={data} /></>}
+                  {r.level === 'campaign' && <> · <CampaignCode row={r} data={data} /></>}
                 </span>
                 {r.verdict && <span className="cell-secondary verdict-reason">{r.verdict.reason}</span>}
               </span>

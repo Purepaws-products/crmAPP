@@ -304,15 +304,17 @@ function build(db: Db, from: string, to: string, platform: AdPlatform = 'meta'):
  * Running ads that are burning money: no orders in the last 14 days after spending what an order is
  * worth, or a cost per order this week more than twice the month before.
  */
-export function adAlerts(db: Db, e: OrderEconomics, today = indiaToday()): AdAlert[] {
+export function adAlerts(db: Db, e: OrderEconomics, today = indiaToday(), platform: AdPlatform = 'meta'): AdAlert[] {
   const limit = Math.max(e.target_cpa, e.break_even_cpa ?? e.target_cpa * 3);
-  const recent = build(db, shift(today, -13), today);
-  const week = build(db, shift(today, -6), today);
-  const before = build(db, shift(today, -34), shift(today, -7));
-  const campaignName = (r: ObjectRow) => (r.campaign_id ? (recent.rows.get(r.campaign_id)?.name ?? '') : '');
+  const recent = build(db, shift(today, -13), today, platform);
+  const week = build(db, shift(today, -6), today, platform);
+  const before = build(db, shift(today, -34), shift(today, -7), platform);
+  // Meta is judged ad by ad; Google keeps results per campaign.
+  const unit = platform === 'meta' ? 'ad' : 'campaign';
+  const campaignName = (r: ObjectRow) => (r.level === 'campaign' ? 'Google Ads' : r.campaign_id ? (recent.rows.get(r.campaign_id)?.name ?? '') : '');
   const out: AdAlert[] = [];
   for (const o of recent.objects) {
-    if (o.level !== 'ad' || o.status !== 'ACTIVE') continue;
+    if (o.level !== unit || o.status !== 'ACTIVE') continue;
     const r = recent.rows.get(o.id)!;
     if (r.spend <= 0) continue;
     if (r.tracked && r.store_orders === 0 && r.spend >= limit) {
@@ -339,9 +341,12 @@ export function adAlerts(db: Db, e: OrderEconomics, today = indiaToday()): AdAle
 
 // ---------- written analysis (saved) ----------
 
-export function savedAnalysis(db: Db): MarketingAnalysis | null {
+/** Where each platform's written analysis is kept. */
+export const analysisKey = (platform: AdPlatform) => (platform === 'meta' ? 'marketing_analysis' : 'google_ads_analysis');
+
+export function savedAnalysis(db: Db, platform: AdPlatform = 'meta'): MarketingAnalysis | null {
   try {
-    return JSON.parse(getSetting(db, 'marketing_analysis') || 'null');
+    return JSON.parse(getSetting(db, analysisKey(platform)) || 'null');
   } catch {
     return null;
   }
@@ -410,21 +415,21 @@ export function marketingOverview(
     attributed_orders: attributed,
     unmatched_meta_orders: b.unmatched,
     unmatched_meta_revenue: b.unmatchedRevenue,
-    // Past bursts, alerts, codes and the written analysis are Meta's for now.
-    ...(isMeta ? adBursts(db) : { bursts: [], with_without: null }),
+    ...adBursts(db, undefined, platform),
     economics,
-    alerts: isMeta ? adAlerts(db, economics, opts.today) : [],
-    coupons: isMeta ? listCoupons(db, opts.today) : [],
-    analysis: isMeta ? savedAnalysis(db) : null,
-    analysis_ready: isMeta && !!opts.analysisReady,
+    alerts: adAlerts(db, economics, opts.today, platform),
+    coupons: listCoupons(db, opts.today),
+    analysis: savedAnalysis(db, platform),
+    analysis_ready: !!opts.analysisReady,
   };
 }
 
 /** Gives a campaign its own discount code (or takes it away with null). */
-export function setCampaignCoupon(db: Db, campaignId: string, code: string | null) {
-  if (!code) db.prepare("DELETE FROM ad_coupons WHERE platform = 'meta' AND campaign_id = ?").run(campaignId);
+export function setCampaignCoupon(db: Db, campaignId: string, code: string | null, platform: AdPlatform = 'meta') {
+  if (!code) db.prepare('DELETE FROM ad_coupons WHERE platform = ? AND campaign_id = ?').run(platform, campaignId);
   else
-    db.prepare("INSERT INTO ad_coupons (platform, campaign_id, code) VALUES ('meta', ?, ?) ON CONFLICT(platform, campaign_id) DO UPDATE SET code = excluded.code").run(
+    db.prepare('INSERT INTO ad_coupons (platform, campaign_id, code) VALUES (?, ?, ?) ON CONFLICT(platform, campaign_id) DO UPDATE SET code = excluded.code').run(
+      platform,
       campaignId,
       code.trim().toLowerCase(),
     );
@@ -445,20 +450,20 @@ const BEFORE_DAYS = 14;
  * Each campaign's run against store sales: orders while it ran (and 3 days after) versus the 14 days
  * before. Works for old ads that had no tracking, because it only needs dates.
  */
-export function adBursts(db: Db, today = new Date().toISOString().slice(0, 10)): { bursts: AdBurst[]; with_without: SalesWithAndWithoutAds | null } {
+export function adBursts(db: Db, today = new Date().toISOString().slice(0, 10), platform: AdPlatform = 'meta'): { bursts: AdBurst[]; with_without: SalesWithAndWithoutAds | null } {
   const runs = db
     .prepare(
       `SELECT c.id campaign_id, c.name, MIN(d.date) start, MAX(d.date) end, SUM(d.spend) spend, SUM(d.link_clicks) link_clicks
        FROM ad_daily d JOIN ad_objects a ON a.platform = d.platform AND a.id = d.ad_id JOIN ad_objects c ON c.platform = a.platform AND c.id = a.campaign_id
-       WHERE d.platform = 'meta' AND d.spend > 0 GROUP BY c.id ORDER BY start DESC`,
+       WHERE d.platform = ? AND d.spend > 0 GROUP BY c.id ORDER BY start DESC`,
     )
-    .all() as { campaign_id: string; name: string; start: string; end: string; spend: number; link_clicks: number }[];
+    .all(platform) as { campaign_id: string; name: string; start: string; end: string; spend: number; link_clicks: number }[];
   if (!runs.length || !db.prepare(`SELECT 1 FROM store_orders WHERE ${STORE_SOLD} LIMIT 1`).get()) return { bursts: [], with_without: null };
 
   const sales = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total), 0) revenue FROM store_orders WHERE ${STORE_SOLD} AND ${STORE_DATE} BETWEEN ? AND ?`);
   const otherSpend = db.prepare(
     `SELECT 1 FROM ad_daily d JOIN ad_objects a ON a.platform = d.platform AND a.id = d.ad_id
-     WHERE d.platform = 'meta' AND d.spend > 0 AND a.campaign_id != ? AND d.date BETWEEN ? AND ? LIMIT 1`,
+     WHERE d.platform = ? AND d.spend > 0 AND a.campaign_id != ? AND d.date BETWEEN ? AND ? LIMIT 1`,
   );
   const bursts = runs.map((r) => {
     const end = shift(r.end, AFTER_DAYS) < today ? shift(r.end, AFTER_DAYS) : today;
@@ -474,7 +479,7 @@ export function adBursts(db: Db, today = new Date().toISOString().slice(0, 10)):
       before_days: BEFORE_DAYS,
       before_orders: before.n,
       before_revenue: before.revenue,
-      overlaps: !!otherSpend.get(r.campaign_id, bFrom, bTo),
+      overlaps: !!otherSpend.get(platform, r.campaign_id, bFrom, bTo),
     };
   });
 
@@ -482,7 +487,7 @@ export function adBursts(db: Db, today = new Date().toISOString().slice(0, 10)):
   const since = runs[runs.length - 1].start;
   // A day counts as an ad day when ads ran on it or up to 3 days before (people buy a few days later).
   const adDays = new Set<string>();
-  for (const { date } of db.prepare("SELECT DISTINCT date FROM ad_daily WHERE platform = 'meta' AND spend > 0").all() as { date: string }[])
+  for (const { date } of db.prepare('SELECT DISTINCT date FROM ad_daily WHERE platform = ? AND spend > 0').all(platform) as { date: string }[])
     for (let k = 0; k <= AFTER_DAYS; k++) adDays.add(shift(date, k));
   const perDay = new Map(
     (

@@ -1,3 +1,4 @@
+import type { GoogleInsights } from '../shared/google-insights.ts';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Activity,
@@ -72,6 +73,7 @@ import type {
   WaStatus,
 } from '../shared/whatsapp.ts';
 import type { SocialChannel, SocialChat, SocialSettings, SocialStatus, SocialThread, SocialTry } from '../shared/social.ts';
+import type { BotChannel, BotContent, BotStatus, BotTryResult } from '../shared/bot.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -962,8 +964,8 @@ export function useSaveMarketingSettings() {
 export function useSetCampaignCoupon() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, code }: { id: string; code: string | null }) =>
-      request<{ ok: true }>(`/marketing/campaigns/${encodeURIComponent(id)}/coupon`, { method: 'PUT', body: JSON.stringify({ code }) }),
+    mutationFn: ({ id, code, platform = 'meta' }: { id: string; code: string | null; platform?: 'meta' | 'google' }) =>
+      request<{ ok: true }>(`/marketing/campaigns/${encodeURIComponent(id)}/coupon`, { method: 'PUT', body: JSON.stringify({ code, platform }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
   });
 }
@@ -971,7 +973,7 @@ export function useSetCampaignCoupon() {
 export function useWriteAdAnalysis() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (p: { from: string; to: string }) => request<MarketingAnalysis>('/marketing/analysis', { method: 'POST', body: JSON.stringify(p) }),
+    mutationFn: (p: { from: string; to: string; platform?: 'meta' | 'google' }) => request<MarketingAnalysis>('/marketing/analysis', { method: 'POST', body: JSON.stringify(p) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['marketing-overview'] }),
   });
 }
@@ -1003,6 +1005,9 @@ export function useSendAudience() {
 
 // ---------- Who buys ----------
 
+/** syncedAt: the last Google sync, so the details reload once a sync finishes. */
+export const useGoogleInsights = (syncedAt: string | null) =>
+  useQuery({ queryKey: ['google-insights', syncedAt], queryFn: () => request<GoogleInsights>('/marketing/google/insights') });
 export const useWhoBuys = () => useQuery({ queryKey: ['who-buys'], queryFn: () => request<AudienceProfile>('/marketing/who-buys') });
 /** The suggested states as Meta location keys (empty: all India). */
 export const fetchWhoBuysPlaces = () => request<GeoPick[]>('/marketing/who-buys/places');
@@ -1126,3 +1131,19 @@ export function useSocialReply() {
     },
   });
 }
+
+// ---------- chat menu (WhatsApp, Instagram, Facebook) ----------
+
+export const useBot = () => useQuery({ queryKey: ['bot'], queryFn: () => request<BotStatus>('/bot') });
+export function useBotSave() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (c: Partial<BotContent>) => request<BotStatus>('/bot', { method: 'PUT', body: JSON.stringify(c) }),
+    onSuccess: (s) => qc.setQueryData(['bot'], s),
+  });
+}
+export const useBotTry = () =>
+  useMutation({
+    mutationFn: (b: { key: string; channel: BotChannel; text?: string | null; payload?: string | null; phone?: string | null; reset?: boolean }) =>
+      request<BotTryResult>('/bot/try', { method: 'POST', body: JSON.stringify(b) }),
+  });

@@ -25,6 +25,7 @@ import type { WaCart, WaCartLine, WaShopStatus, WaShopSyncResult } from '../shar
 import type { Fetcher } from './woocommerce.ts';
 import { pushToStoreSoon, storePushStatus } from './wa-woo.ts';
 import { assistantOn } from './wa-assistant.ts';
+import { botOn } from './bot-settings.ts';
 
 const iso = (d = new Date()) => d.toISOString();
 const HOUR = 3_600_000;
@@ -789,7 +790,7 @@ export function handleShopWebhook(db: Db, body: any, now = new Date(), fresh?: S
             if (receiveCart(db, phone, msg, now)) out.carts++;
           } else if (msg.type === 'interactive' && msg.interactive?.type === 'nfm_reply' && msg.interactive.nfm_reply?.name === 'address_message') {
             if (receiveAddress(db, phone, msg, now)) out.addresses++;
-          } else if (msg.type === 'text' && !assistantOn(db)) {
+          } else if (msg.type === 'text' && !assistantOn(db) && !botOn(db, 'whatsapp')) {
             // With the reply assistant on, it decides when to send the catalog.
             const text = String(msg.text?.body ?? '');
             const recent = db.prepare("SELECT 1 FROM notifications WHERE phone = ? AND event = 'shop_catalog' AND created_at >= ?").get(phone, iso(new Date(now.getTime() - 6 * HOUR)));

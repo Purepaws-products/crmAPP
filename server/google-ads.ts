@@ -15,6 +15,7 @@
 //   GOOGLE_ADS_HISTORY_DAYS       optional, how far back the first sync reads (default 730)
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import type { MetaAdsStatus } from '../shared/marketing.ts';
+import { syncGoogleInsights } from './google-insights.ts';
 
 export interface GoogleAdsConfig {
   developerToken: string;
@@ -249,7 +250,11 @@ export function googleAdsStatus(db: Db, cfg: GoogleAdsConfig | null, missing: st
 
 /** Syncs every few hours (default 6). */
 export function scheduleGoogleAdsSync(db: Db, cfg: GoogleAdsConfig, hours: number) {
-  const run = () => syncGoogleAds(db, cfg).catch((err) => console.error('Google ads sync failed:', err instanceof Error ? err.message : err));
+  const search = httpGoogleSearch(cfg);
+  const run = () =>
+    syncGoogleAds(db, cfg, search)
+      .then(() => syncGoogleInsights(db, search))
+      .catch((err) => console.error('Google ads sync failed:', err instanceof Error ? err.message : err));
   setTimeout(run, 90_000).unref?.();
   setInterval(run, hours * 3_600_000).unref?.();
 }

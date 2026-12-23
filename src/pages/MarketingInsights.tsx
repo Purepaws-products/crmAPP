@@ -133,7 +133,7 @@ export function AdAnalysis({ data }: { data: MarketingOverview }) {
       <div className="card-header">
         <h2><Sparkles aria-hidden style={{ width: 18, height: 18 }} /> What to keep, stop and try</h2>
         {data.analysis_ready && (
-          <button className="btn" disabled={write.isPending} onClick={() => write.mutate({ from: data.from, to: data.to }, { onError: (e) => toast(e.message) })}>
+          <button className="btn" disabled={write.isPending} onClick={() => write.mutate({ from: data.from, to: data.to, platform: data.platform }, { onError: (e) => toast(e.message) })}>
             {write.isPending ? 'Writing… (up to a minute)' : a ? 'Write it again' : 'Write the analysis'}
           </button>
         )}
@@ -262,7 +262,7 @@ export function CampaignCode({ row, data }: { row: AdRow; data: MarketingOvervie
           disabled={set.isPending}
           onBlur={() => setEditing(false)}
           onChange={(e) =>
-            set.mutate({ id: row.id, code: e.target.value || null }, { onSuccess: () => setEditing(false), onError: (err) => toast(err.message) })
+            set.mutate({ id: row.id, code: e.target.value || null, platform: data.platform }, { onSuccess: () => setEditing(false), onError: (err) => toast(err.message) })
           }
         >
           <option value="">No code</option>

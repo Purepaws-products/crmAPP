@@ -20,6 +20,7 @@ import {
 } from '../api.ts';
 import { fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { Switch } from '../components/Switch.tsx';
+import { ChatMenuCard } from '../components/ChatMenuCard.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { WaTabs } from './WhatsAppInbox.tsx';
@@ -67,6 +68,7 @@ export function WhatsAppPage() {
           <Connection s={s} />
           {(!s.configured || !s.last_webhook_at) && <Setup s={s} />}
           <Automations s={s} />
+          <ChatMenuCard channel="whatsapp" />
           {s.configured && <ShopCard />}
           <Templates s={s} />
           <Offers s={s} />

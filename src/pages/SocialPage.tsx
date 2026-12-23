@@ -14,12 +14,14 @@ import {
 import { fmtRelative } from '../format.ts';
 import { useToast } from '../components/Toast.tsx';
 import { Switch } from '../components/Switch.tsx';
+import { ChatMenuCard } from '../components/ChatMenuCard.tsx';
 import {
   SOCIAL_CHANNEL_LABELS,
   SOCIAL_CHANNELS,
   SOCIAL_KIND_LABELS,
   SOCIAL_MAX_TEXT,
   type SocialChannel,
+  type SocialConnectStep,
   type SocialMessage,
   type SocialSettings,
   type SocialStatus,
@@ -301,6 +303,7 @@ export function SocialSettingsPage() {
         <>
           <Setup s={s} />
           <Replies s={s} />
+          <ChatMenuCard channel="instagram" />
           <Log s={s} />
         </>
       )}
@@ -350,10 +353,18 @@ function Setup({ s }: { s: SocialStatus }) {
           <button
             className="btn btn-sm wa-step-btn"
             disabled={!ready || connect.isPending}
-            onClick={() => connect.mutate(undefined, { onSuccess: () => toast('Connected with Meta'), onError: (e) => toast(e.message) })}
+            onClick={() =>
+              connect.mutate(undefined, {
+                onSuccess: (st) => toast(st.connect?.steps.every((x) => x.ok) ? 'Connected with Meta' : 'Meta refused a step: see below'),
+                onError: (e) => toast(e.message),
+              })
+            }
           >
             {connect.isPending ? 'Connecting…' : s.connected_at ? 'Connect again' : 'Connect'}
           </button>
+          {!ready && <span className="subtle"> {!s.page_id ? 'Choose the Facebook page in Content first.' : `Missing on the server: ${s.missing.join(', ')}.`}</span>}
+          {connect.error && <div className="wa-error">{connect.error.message}</div>}
+          <ConnectSteps s={s} />
         </li>
         <li className={s.last_webhook_at ? 'done' : ''}>
           <strong>First message received.</strong>{' '}
@@ -369,7 +380,7 @@ function Replies({ s }: { s: SocialStatus }) {
   const save = useSocialSettings();
   const toast = useToast();
   const set = (patch: Partial<SocialSettings>, msg: string) => save.mutate(patch, { onSuccess: () => toast(msg), onError: (e) => toast(e.message) });
-  const row = (key: 'welcome_on' | 'ai_on', label: string, description: string, extra?: ReactNode) => (
+  const row = (key: 'welcome_on' | 'bot_on' | 'ai_on', label: string, description: string, extra?: ReactNode) => (
     <li>
       <div className="wa-auto-text">
         <div className="wa-auto-label">{label}</div>
@@ -400,15 +411,20 @@ function Replies({ s }: { s: SocialStatus }) {
           </li>
         ))}
         {row(
+          'bot_on',
+          'Chat menu',
+          'Answers with buttons, without Claude: the welcome with the shop link, products and prices, order tracking (order number plus the last 4 digits of the phone), delivery charges, product questions, problems and bulk orders. Set it up under Chat menu below.',
+        )}
+        {row(
           'welcome_on',
           'Shop link first',
-          'The first message to someone new (or back after 30 days) is the welcome with the shop link, sent within seconds.',
+          'The shop link below is used by the chat menu too. With the menu off, this sends the welcome with the shop link to someone new (or back after 30 days).',
           <WelcomeFields s={s} />,
         )}
         {row(
           'ai_on',
-          'Reply assistant',
-          'Claude answers questions about products, prices and delivery from the same facts and team notes as the WhatsApp assistant. Order problems, complaints and anything it isn’t sure of go to the team: the customer gets the email and phone below and the chat is marked Needs you.',
+          'Reply assistant (Claude)',
+          'Optional, uses the Claude API. With the chat menu on, it only answers messages the menu doesn’t understand, when “Pass to Claude” is ticked under Chat menu. With the menu off, it answers every question.',
           <>
             {!s.ai_ready && <div className="wa-error">Needs a Claude API key (ANTHROPIC_API_KEY) on the server.</div>}
             <div className="subtle">
@@ -530,5 +546,32 @@ function Log({ s }: { s: SocialStatus }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+const STEP_LABEL: Record<SocialConnectStep['key'], string> = {
+  page_webhook: 'Facebook messages sent to the CRM',
+  instagram_webhook: 'Instagram messages sent to the CRM',
+  page_link: 'Page linked to the CRM app',
+};
+
+/** What happened the last time Connect was pressed, step by step, with Meta's reason for any refusal. */
+function ConnectSteps({ s }: { s: SocialStatus }) {
+  if (!s.connect) return null;
+  return (
+    <ul className="social-steps">
+      {s.connect.steps.map((x) => (
+        <li key={x.key}>
+          <span className={x.ok ? 'social-ok' : 'social-bad'}>{x.ok ? '✓' : '✕'}</span> {STEP_LABEL[x.key]}
+          {!x.ok && (
+            <>
+              <div className="wa-error">Meta said: {x.error}</div>
+              {x.hint && <div className="subtle">{x.hint}</div>}
+            </>
+          )}
+        </li>
+      ))}
+      <li className="subtle">Checked {fmtRelative(s.connect.at)}</li>
+    </ul>
   );
 }
