@@ -59,7 +59,7 @@ export function GoogleTestsPage() {
   const status = useGoogleAdsStatus();
   const tests = useGoogleTests();
   const [params] = useSearchParams();
-  const [adding, setAdding] = useState(params.has('new'));
+  const [adding, setAdding] = useState<GoogleTestKind | null>(params.has('new') ? (params.get('kind') === 'picture' ? 'picture' : 'search') : null);
   const connected = status.data?.connected;
   return (
     <>
@@ -67,16 +67,17 @@ export function GoogleTestsPage() {
         <div>
           <Link to="/marketing?platform=google" className="back-link"><ArrowLeft aria-hidden /> Ads · Google</Link>
           <h1>Google ad tests</h1>
-          <p className="muted">Same searches, same budget, different ads. The one that brings store orders cheapest wins.</p>
+          <p className="muted">Same people, same budget, different ads: words on Google Search, or your own pictures on YouTube, Discover and Gmail. The one that brings store orders cheapest wins.</p>
         </div>
         {connected && !adding && (
           <div className="header-actions">
-            <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus aria-hidden /> New test</button>
+            <button className="btn" onClick={() => setAdding('search')}><Plus aria-hidden /> New search ads test</button>
+            <button className="btn btn-primary" onClick={() => setAdding('picture')}><ImageUp aria-hidden /> New picture ads test</button>
           </div>
         )}
       </div>
       {status.data && !connected && <div className="empty">Connect Google Ads on the Ads page first.</div>}
-      {adding && connected && <NewTest onCancel={() => setAdding(false)} />}
+      {adding && connected && <NewTest key={adding} kind={adding} onCancel={() => setAdding(null)} />}
       {tests.isLoading && <div className="loading">Loading…</div>}
       {tests.data && tests.data.length === 0 && !adding && connected && (
         <div className="card"><div className="card-body">
@@ -110,7 +111,7 @@ export function GoogleTestsPage() {
   );
 }
 
-function NewTest({ onCancel }: { onCancel: () => void }) {
+function NewTest({ kind, onCancel }: { kind: GoogleTestKind; onCancel: () => void }) {
   const tips = useGoogleTestSuggestions();
   const create = useCreateGoogleTest();
   const nav = useNavigate();
@@ -118,11 +119,11 @@ function NewTest({ onCancel }: { onCancel: () => void }) {
   if (tips.isLoading) return <div className="loading">Loading…</div>;
   const blank: GoogleTestInput = {
     name: '',
-    kind: 'search',
+    kind,
     business_name: 'Kochin Jerky Company',
     logo_asset: null,
     logo_url: null,
-    daily_budget: 300,
+    daily_budget: kind === 'picture' ? 150 : 300,
     max_cpc: 10,
     days: 14,
     start_date: indiaToday(),
@@ -581,7 +582,7 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
   const [path1, setPath1] = useState(ad?.path1 ?? '');
   const [path2, setPath2] = useState(ad?.path2 ?? '');
   const [link, setLink] = useState(ad?.link ?? '');
-  const [source, setSource] = useState<'write' | 'content' | 'copy'>('write');
+  const [source, setSource] = useState<'write' | 'content' | 'copy' | 'upload'>('write');
   const [picked, setPicked] = useState<number | null>(null);
   const picture = t.kind === 'picture';
   const [img, setImg] = useState({ landscape: ad?.image_landscape ?? null, square: ad?.image_square ?? null, url: ad?.image_url ?? null, post: ad?.content_post_id ?? null } as { landscape: string | null; square: string | null; url: string | null; post: number | null });
@@ -666,6 +667,25 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
     else add.mutate(input, { onSuccess: () => (reset(), toast('Ad added')), onError: (err) => toast(err.message) });
   };
   const phrases = tips.data?.phrases ?? [];
+  if (!ad && !picture && source === 'upload') {
+    return (
+      <div className="card">
+        <div className="card-header"><h2>Add one yourself</h2><span className="subtle">{t.ads.length} of {L.maxAds}</span></div>
+        <div className="card-body test-form">
+          <div className="field wide">
+            <span>From</span>
+            <div className="seg" role="group" aria-label="Ad from">
+              <button type="button" onClick={() => setSource('write')}>Write it</button>
+              <button type="button" onClick={() => setSource('content')}>The content studio</button>
+              {t.ads.length > 0 && <button type="button" onClick={() => setSource('copy')}>One of these ads</button>}
+              <button type="button" aria-pressed><ImageUp aria-hidden /> Upload a picture</button>
+            </div>
+          </div>
+          <PictureTestFrom t={t} />
+        </div>
+      </div>
+    );
+  }
   const inner = (
     <form className="test-form" onSubmit={submit}>
       <label className="field">
@@ -679,6 +699,7 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
             <button type="button" aria-pressed={source === 'write'} onClick={() => (setSource('write'), setPicked(null))}>{picture ? 'Upload a picture' : 'Write it'}</button>
             <button type="button" aria-pressed={source === 'content'} onClick={() => (setSource('content'), setPicked(null))}>The content studio</button>
             {t.ads.length > 0 && <button type="button" aria-pressed={source === 'copy'} onClick={() => (setSource('copy'), setPicked(null))}>One of these ads</button>}
+            {!picture && <button type="button" aria-pressed={source === 'upload'} onClick={() => (setSource('upload'), setPicked(null))}><ImageUp aria-hidden /> Upload a picture</button>}
           </div>
         </div>
       )}
@@ -748,6 +769,49 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
         <p className="subtle">{picture ? 'Google shows the picture with one headline and one text at a time, so each must make sense on its own.' : 'Google mixes the headlines and descriptions, so each must make sense on its own.'}</p>
         {inner}
       </div>
+    </div>
+  );
+}
+
+/** Search ads are words only: pictures need a picture test, made here from this one's settings. */
+function PictureTestFrom({ t }: { t: GoogleTest }) {
+  const create = useCreateGoogleTest();
+  const nav = useNavigate();
+  const toast = useToast();
+  const make = () =>
+    create.mutate(
+      {
+        name: `${t.name} – pictures`.slice(0, 80),
+        kind: 'picture',
+        business_name: 'Kochin Jerky Company',
+        logo_asset: null,
+        logo_url: null,
+        daily_budget: Math.max(GOOGLE_MIN_DAILY_PER_AD, Math.round(t.daily_budget / Math.max(2, t.ads.length) / 10) * 10),
+        max_cpc: t.max_cpc,
+        days: t.days,
+        start_date: t.start_date < indiaToday() ? indiaToday() : t.start_date,
+        locations: t.locations,
+        age_min: t.age_min,
+        age_max: t.age_max,
+        gender: t.gender,
+        keywords: [],
+        link: t.link,
+        coupon_code: null,
+      },
+      { onSuccess: (n) => (toast('Picture test made: upload the logo, then add the pictures'), nav(`/marketing/google-tests/${n.id}`)), onError: (e) => toast(e.message) },
+    );
+  return (
+    <div className="field wide">
+      <p>
+        This is a <strong>search ads</strong> test: Google shows search ads as words only, so it has no room for a picture.
+        Your own pictures go in a <strong>picture ads</strong> test, shown in YouTube, Discover and Gmail feeds.
+      </p>
+      <div className="btn-row">
+        <button type="button" className="btn btn-primary" disabled={create.isPending} onClick={make}>
+          <ImageUp aria-hidden /> {create.isPending ? 'Making it…' : 'Make a picture ads test with these settings'}
+        </button>
+      </div>
+      <small className="subtle">Same places, ages, link and days. You upload the logo once, then each ad's picture, headline and text.</small>
     </div>
   );
 }
