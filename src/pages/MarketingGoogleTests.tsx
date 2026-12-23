@@ -4,6 +4,8 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, FlaskConical, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { AD_GENDERS, AD_GENDER_LABELS } from '../../shared/audience.ts';
+import { istDate, type Post } from '../../shared/content.ts';
+import { usePosts } from '../content-api.ts';
 import { MAX_DAILY_TOTAL } from '../../shared/ad-tests.ts';
 import {
   GOOGLE_INDIA,
@@ -500,14 +502,39 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
   const [descs, setDescs] = useState(ad?.descriptions.join('\n') ?? '');
   const [path1, setPath1] = useState(ad?.path1 ?? '');
   const [path2, setPath2] = useState(ad?.path2 ?? '');
+  const [link, setLink] = useState(ad?.link ?? '');
+  const [source, setSource] = useState<'write' | 'content' | 'copy'>('write');
+  const [picked, setPicked] = useState<number | null>(null);
   const busy = add.isPending || update.isPending;
-  const input: GoogleAdInput = { label: label.trim(), headlines: lines(heads), descriptions: lines(descs), path1: path1.trim() || null, path2: path2.trim() || null, link: ad?.link ?? null };
+  const input: GoogleAdInput = { label: label.trim(), headlines: lines(heads), descriptions: lines(descs), path1: path1.trim() || null, path2: path2.trim() || null, link: link.trim() || null };
   const reset = () => {
     setLabel('');
     setHeads('Kochin Jerky Company\n');
     setDescs('');
     setPath1('');
     setPath2('');
+    setLink('');
+    setPicked(null);
+    setSource('write');
+  };
+  /** A content studio post as a start: its slide lines become headlines, its caption sentences descriptions. */
+  const fromPost = (p: Post) => {
+    setPicked(p.id);
+    setLabel((x) => x || p.title.slice(0, 60));
+    const short = (list: string[], max: number) => [...new Set(list.map((x) => x.replace(/\s+/g, ' ').trim()).filter((x) => x && x.length <= max))];
+    const slideLines = p.slides.flatMap((sl) => [sl.headline.replace(/\n/g, ' '), ...sl.headline.split('\n'), sl.sub]);
+    setHeads(['Kochin Jerky Company', ...short(slideLines, L.headline)].slice(0, L.maxHeadlines).join('\n'));
+    const sentences = (p.captions.facebook || p.captions.instagram).split(/(?<=[.!?])\s+|\n+/);
+    setDescs(short(sentences.map((x) => x.replace(/#\S+/g, '')), L.description).slice(0, L.maxDescriptions).join('\n'));
+  };
+  const fromAd = (a: GoogleTestAd) => {
+    setPicked(a.id);
+    setLabel(`${a.label} (new version)`.slice(0, 60));
+    setHeads(a.headlines.join('\n'));
+    setDescs(a.descriptions.join('\n'));
+    setPath1(a.path1 ?? '');
+    setPath2(a.path2 ?? '');
+    setLink(a.link ?? '');
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -517,10 +544,32 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
   const phrases = tips.data?.phrases ?? [];
   const inner = (
     <form className="test-form" onSubmit={submit}>
-      <label className="field wide">
-        <span>Name of this ad</span>
+      <label className="field">
+        <span>Name it</span>
         <input className="input" required maxLength={60} placeholder="High protein angle" value={label} onChange={(e) => setLabel(e.target.value)} />
       </label>
+      {!ad && (
+        <div className="field wide">
+          <span>From</span>
+          <div className="seg" role="group" aria-label="Ad from">
+            <button type="button" aria-pressed={source === 'write'} onClick={() => (setSource('write'), setPicked(null))}>Write it</button>
+            <button type="button" aria-pressed={source === 'content'} onClick={() => (setSource('content'), setPicked(null))}>The content studio</button>
+            {t.ads.length > 0 && <button type="button" aria-pressed={source === 'copy'} onClick={() => (setSource('copy'), setPicked(null))}>One of these ads</button>}
+          </div>
+        </div>
+      )}
+      {!ad && source === 'content' && <StudioPostPick picked={picked} onPick={fromPost} />}
+      {!ad && source === 'copy' && (
+        <div className="field wide">
+          <span>Start from</span>
+          <div className="chips">
+            {t.ads.map((a) => (
+              <button key={a.id} type="button" className="btn btn-sm" aria-pressed={picked === a.id} onClick={() => fromAd(a)}>{a.label}</button>
+            ))}
+          </div>
+          <small className="subtle">Copies its text so you can change one thing, like the opening headline or the offer.</small>
+        </div>
+      )}
       <label className="field">
         <span>Headlines, one a line ({L.minHeadlines}–{L.maxHeadlines}, up to {L.headline} letters)</span>
         <textarea className="input" rows={8} value={heads} onChange={(e) => setHeads(e.target.value)} placeholder={'Kerala Beef Jerky\n25g Protein a Pack\nFree Shipping Over ₹499'} />
@@ -538,13 +587,17 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
           <input className="input" maxLength={L.path} placeholder="kerala" value={path2} disabled={!path1.trim()} onChange={(e) => setPath2(e.target.value)} />
         </div>
       </div>
+      <label className="field">
+        <span>Different link for this ad (optional)</span>
+        <input className="input" type="url" placeholder={t.link} value={link} onChange={(e) => setLink(e.target.value)} />
+      </label>
       <div className="field">
         <span>How it may look</span>
         <SearchPreview a={input} link={t.link} />
         {phrases.length > 0 && <small className="subtle">Searches that already sold: {phrases.slice(0, 6).join(', ')}. Using their words in headlines helps.</small>}
       </div>
       <div className="field wide btn-row">
-        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : ad ? 'Save' : 'Add this ad'}</button>
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : ad ? 'Save' : <><Plus aria-hidden /> Add ad</>}</button>
         {onDone && <button type="button" className="btn" onClick={onDone}>Cancel</button>}
       </div>
     </form>
@@ -552,8 +605,37 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
   if (ad) return inner;
   return (
     <div className="card">
-      <div className="card-header"><h2>Write an ad</h2><span className="subtle hide-sm">Google mixes the headlines and descriptions, so each must make sense on its own</span></div>
-      <div className="card-body">{inner}</div>
+      <div className="card-header"><h2>Add one yourself</h2><span className="subtle">{t.ads.length} of {L.maxAds}</span></div>
+      <div className="card-body">
+        <p className="subtle">Google mixes the headlines and descriptions, so each must make sense on its own.</p>
+        {inner}
+      </div>
+    </div>
+  );
+}
+
+/** Content studio posts, newest first: their words are a start for a search ad. */
+function StudioPostPick({ picked, onPick }: { picked: number | null; onPick: (p: Post) => void }) {
+  const day = (n: number) => istDate(new Date(Date.now() + n * 86_400_000).toISOString());
+  const { data, isLoading } = usePosts(day(-90), day(60));
+  const posts = (data ?? []).filter((p) => p.format !== 'story').reverse().slice(0, 24);
+  return (
+    <div className="field wide">
+      <span>Post</span>
+      {isLoading ? (
+        <span className="subtle">Loading posts…</span>
+      ) : posts.length ? (
+        <div className="ct-picker" role="radiogroup" aria-label="Post from the content studio">
+          {posts.map((p) => (
+            <button key={p.id} type="button" role="radio" className="ct-pick" aria-checked={picked === p.id} title={p.title} onClick={() => onPick(p)}>
+              {p.render_urls[0] ? <img src={p.render_urls[0]} alt={p.title} loading="lazy" /> : <span className="ct-pick-title">{p.title}</span>}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <span className="subtle">No posts yet. Make one in <Link to="/content">Content</Link>, then pick it here.</span>
+      )}
+      <small className="subtle">Uses the post's picture lines as headlines and its Facebook caption as descriptions, as a start: search ads are text only.</small>
     </div>
   );
 }
