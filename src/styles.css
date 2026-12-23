@@ -1317,3 +1317,8 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .ct-key { display: block; word-break: break-all; padding: 0.4rem 0.6rem; background: var(--surface-2, #f4f4f4); border-radius: 6px; }
 .ct-runner { display: grid; gap: 1rem; max-width: 900px; }
 .ct-runner h2 svg, .ct-plan-head h2 svg { vertical-align: -3px; }
+
+/* Analytics, quarterly view */
+.quarter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+.quarter-bar .select { width: auto; min-width: 220px; }
+.quarter-bar .btn { padding: 0 8px; }

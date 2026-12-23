@@ -2,7 +2,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, type Db } from './db.ts';
 import { insertOrder, type NewOrderRow } from './orders.ts';
-import { computeSales, listAllOrders } from './sales.ts';
+import { quarterLabel } from '../shared/orders.ts';
+import { computeQuarter, computeSales, listAllOrders } from './sales.ts';
 
 // All names and numbers are made up.
 const NOW = new Date('2026-12-03T06:00:00Z');
@@ -81,5 +82,39 @@ describe('sales', () => {
     assert.equal(listAllOrders(db, { scope: 'online' }).total, 60);
     assert.equal(all.rows.find((r) => r.channel === 'website')!.items, '2× OGB');
     assert.equal(listAllOrders(db, { search: 'Sample' }).total, 1);
+  });
+
+  test('quarter: calendar quarters, the quarter before, a year earlier, new customers', () => {
+    const db = openDb(':memory:');
+    order(db, { placed_at: '2025-11-05T10:00:00Z' }); // Q4 2025: Asha's first order
+    order(db, { placed_at: '2026-08-05T10:00:00Z', total: 1000 }); // Q3 2026
+    order(db, { placed_at: '2026-10-02T10:00:00Z' }); // Q4 2026, Asha again
+    order(db, { placed_at: '2026-12-02T10:00:00Z', email: 'ravi@example.com', phone_raw: '9847099999', total: 400 });
+    order(db, { channel: 'offline_retail', external_source: 'zoho_invoice', external_id: 'zb_2', number: 'INV-2', customer_name: 'Sample Store', email: null, phone_raw: null, total: 2400, payment_status: 'credit', placed_at: '2026-11-15T10:00:00Z', items: [] });
+
+    const q = computeQuarter(db, undefined, NOW);
+    assert.equal(q.quarter, '2026-10');
+    assert.equal(q.in_progress, true);
+    assert.equal(q.days_total, 92);
+    assert.equal(q.days_done, 64);
+    assert.equal(q.totals.all.now.revenue, 600 + 400 + 2400);
+    assert.equal(q.totals.all.now.new_customers, 2, 'Ravi and the store are new; Asha is not');
+    assert.equal(q.totals.all.prev.revenue, 1000);
+    assert.equal(q.totals.all.year_ago.revenue, 600);
+    assert.equal(q.totals.online.now.orders, 2);
+    assert.deepEqual(q.months.map((m) => m.month), ['2026-10', '2026-11', '2026-12']);
+    assert.equal(q.months[1].offline, 2400);
+    assert.equal(q.trend.length, 8);
+    assert.equal(q.trend.at(-1)!.quarter, '2026-10');
+    assert.equal(q.trend.at(-5)!.online, 600);
+    assert.deepEqual(q.quarters, ['2026-10', '2026-07', '2025-10']);
+    assert.equal(q.offline_without_items, 1);
+
+    assert.equal(quarterLabel('2026-10'), 'Q4 2026');
+    assert.equal(quarterLabel('2026-01'), 'Q1 2026');
+    const past = computeQuarter(db, '2025-10', NOW);
+    assert.equal(past.in_progress, false);
+    assert.equal(past.totals.all.now.new_customers, 1);
+    assert.equal(computeQuarter(db, '2030-01', NOW).quarter, '2026-10', 'a future quarter falls back to now');
   });
 });

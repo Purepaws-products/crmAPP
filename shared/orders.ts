@@ -346,3 +346,57 @@ export interface SalesAnalytics {
   offline_without_items: number;
   first_order_at: string | null;
 }
+
+// ---------- quarters ----------
+// Calendar quarters: Q1 is January to March. A quarter's key is its first month, e.g. '2026-10'.
+
+export interface QuarterTotals extends SalesTotals {
+  /** Customers whose first ever order falls in the quarter. */
+  new_customers: number;
+}
+
+export interface QuarterlySales {
+  quarter: string;
+  /** Every quarter with sales, plus the current one, newest first. */
+  quarters: string[];
+  /** The current quarter, still running. */
+  in_progress: boolean;
+  /** Days of the quarter gone and in all, for a quarter still running. */
+  days_done: number;
+  days_total: number;
+  /** The eight quarters ending with this one, oldest first. */
+  trend: { quarter: string; online: number; offline: number; online_orders: number; offline_orders: number }[];
+  /** The quarter's three months. */
+  months: SalesAnalytics['months'];
+  /** Per scope: this quarter, the one before, and the same quarter a year earlier. */
+  totals: Record<OrderScope, { now: QuarterTotals; prev: QuarterTotals; year_ago: QuarterTotals }>;
+  sources: SalesAnalytics['sources'];
+  products: SalesAnalytics['products'];
+  customers: SalesAnalytics['customers'];
+  offline_without_items: number;
+}
+
+/** The first month of the quarter holding a 'YYYY-MM' month. */
+export const quarterOf = (month: string) => {
+  const [y, m] = month.split('-').map(Number);
+  return `${y}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, '0')}`;
+};
+
+export const addMonths = (month: string, n: number) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+};
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** 'Q4 2026' for '2026-10'. */
+export function quarterLabel(q: string) {
+  const [y, m] = q.split('-').map(Number);
+  return `Q${(m - 1) / 3 + 1} ${y}`;
+}
+
+/** 'Oct–Dec 2026' for '2026-10'. */
+export function quarterMonths(q: string) {
+  const [y, m] = q.split('-').map(Number);
+  return `${SHORT_MONTHS[m - 1]}–${SHORT_MONTHS[m + 1]} ${y}`;
+}

@@ -30,7 +30,7 @@ import { removeTrackingPhoto, saveTrackingPhoto, trackingPhotoFile } from './tra
 import { MAX_BILL_BYTES } from './bills.ts';
 import type { ShippingStatus } from '../shared/shipping.ts';
 import { stockAlerts } from './stock.ts';
-import { computeSales, listAllOrders } from './sales.ts';
+import { computeQuarter, computeSales, listAllOrders } from './sales.ts';
 import type { WooConfig } from './woocommerce.ts';
 import { httpZohoSource, requireZoho, runZohoSync, zohoStatus, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { AUTO_DELIVER_HOURS, COURIERS, OFFLINE_CHANNELS, ORDER_CHANNELS, ORDER_SCOPES, ORDER_STAGES, PAYMENT_STATUSES, type HomeStats, type OrderSettings } from '../shared/orders.ts';
@@ -134,6 +134,11 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
 
   r.get('/sales', (_req, res) => {
     res.json(computeSales(db));
+  });
+
+  r.get('/sales/quarter', (req, res) => {
+    const { q } = parse(z.object({ q: z.string().regex(/^\d{4}-(01|04|07|10)$/).optional() }), req.query);
+    res.json(computeQuarter(db, q));
   });
 
   r.get('/settings', (_req, res) => {

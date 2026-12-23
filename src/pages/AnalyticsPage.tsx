@@ -17,12 +17,13 @@ import { Owner, StageBadge, stageColor } from '../components/StageBadge.tsx';
 import { OrderText } from '../components/OrderText.tsx';
 import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { ACTIVITY_ICONS, ACTIVITY_LABELS, useOpenLead } from '../components/LeadDrawer.tsx';
+import { Quarterly } from './AnalyticsQuarter.tsx';
 
-const ACCENT = '#b9121b'; // brand red: offline sales, or the latest month in a single series
-const INK = '#3f3f3f'; // online sales
-const NEUTRAL = '#a3a3a3'; // other months in a single series
-const AXIS = { fill: '#737373', fontSize: 12 };
-const GRID = 'rgb(23 23 23 / 6%)';
+export const ACCENT = '#b9121b'; // brand red: offline sales, or the latest month in a single series
+export const INK = '#3f3f3f'; // online sales
+export const NEUTRAL = '#a3a3a3'; // other months in a single series
+export const AXIS = { fill: '#737373', fontSize: 12 };
+export const GRID = 'rgb(23 23 23 / 6%)';
 
 const isScope = (v: string | null): v is OrderScope => !!v && (ORDER_SCOPES as readonly string[]).includes(v);
 
@@ -32,13 +33,29 @@ export function AnalyticsPage() {
   const [params, setParams] = useSearchParams();
   const scope: OrderScope = isScope(params.get('scope')) ? (params.get('scope') as OrderScope) : 'all';
   const months = sales.data?.months;
+  const byQuarter = params.get('view') === 'quarter';
+  const setView = (quarter: boolean) =>
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      if (quarter) next.set('view', 'quarter');
+      else {
+        next.delete('view');
+        next.delete('q');
+      }
+      return next;
+    });
 
   return (
     <>
       <div className="page-header">
         <div>
           <h1>Analytics</h1>
-          {months && <p className="muted">{fmtMonth(months[0].month, true)} to {fmtMonth(months[11].month, true)}</p>}
+          {!byQuarter && months && <p className="muted">{fmtMonth(months[0].month, true)} to {fmtMonth(months[11].month, true)}</p>}
+          {byQuarter && <p className="muted">Calendar quarters: Q1 is January to March</p>}
+        </div>
+        <div className="seg" role="group" aria-label="Period">
+          <button aria-pressed={!byQuarter} onClick={() => setView(false)}>Last 12 months</button>
+          <button aria-pressed={byQuarter} onClick={() => setView(true)}>Quarterly</button>
         </div>
       </div>
       <div className="scope-bar">
@@ -66,14 +83,20 @@ export function AnalyticsPage() {
         </span>
       </div>
 
-      {sales.isLoading && <div className="loading">Loading sales…</div>}
-      {sales.isError && <div className="empty">Sales couldn't be loaded. Check your connection, then refresh</div>}
-      {sales.data && <Sales data={sales.data} scope={scope} />}
+      {byQuarter ? (
+        <Quarterly scope={scope} />
+      ) : (
+        <>
+          {sales.isLoading && <div className="loading">Loading sales…</div>}
+          {sales.isError && <div className="empty">Sales couldn't be loaded. Check your connection, then refresh</div>}
+          {sales.data && <Sales data={sales.data} scope={scope} />}
 
-      <h2 className="section-heading">Leads and pipeline</h2>
-      {isLoading && <div className="loading">Loading analytics…</div>}
-      {isError && <div className="empty">Analytics couldn't be loaded. Check your connection, then refresh</div>}
-      {data && <Dashboard data={data} />}
+          <h2 className="section-heading">Leads and pipeline</h2>
+          {isLoading && <div className="loading">Loading analytics…</div>}
+          {isError && <div className="empty">Analytics couldn't be loaded. Check your connection, then refresh</div>}
+          {data && <Dashboard data={data} />}
+        </>
+      )}
     </>
   );
 }
@@ -97,14 +120,11 @@ function Sales({ data, scope }: { data: SalesAnalytics; scope: OrderScope }) {
   const onlineYear = data.totals.online.year.revenue;
   const offlineYear = data.totals.offline.year.revenue;
   const sources = data.sources.filter((s) => scope === 'all' || (scope === 'online') === (s.source === 'website'));
-  const maxSource = Math.max(1, ...sources.map((s) => s.revenue));
   const products = data.products[scope];
-  const maxProduct = Math.max(1, ...products.map((p) => p.revenue));
   const customers = data.customers[scope];
   const chart = data.months.map((m) => ({ ...m, label: fmtMonth(m.month), total: m.online + m.offline }));
   const value = (m: (typeof chart)[number]) => (scope === 'online' ? m.online : scope === 'offline' ? m.offline : m.total);
   const accentMonth = [...chart].reverse().find((m) => value(m) > 0)?.month;
-  const sharePct = (n: number) => (year.revenue ? Math.round((n / year.revenue) * 100) : 0);
 
   return (
     <>
@@ -176,89 +196,113 @@ function Sales({ data, scope }: { data: SalesAnalytics; scope: OrderScope }) {
           </ResponsiveContainer>
         </ChartCard>
 
-        <div className="card">
-          <div className="card-header"><h2>Where sales come from</h2></div>
-          <div className="card-body">
-            {sources.length === 0 ? (
-              <p className="subtle">No sales in the last 12 months</p>
-            ) : (
-              <ul className="share-list">
-                {sources.map((s) => (
-                  <li key={s.source}>
-                    <div className="share-top">
-                      <span>{SALES_SOURCE_LABELS[s.source]}</span>
-                      <span className="num">{fmtCurrency(s.revenue)}</span>
-                    </div>
-                    <div className="bar-track"><span className="bar-inline" style={{ display: 'block', width: `${(s.revenue / maxSource) * 100}%` }} /></div>
-                    <div className="subtle num">{fmtNumber(s.orders)} {s.orders === 1 ? 'order' : 'orders'} · {sharePct(s.revenue)}% of sales</div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
+        <SourcesCard sources={sources} total={year.revenue} empty="No sales in the last 12 months" />
       </div>
 
-      <div className="grid-2">
-        <div className="card">
-          <div className="card-header"><h2>Best-selling products</h2></div>
-          <div className="table-wrap" style={{ marginTop: 4 }}>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Product</th>
-                  <th className="hide-sm" style={{ width: '28%' }}><span className="sr-only">Share</span></th>
-                  <th className="right">Sold</th>
-                  <th className="right">Sales</th>
+      <ProductsAndCustomers products={products} customers={customers} scope={scope} withoutItems={data.offline_without_items} />
+    </>
+  );
+}
+
+export function SourcesCard({ sources, total, empty }: { sources: SalesAnalytics['sources']; total: number; empty: string }) {
+  const max = Math.max(1, ...sources.map((s) => s.revenue));
+  return (
+    <div className="card">
+      <div className="card-header"><h2>Where sales come from</h2></div>
+      <div className="card-body">
+        {sources.length === 0 ? (
+          <p className="subtle">{empty}</p>
+        ) : (
+          <ul className="share-list">
+            {sources.map((s) => (
+              <li key={s.source}>
+                <div className="share-top">
+                  <span>{SALES_SOURCE_LABELS[s.source]}</span>
+                  <span className="num">{fmtCurrency(s.revenue)}</span>
+                </div>
+                <div className="bar-track"><span className="bar-inline" style={{ display: 'block', width: `${(s.revenue / max) * 100}%` }} /></div>
+                <div className="subtle num">{fmtNumber(s.orders)} {s.orders === 1 ? 'order' : 'orders'} · {total ? Math.round((s.revenue / total) * 100) : 0}% of sales</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ProductsAndCustomers({
+  products,
+  customers,
+  scope,
+  withoutItems,
+}: {
+  products: SalesAnalytics['products'][OrderScope];
+  customers: SalesAnalytics['customers'][OrderScope];
+  scope: OrderScope;
+  withoutItems: number;
+}) {
+  const maxProduct = Math.max(1, ...products.map((p) => p.revenue));
+  return (
+    <div className="grid-2">
+      <div className="card">
+        <div className="card-header"><h2>Best-selling products</h2></div>
+        <div className="table-wrap" style={{ marginTop: 4 }}>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th className="hide-sm" style={{ width: '28%' }}><span className="sr-only">Share</span></th>
+                <th className="right">Sold</th>
+                <th className="right">Sales</th>
+              </tr>
+            </thead>
+            <tbody>
+              {products.length === 0 && <tr><td colSpan={4} className="subtle">No line items yet</td></tr>}
+              {products.map((p) => (
+                <tr key={p.sku || p.name}>
+                  <td>{p.name}</td>
+                  <td className="hide-sm"><div className="bar-track"><div className="bar-inline" style={{ width: `${(p.revenue / maxProduct) * 100}%` }} /></div></td>
+                  <td className="right num">{fmtNumber(p.quantity)}</td>
+                  <td className="right num">{fmtCurrency(p.revenue)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {products.length === 0 && <tr><td colSpan={4} className="subtle">No line items yet</td></tr>}
-                {products.map((p) => (
-                  <tr key={p.sku || p.name}>
-                    <td>{p.name}</td>
-                    <td className="hide-sm"><div className="bar-track"><div className="bar-inline" style={{ width: `${(p.revenue / maxProduct) * 100}%` }} /></div></td>
-                    <td className="right num">{fmtNumber(p.quantity)}</td>
-                    <td className="right num">{fmtCurrency(p.revenue)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {scope !== 'online' && data.offline_without_items > 0 && (
-            <div className="card-foot subtle">
-              {fmtNumber(data.offline_without_items)} offline {data.offline_without_items === 1 ? 'order has' : 'orders have'} no line items (Zoho invoices imported as history), so they count in sales but not here
-            </div>
-          )}
+              ))}
+            </tbody>
+          </table>
         </div>
-        <div className="card">
-          <div className="card-header"><h2>Top customers</h2></div>
-          <div className="table-wrap" style={{ marginTop: 4 }}>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Customer</th>
-                  {scope === 'all' && <th className="hide-sm">Channel</th>}
-                  <th className="right">Orders</th>
-                  <th className="right">Sales</th>
-                </tr>
-              </thead>
-              <tbody>
-                {customers.length === 0 && <tr><td colSpan={4} className="subtle">No customers yet</td></tr>}
-                {customers.map((c, i) => (
-                  <tr key={`${c.name}-${i}`}>
-                    <td>{c.name}</td>
-                    {scope === 'all' && <td className="hide-sm subtle">{c.online ? 'Online' : 'Offline'}</td>}
-                    <td className="right num">{fmtNumber(c.orders)}</td>
-                    <td className="right num">{fmtCurrency(c.revenue)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {scope !== 'online' && withoutItems > 0 && (
+          <div className="card-foot subtle">
+            {fmtNumber(withoutItems)} offline {withoutItems === 1 ? 'order has' : 'orders have'} no line items (Zoho invoices imported as history), so they count in sales but not here
           </div>
+        )}
+      </div>
+      <div className="card">
+        <div className="card-header"><h2>Top customers</h2></div>
+        <div className="table-wrap" style={{ marginTop: 4 }}>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Customer</th>
+                {scope === 'all' && <th className="hide-sm">Channel</th>}
+                <th className="right">Orders</th>
+                <th className="right">Sales</th>
+              </tr>
+            </thead>
+            <tbody>
+              {customers.length === 0 && <tr><td colSpan={4} className="subtle">No customers yet</td></tr>}
+              {customers.map((c, i) => (
+                <tr key={`${c.name}-${i}`}>
+                  <td>{c.name}</td>
+                  {scope === 'all' && <td className="hide-sm subtle">{c.online ? 'Online' : 'Offline'}</td>}
+                  <td className="right num">{fmtNumber(c.orders)}</td>
+                  <td className="right num">{fmtCurrency(c.revenue)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

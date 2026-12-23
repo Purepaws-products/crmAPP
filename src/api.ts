@@ -49,6 +49,7 @@ import type {
   OrderScope,
   OrderSettings,
   OrderStage,
+  QuarterlySales,
   SalesAnalytics,
   ShipPlan,
   ZohoSyncResult,
@@ -663,6 +664,12 @@ export const useOrderList = (q: { scope: OrderScope; search: string; stage: Orde
     placeholderData: keepPreviousData,
   });
 
+export const useQuarterSales = (q?: string) =>
+  useQuery({
+    queryKey: ['orders', 'sales', 'quarter', q ?? 'current'],
+    queryFn: () => request<QuarterlySales>(`/orders/sales/quarter${q ? `?q=${q}` : ''}`),
+    placeholderData: (prev) => prev,
+  });
 export const useSales = () => useQuery({ queryKey: ['orders', 'sales'], queryFn: () => request<SalesAnalytics>('/orders/sales') });
 
 export const useOrder = (id: number | null) =>

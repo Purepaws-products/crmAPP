@@ -9,6 +9,10 @@ import {
   type OrderListRow,
   type OrderScope,
   type OrderStage,
+  addMonths,
+  quarterOf,
+  type QuarterlySales,
+  type QuarterTotals,
   type SalesAnalytics,
   type SalesSource,
   type SalesTotals,
@@ -63,18 +67,7 @@ export function computeSales(db: Db, now = new Date()): SalesAnalytics {
   const inYear = new Set(months);
   const year = rows.filter((r) => inYear.has(monthOf(r.placed_at)));
 
-  const monthly = months.map((month) => {
-    const inMonth = year.filter((r) => monthOf(r.placed_at) === month);
-    const on = inMonth.filter(online);
-    const off = inMonth.filter((r) => !online(r));
-    return {
-      month,
-      online: on.reduce((s, r) => s + r.total, 0),
-      offline: off.reduce((s, r) => s + r.total, 0),
-      online_orders: on.length,
-      offline_orders: off.length,
-    };
-  });
+  const monthly = months.map((month) => monthRow(year, month));
 
   const totals = Object.fromEntries(
     ORDER_SCOPES.map((scope) => {
@@ -90,20 +83,71 @@ export function computeSales(db: Db, now = new Date()): SalesAnalytics {
     }),
   ) as SalesAnalytics['totals'];
 
-  const sources = SALES_SOURCES.map((source) => {
-    const s = year.filter((r) => sourceOf(r) === source);
+  // Products sold in the last 12 months, by line revenue.
+  const since = monthStartIso(months[0]);
+  const { products, offline_without_items: offlineWithoutItems } = linesBetween(db, since, monthStartIso(addMonths(thisMonth, 1)));
+
+  return {
+    months: monthly,
+    totals,
+    sources: sourcesOf(year),
+    products,
+    customers: topCustomers(year),
+    offline_without_items: offlineWithoutItems,
+    first_order_at: (db.prepare(`SELECT MIN(placed_at) AS t FROM orders WHERE ${SALE_WHERE}`).get() as { t: string | null }).t,
+  };
+}
+
+/** Midnight in India on the 1st of a 'YYYY-MM' month, as a UTC ISO time. */
+const monthStartIso = (month: string) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 1) - IST_MS).toISOString();
+};
+
+function monthRow(rows: SaleRow[], month: string) {
+  const inMonth = rows.filter((r) => monthOf(r.placed_at) === month);
+  const on = inMonth.filter(online);
+  const off = inMonth.filter((r) => !online(r));
+  return {
+    month,
+    online: on.reduce((s, r) => s + r.total, 0),
+    offline: off.reduce((s, r) => s + r.total, 0),
+    online_orders: on.length,
+    offline_orders: off.length,
+  };
+}
+
+function sourcesOf(rows: SaleRow[]) {
+  return SALES_SOURCES.map((source) => {
+    const s = rows.filter((r) => sourceOf(r) === source);
     return { source, revenue: s.reduce((a, r) => a + r.total, 0), orders: s.length };
   }).filter((s) => s.orders > 0);
+}
 
-  // Products sold in the last 12 months, by line revenue.
-  const since = new Date(Date.UTC(y, m - 12, 1) - IST_MS).toISOString();
+function topCustomers(rows: SaleRow[]) {
+  return Object.fromEntries(
+    ORDER_SCOPES.map((scope) => {
+      const by = new Map<string, { name: string; orders: number; revenue: number; online: boolean }>();
+      for (const r of rows.filter((x) => matches(scope, x))) {
+        const c = by.get(customerKey(r)) ?? { name: r.customer_name, orders: 0, revenue: 0, online: online(r) };
+        c.orders++;
+        c.revenue += r.total;
+        by.set(customerKey(r), c);
+      }
+      return [scope, [...by.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 8)];
+    }),
+  ) as SalesAnalytics['customers'];
+}
+
+/** Best-selling products between two times, and how many offline orders there have no line items. */
+function linesBetween(db: Db, since: string, until: string) {
   const lines = db
     .prepare(
       `SELECT o.channel, COALESCE(i.name, oi.name) AS name, COALESCE(i.sku, oi.sku) AS sku, oi.quantity, oi.line_total
        FROM order_items oi JOIN orders o ON o.id = oi.order_id LEFT JOIN items i ON i.id = oi.item_id
-       WHERE ${saleWhere('o.')} AND o.placed_at >= ?`,
+       WHERE ${saleWhere('o.')} AND o.placed_at >= ? AND o.placed_at < ?`,
     )
-    .all(since) as { channel: OrderChannel; name: string; sku: string; quantity: number; line_total: number }[];
+    .all(since, until) as { channel: OrderChannel; name: string; sku: string; quantity: number; line_total: number }[];
   const products = Object.fromEntries(
     ORDER_SCOPES.map((scope) => {
       const by = new Map<string, { name: string; sku: string; quantity: number; revenue: number }>();
@@ -117,37 +161,82 @@ export function computeSales(db: Db, now = new Date()): SalesAnalytics {
       return [scope, [...by.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 8)];
     }),
   ) as SalesAnalytics['products'];
-
-  const customers = Object.fromEntries(
-    ORDER_SCOPES.map((scope) => {
-      const by = new Map<string, { name: string; orders: number; revenue: number; online: boolean }>();
-      for (const r of year.filter((x) => matches(scope, x))) {
-        const c = by.get(customerKey(r)) ?? { name: r.customer_name, orders: 0, revenue: 0, online: online(r) };
-        c.orders++;
-        c.revenue += r.total;
-        by.set(customerKey(r), c);
-      }
-      return [scope, [...by.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 8)];
-    }),
-  ) as SalesAnalytics['customers'];
-
-  const offlineWithoutItems = (
+  const offline_without_items = (
     db
       .prepare(
         `SELECT COUNT(*) AS n FROM orders o WHERE ${saleWhere('o.')}
-         AND o.channel != 'website' AND o.placed_at >= ? AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id)`,
+         AND o.channel != 'website' AND o.placed_at >= ? AND o.placed_at < ? AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id)`,
       )
-      .get(since) as { n: number }
+      .get(since, until) as { n: number }
   ).n;
+  return { products, offline_without_items };
+}
+
+/** Sales for one calendar quarter (key = its first month), against the quarter before and the same one a year earlier. */
+export function computeQuarter(db: Db, quarter: string | undefined, now = new Date()): QuarterlySales {
+  const rows = db
+    .prepare(`SELECT id, channel, external_source, customer_name, email, phone, total, placed_at FROM orders WHERE ${SALE_WHERE} ORDER BY placed_at`)
+    .all() as unknown as SaleRow[];
+  const current = quarterOf(monthOf(now.toISOString()));
+  const q = quarter && quarter <= current ? quarterOf(quarter) : current;
+  const qOf = (r: SaleRow) => quarterOf(monthOf(r.placed_at));
+
+  // Whose first ever order fell in which quarter (rows are oldest first).
+  const firstQuarter = new Map<string, string>();
+  for (const r of rows) if (!firstQuarter.has(customerKey(r))) firstQuarter.set(customerKey(r), qOf(r));
+
+  const inQuarter = (key: string) => rows.filter((r) => qOf(r) === key);
+  const qTotals = (sc: SaleRow[], key: string): QuarterTotals => ({
+    ...totalsOf(sc),
+    new_customers: new Set(sc.map(customerKey).filter((k) => firstQuarter.get(k) === key)).size,
+  });
+  const now_ = inQuarter(q);
+  const prevKey = addMonths(q, -3);
+  const yearKey = addMonths(q, -12);
+  const prev = inQuarter(prevKey);
+  const yearAgo = inQuarter(yearKey);
+  const totals = Object.fromEntries(
+    ORDER_SCOPES.map((scope) => {
+      const f = (sc: SaleRow[]) => sc.filter((r) => matches(scope, r));
+      return [scope, { now: qTotals(f(now_), q), prev: qTotals(f(prev), prevKey), year_ago: qTotals(f(yearAgo), yearKey) }];
+    }),
+  ) as QuarterlySales['totals'];
+
+  const trend = Array.from({ length: 8 }, (_, i) => addMonths(q, (i - 7) * 3)).map((key) => {
+    const sc = inQuarter(key);
+    const on = sc.filter(online);
+    const off = sc.filter((r) => !online(r));
+    return {
+      quarter: key,
+      online: on.reduce((s, r) => s + r.total, 0),
+      offline: off.reduce((s, r) => s + r.total, 0),
+      online_orders: on.length,
+      offline_orders: off.length,
+    };
+  });
+
+  const quarters = new Set<string>([current]);
+  for (const r of rows) quarters.add(qOf(r));
+
+  const start = new Date(monthStartIso(q)).getTime();
+  const end = new Date(monthStartIso(addMonths(q, 3))).getTime();
+  const days_total = Math.round((end - start) / 86_400_000);
+  const in_progress = q === current;
+  const { products, offline_without_items } = linesBetween(db, monthStartIso(q), monthStartIso(addMonths(q, 3)));
 
   return {
-    months: monthly,
+    quarter: q,
+    quarters: [...quarters].filter((k) => k <= current).sort().reverse(),
+    in_progress,
+    days_done: in_progress ? Math.min(days_total, Math.ceil((now.getTime() - start) / 86_400_000)) : days_total,
+    days_total,
+    trend,
+    months: [0, 1, 2].map((i) => monthRow(now_, addMonths(q, i))),
     totals,
-    sources,
+    sources: sourcesOf(now_),
     products,
-    customers,
-    offline_without_items: offlineWithoutItems,
-    first_order_at: (db.prepare(`SELECT MIN(placed_at) AS t FROM orders WHERE ${SALE_WHERE}`).get() as { t: string | null }).t,
+    customers: topCustomers(now_),
+    offline_without_items,
   };
 }
 
