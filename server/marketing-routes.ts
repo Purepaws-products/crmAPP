@@ -26,6 +26,7 @@ import {
   syncGoogleTests,
   updateGoogleAd,
   updateGoogleTest,
+  uploadGoogleImage,
 } from './google-tests.ts';
 import { GOOGLE_LIMITS, GOOGLE_MAX_CPC } from '../shared/google-tests.ts';
 import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleMutate, httpGooglePost, httpGoogleSearch, syncGoogleAds, type GoogleMutate, type GooglePost, type GoogleSearch } from './google-ads.ts';
@@ -423,6 +424,10 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
   const place = z.object({ id: z.string().regex(/^\d+$/), name: z.string().min(1) });
   const googleTestInput = z.object({
     name: z.string().trim().min(2, 'Name the test').max(80),
+    kind: z.enum(['search', 'picture']).default('search'),
+    logo_asset: z.string().regex(/^customers\/\d+\/assets\/\d+$/).nullable().default(null),
+    logo_url: z.string().max(80_000).nullable().default(null),
+    business_name: z.string().trim().max(GOOGLE_LIMITS.businessName).default('Kochin Jerky Company'),
     daily_budget: z.number().min(1).max(MAX_DAILY_TOTAL),
     max_cpc: z.number().min(1).max(GOOGLE_MAX_CPC),
     days: z.number().int().min(3, 'Run a test at least 3 days').max(30),
@@ -437,6 +442,11 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
   });
   const googleAdInput = z.object({
     label: z.string().trim().min(1, 'Name the ad').max(60),
+    image_landscape: z.string().regex(/^customers\/\d+\/assets\/\d+$/).nullable().default(null),
+    image_square: z.string().regex(/^customers\/\d+\/assets\/\d+$/).nullable().default(null),
+    // A small preview (data URL) made in the browser.
+    image_url: z.string().max(80_000).nullable().default(null),
+    content_post_id: z.number().int().positive().nullable().default(null),
     headlines: z.array(z.string().max(60)).max(GOOGLE_LIMITS.maxHeadlines + 5),
     descriptions: z.array(z.string().max(180)).max(GOOGLE_LIMITS.maxDescriptions + 4),
     path1: z.string().max(30).nullable(),
@@ -459,6 +469,14 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     const { cfg, mutate } = googleWrite();
     await meta502(() => sendGoogleAudience(db, cfg, mutate, opts.googlePost ?? httpGooglePost(cfg), key));
     res.json(googleAudienceStatus(db));
+  });
+
+  /** A picture (already cut to size in the browser) added to Google's asset library. */
+  r.post('/google/images', express.raw({ type: ['image/jpeg', 'image/png'], limit: '5mb' }), async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'Send a JPG or PNG image.');
+    const kind = z.enum(['landscape', 'square', 'logo']).parse(req.query.kind ?? 'square');
+    const { mutate } = googleWrite();
+    res.json(await meta502(() => uploadGoogleImage(mutate, req.body as Buffer, kind)));
   });
 
   r.get('/google/tests', (_req, res) => {

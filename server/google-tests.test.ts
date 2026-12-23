@@ -17,6 +17,7 @@ import {
   startGoogleTest,
   syncGoogleTests,
   updateGoogleAd,
+  uploadGoogleImage,
 } from './google-tests.ts';
 import type { GoogleAdInput, GoogleTestInput } from '../shared/google-tests.ts';
 
@@ -255,5 +256,99 @@ describe('Google ad tests: audience, customer lists and Claude', () => {
     assert.equal(r.test.ads[0].headlines.length, 3, 'the long headline is dropped');
     assert.equal(r.test.ads[0].path1, 'beef-jerky');
     assert.match(r.notes[0], /Too short.*left out/);
+  });
+});
+
+describe('Google picture ad tests', () => {
+  const pic = (label: string, n: number): GoogleAdInput => ({
+    label,
+    headlines: [`${label} beef jerky from Kerala`],
+    descriptions: ['Slow-dried beef with Kerala spices, delivered across India.'],
+    path1: 'ignored',
+    path2: null,
+    link: null,
+    image_landscape: `customers/1234567890/assets/${n}1`,
+    image_square: `customers/1234567890/assets/${n}2`,
+    image_url: 'data:image/jpeg;base64,AAAA',
+    content_post_id: null,
+  });
+  /** Numbers each campaign, ad group and ad by its place, like Google does. */
+  function fakeGoogle() {
+    const calls: Record<string, unknown>[][] = [];
+    const mutate: GoogleMutate = async (ops) => {
+      calls.push(structuredClone(ops));
+      let c = 0, g = 0, a = 0;
+      return ops.map((o) => {
+        if ('assetOperation' in o) return { assetResult: { resourceName: 'customers/1234567890/assets/555' } };
+        if ('campaignOperation' in o) return { campaignResult: { resourceName: `customers/1234567890/campaigns/${900 + c++}` } };
+        if ('adGroupOperation' in o) return { adGroupResult: { resourceName: `customers/1234567890/adGroups/${700 + g++}` } };
+        if ('adGroupAdOperation' in o) return { adGroupAdResult: { resourceName: `customers/1234567890/adGroupAds/${700 + a}~${81 + a++}` } };
+        return {};
+      });
+    };
+    return { calls, mutate };
+  }
+  function pictureSetup(logo: string | null = 'customers/1234567890/assets/9') {
+    const db = openDb(':memory:');
+    saveMarketingSettings(db, { target_cpa: 100, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2, free_ship_cost: 0 });
+    const t = createGoogleTest(db, { ...input, kind: 'picture', daily_budget: 150, logo_asset: logo, logo_url: null, business_name: 'Kochin Jerky Company' });
+    addGoogleAd(db, t.id, pic('Protein', 1));
+    addGoogleAd(db, t.id, pic('Gift', 2));
+    return { db, id: t.id };
+  }
+
+  test('no keywords, a picture and short text per ad, and a budget per ad', () => {
+    const { db, id } = pictureSetup();
+    const t = getGoogleTest(db, id)!;
+    assert.equal(t.kind, 'picture');
+    assert.deepEqual(t.keywords, []);
+    assert.equal(t.ads[0].path1, null);
+    assert.throws(() => addGoogleAd(db, id, { ...pic('X', 3), image_square: null }), /Upload a picture/);
+    assert.throws(() => addGoogleAd(db, id, { ...pic('X', 3), headlines: ['This headline is much longer than forty letters'] }), /40/);
+    assert.throws(() => createGoogleTest(db, { ...input, kind: 'picture', daily_budget: 50 }), /₹100/);
+  });
+
+  test('images upload as assets', async () => {
+    const g = fakeGoogle();
+    assert.deepEqual(await uploadGoogleImage(g.mutate, Buffer.from('jpeg'), 'square', NOW), { asset: 'customers/1234567890/assets/555' });
+    const op = (g.calls[0][0] as { assetOperation: { create: { type: string; imageAsset: { data: string } } } }).assetOperation.create;
+    assert.equal(op.type, 'IMAGE');
+    assert.equal(op.imageAsset.data, Buffer.from('jpeg').toString('base64'));
+  });
+
+  test('each ad gets its own paused Demand Gen campaign; start, pause and sync use them', async () => {
+    const { db, id } = pictureSetup();
+    const noLogo = pictureSetup(null);
+    await assert.rejects(createInGoogle(noLogo.db, cfg, fakeGoogle().mutate, noLogo.id, NOW), /logo/);
+    const g = fakeGoogle();
+    const t = await createInGoogle(db, cfg, g.mutate, id, NOW);
+    const ops = g.calls[0] as Record<string, Record<string, Record<string, unknown>>>[];
+    const camps = ops.filter((o) => o.campaignOperation).map((o) => o.campaignOperation.create);
+    assert.equal(camps.length, 2);
+    assert.ok(camps.every((c) => c.advertisingChannelType === 'DEMAND_GEN' && c.status === 'PAUSED'));
+    assert.deepEqual(camps[0].targetSpend, { cpcBidCeilingMicros: '10000000' });
+    assert.match(String(camps[0].finalUrlSuffix), /utm_content=\{creative\}/);
+    assert.deepEqual(ops.filter((o) => o.campaignBudgetOperation).map((o) => o.campaignBudgetOperation.create.amountMicros), ['150000000', '150000000']);
+    const adOp = ops.find((o) => o.adGroupAdOperation)!.adGroupAdOperation.create as { ad: { demandGenMultiAssetAd: Record<string, unknown> } };
+    const dg = adOp.ad.demandGenMultiAssetAd;
+    assert.deepEqual(dg.marketingImages, [{ asset: 'customers/1234567890/assets/11' }]);
+    assert.deepEqual(dg.squareMarketingImages, [{ asset: 'customers/1234567890/assets/12' }]);
+    assert.deepEqual(dg.logoImages, [{ asset: 'customers/1234567890/assets/9' }]);
+    assert.equal(dg.businessName, 'Kochin Jerky Company');
+    assert.ok(!ops.some((o) => o.adGroupCriterionOperation?.create && 'keyword' in o.adGroupCriterionOperation.create), 'no keywords');
+
+    assert.deepEqual(t.ads.map((a) => [a.campaign_id, a.ad_group_id, a.ad_id]), [['900', '700', '81'], ['901', '701', '82']]);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ad_coupons WHERE platform = 'google'").get()!.n, 0, 'a code is not tied to one of the campaigns');
+
+    await startGoogleTest(db, cfg, g.mutate, id, NOW);
+    const started = (g.calls.at(-1)! as { campaignOperation: { update: { resourceName: string; status: string } } }[]).map((o) => o.campaignOperation.update);
+    assert.deepEqual(started.map((u) => [u.resourceName, u.status]), [['customers/1234567890/campaigns/900', 'ENABLED'], ['customers/1234567890/campaigns/901', 'ENABLED']]);
+
+    await pauseGoogleAd(db, cfg, g.mutate, id, t.ads[0].id, true);
+    assert.deepEqual((g.calls.at(-1)![0] as { campaignOperation: unknown }).campaignOperation, { update: { resourceName: 'customers/1234567890/campaigns/900', status: 'PAUSED' }, updateMask: 'status' });
+
+    const queries: string[] = [];
+    await syncGoogleTests(db, async (q) => (queries.push(q), []), NOW);
+    assert.ok(queries.some((q) => /campaign\.id IN \(900, ?901\)/.test(q)), queries.join('\n'));
   });
 });

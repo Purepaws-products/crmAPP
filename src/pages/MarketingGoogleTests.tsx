@@ -2,7 +2,7 @@
 // test here, create it in Google (paused), start it when ready, and see which ad brings store orders.
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, FlaskConical, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { ArrowLeft, FlaskConical, ImageUp, Pause, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { AD_GENDERS, AD_GENDER_LABELS } from '../../shared/audience.ts';
 import { istDate, type Post } from '../../shared/content.ts';
 import { usePosts } from '../content-api.ts';
@@ -12,7 +12,9 @@ import {
   excludedAges,
   GOOGLE_LIMITS as L,
   GOOGLE_MIN_DAILY_PER_AD,
+  GOOGLE_TEST_KIND_LABELS,
   GOOGLE_TEST_STATUS_LABELS,
+  type GoogleTestKind,
   type GoogleAdInput,
   type GooglePlace,
   type GoogleTest,
@@ -35,7 +37,9 @@ import {
   useSetGoogleAutopilot,
   useUpdateGoogleAd,
   useUpdateGoogleTest,
+  uploadGoogleImage,
 } from '../api.ts';
+import { cutFor, preview, tooSmall } from './google-images.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { useToast } from '../components/Toast.tsx';
 import { VerdictBadge } from './MarketingInsights.tsx';
@@ -43,6 +47,9 @@ import { VerdictBadge } from './MarketingInsights.tsx';
 const money = (n: number | null) => (n == null ? '–' : fmtCurrency(Math.round(n)));
 const indiaToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 const statusClass = (s: GoogleTest['status']) => (s === 'running' ? ' won' : s === 'finished' || s === 'stopped' ? ' lost' : '');
+/** What a test can spend a day: search ads share one budget; each picture ad has its own. */
+const dailyTotal = (t: GoogleTestInput & { ads: { paused_reason: string | null }[] }, liveOnly = false) =>
+  t.kind === 'picture' ? t.daily_budget * Math.max(1, liveOnly ? t.ads.filter((a) => !a.paused_reason).length : t.ads.length) : t.daily_budget;
 const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
 const APPROVAL: Record<string, string> = { APPROVED: 'Approved', APPROVED_LIMITED: 'Approved, limited', DISAPPROVED: 'Disapproved', AREA_OF_INTEREST_ONLY: 'Limited', UNKNOWN: 'In review', UNSPECIFIED: 'In review' };
 
@@ -89,7 +96,7 @@ export function GoogleTestsPage() {
                   <td><Link to={`/marketing/google-tests/${t.id}`}>{t.name}</Link>{t.autopilot && <span className="subtle"> · test mode</span>}</td>
                   <td><span className={`badge${statusClass(t.status)}`}>{GOOGLE_TEST_STATUS_LABELS[t.status]}</span></td>
                   <td className="right num">{t.ads.length}</td>
-                  <td className="right num">{money(t.daily_budget)}</td>
+                  <td className="right num">{money(dailyTotal(t))}</td>
                   <td>{fmtDate(t.start_date)}{t.end_date ? ` – ${fmtDate(t.end_date)}` : ` · ${t.days} days`}</td>
                   <td className="right num">{money(t.ads.reduce((s, a) => s + a.spend, 0))}</td>
                   <td className="right num">{fmtNumber(t.ads.reduce((s, a) => s + a.store_orders, 0))}</td>
@@ -111,6 +118,10 @@ function NewTest({ onCancel }: { onCancel: () => void }) {
   if (tips.isLoading) return <div className="loading">Loading…</div>;
   const blank: GoogleTestInput = {
     name: '',
+    kind: 'search',
+    business_name: 'Kochin Jerky Company',
+    logo_asset: null,
+    logo_url: null,
     daily_budget: 300,
     max_cpc: 10,
     days: 14,
@@ -147,8 +158,26 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
   const [keywords, setKeywords] = useState(initial.keywords.join('\n'));
   const set = <K extends keyof GoogleTestInput>(k: K, v: GoogleTestInput[K]) => setS((x) => ({ ...x, [k]: v }));
   const n = Math.max(2, ads);
-  const min = GOOGLE_MIN_DAILY_PER_AD * n;
+  const picture = s.kind === 'picture';
+  const min = picture ? GOOGLE_MIN_DAILY_PER_AD : GOOGLE_MIN_DAILY_PER_AD * n;
+  const total = picture ? s.daily_budget * n : s.daily_budget;
   const clicks = s.max_cpc ? Math.floor(s.daily_budget / s.max_cpc) : 0;
+  const toast = useToast();
+  const [logoBusy, setLogoBusy] = useState(false);
+  const uploadLogo = async (file: File | undefined) => {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png'].includes(file.type)) return toast('Use a JPG or PNG image.');
+    setLogoBusy(true);
+    try {
+      const { asset } = await uploadGoogleImage(await cutFor(file, 'logo'), 'logo');
+      const url = await preview(file, 128, 128);
+      setS((x) => ({ ...x, logo_asset: asset, logo_url: url }));
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLogoBusy(false);
+    }
+  };
   const tips = useGoogleTestSuggestions().data;
   const who = tips?.audience;
   const left = excludedAges(s.age_min, s.age_max).length;
@@ -162,18 +191,53 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
         <span>Name</span>
         <input className="input" required minLength={2} maxLength={80} placeholder="Gift box vs high protein" value={s.name} onChange={(e) => set('name', e.target.value)} />
       </label>
+      <div className="field wide">
+        <span>Kind of ads</span>
+        <div className="seg" role="group" aria-label="Kind of ads">
+          {(Object.keys(GOOGLE_TEST_KIND_LABELS) as GoogleTestKind[]).map((k) => (
+            <button key={k} type="button" disabled={ads > 0 && (s.kind ?? 'search') !== k} aria-pressed={(s.kind ?? 'search') === k} onClick={() => set('kind', k)}>{GOOGLE_TEST_KIND_LABELS[k]}</button>
+          ))}
+        </div>
+        <small className="subtle">
+          {picture
+            ? 'Each ad has its own picture, headline and text, shown in YouTube, Discover and Gmail feeds. Each gets its own campaign and budget, like Meta ad sets, so Google can\'t favour one.'
+            : 'Text ads on Google Search for your keywords, taking turns evenly.'}
+          {ads > 0 && ' Remove the ads to change the kind.'}
+        </small>
+      </div>
       <label className="field">
-        <span>Budget for the whole test, a day (₹)</span>
+        <span>{picture ? 'Budget per ad, a day (₹)' : 'Budget for the whole test, a day (₹)'}</span>
         <input className="input num" type="number" min={min} max={MAX_DAILY_TOTAL} step={10} value={s.daily_budget} onChange={(e) => set('daily_budget', Number(e.target.value))} />
-        <small className={s.daily_budget < min || s.daily_budget > MAX_DAILY_TOTAL ? 'warn' : 'subtle'}>
-          The ads share it. At least {money(min)} for {n} ads; up to {money(s.daily_budget * s.days)} in all.
+        <small className={s.daily_budget < min || total > MAX_DAILY_TOTAL ? 'warn' : 'subtle'}>
+          {picture ? `With ${n} ads: ${money(total)} a day, up to ${money(total * s.days)} in all.` : `The ads share it. At least ${money(min)} for ${n} ads; up to ${money(s.daily_budget * s.days)} in all.`}
         </small>
       </label>
       <label className="field">
-        <span>Most for one click (₹)</span>
+        <span>{picture ? 'Most for one click, cap (₹)' : 'Most for one click (₹)'}</span>
         <input className="input num" type="number" min={1} max={200} step={1} value={s.max_cpc} onChange={(e) => set('max_cpc', Number(e.target.value))} />
-        <small className="subtle">At least {fmtNumber(clicks)} clicks a day for the budget. Raise it if Google says ads are "below first page bid".</small>
+        <small className="subtle">
+          {picture ? 'Google bids for the most clicks it can get for the budget, never more than this for one.' : `At least ${fmtNumber(clicks)} clicks a day for the budget. Raise it if Google says ads are "below first page bid".`}
+        </small>
       </label>
+      {picture && (
+        <>
+          <div className="field">
+            <span>Logo (shown with every ad)</span>
+            <div className="btn-row">
+              {s.logo_url && <img className="upload-preview" src={s.logo_url} alt="" />}
+              <label className="btn">
+                <ImageUp aria-hidden /> {logoBusy ? 'Uploading to Google…' : s.logo_asset ? 'Change logo' : 'Upload JPG or PNG'}
+                <input type="file" accept="image/jpeg,image/png" hidden disabled={logoBusy} onChange={(e) => uploadLogo(e.target.files?.[0])} />
+              </label>
+            </div>
+            <small className="subtle">Square works best; it's cut to a square.</small>
+          </div>
+          <label className="field">
+            <span>Business name</span>
+            <input className="input" required maxLength={L.businessName} value={s.business_name ?? ''} onChange={(e) => set('business_name', e.target.value)} />
+          </label>
+        </>
+      )}
       <label className="field">
         <span>Days</span>
         <input className="input num" type="number" min={3} max={30} value={s.days} onChange={(e) => set('days', Number(e.target.value))} />
@@ -183,13 +247,13 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
         <span>First day</span>
         <input className="input" type="date" min={indiaToday()} value={s.start_date} onChange={(e) => set('start_date', e.target.value)} />
       </label>
-      <label className="field wide">
+      {!picture && <label className="field wide">
         <span>Keywords, one a line</span>
         <textarea className="input" rows={6} value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder={'beef jerky\nbuy jerky online'} />
         <small className="subtle">
           The ads show when someone searches these words (in this order, with anything around them). {lines(keywords).length} of {L.maxKeywords}. Filled in from searches that already sold, when there are any.
         </small>
-      </label>
+      </label>}
       {who && (
         <div className="field wide">
           <span>Best audience so far</span>
@@ -286,7 +350,7 @@ export function GoogleTestPage() {
           <Link to="/marketing/google-tests" className="back-link"><ArrowLeft aria-hidden /> Google ad tests</Link>
           <h1>{t.name} <span className={`badge${statusClass(t.status)}`}>{GOOGLE_TEST_STATUS_LABELS[t.status]}</span></h1>
           <p className="muted">
-            {n} ad{n === 1 ? '' : 's'} sharing {money(t.daily_budget)} a day, up to {money(t.max_cpc)} a click · {t.days} days from {fmtDate(t.start_date)}
+            {t.kind === 'picture' ? `${n} picture ad${n === 1 ? '' : 's'} at ${money(t.daily_budget)} a day each (${money(dailyTotal(t))} a day)` : `${n} ad${n === 1 ? '' : 's'} sharing ${money(t.daily_budget)} a day`}, up to {money(t.max_cpc)} a click · {t.days} days from {fmtDate(t.start_date)}
             {t.end_date && ` to ${fmtDate(t.end_date)}`}
             {t.started_at && ` · started ${fmtRelative(t.started_at)}`}
           </p>
@@ -298,7 +362,7 @@ export function GoogleTestPage() {
       )}
       {t.status === 'draft' ? <DraftSettings t={t} /> : <Autopilot t={t} />}
       <Ads t={t} />
-      {t.status === 'draft' && n < L.maxAds && <ClaudeAds t={t} />}
+      {t.status === 'draft' && n < L.maxAds && t.kind !== 'picture' && <ClaudeAds t={t} />}
       {t.status === 'draft' && n < L.maxAds && <AdEditor t={t} />}
       <ActionLog actions={t.actions} />
     </>
@@ -322,7 +386,7 @@ function TestButtons({ t }: { t: GoogleTest }) {
           <button className="btn" disabled={del.isPending} onClick={() => window.confirm(`Delete the draft "${t.name}"?`) && del.mutate(t.id, { onSuccess: () => nav('/marketing/google-tests') })}>
             <Trash2 aria-hidden /> Delete
           </button>
-          <button className="btn btn-primary" disabled={busy || n < L.minAds} title={n < L.minAds ? 'Write at least two ads' : undefined} onClick={() => run('create', 'Created in Google, paused')}>
+          <button className="btn btn-primary" disabled={busy || n < L.minAds || (t.kind === 'picture' && !t.logo_asset)} title={n < L.minAds ? 'Write at least two ads' : t.kind === 'picture' && !t.logo_asset ? 'Upload the logo in the settings first' : undefined} onClick={() => run('create', 'Created in Google, paused')}>
             <FlaskConical aria-hidden /> {busy ? 'Creating…' : 'Create in Google (paused)'}
           </button>
         </>
@@ -333,15 +397,15 @@ function TestButtons({ t }: { t: GoogleTest }) {
           disabled={busy || ended || !live}
           title={ended ? 'Its end date has passed: make a new test' : !live ? 'Every ad is paused: resume one first' : undefined}
           onClick={() =>
-            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(t.daily_budget)} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}, at most ${fmtCurrency(t.max_cpc)} a click.`) &&
+            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(dailyTotal(t, true))} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}, at most ${fmtCurrency(t.max_cpc)} a click.`) &&
             run('start', 'Started: the ads show once Google approves them')
           }
         >
-          <Play aria-hidden /> {busy ? 'Starting…' : `Start · ${fmtCurrency(t.daily_budget)} a day`}
+          <Play aria-hidden /> {busy ? 'Starting…' : `Start · ${fmtCurrency(dailyTotal(t, true))} a day`}
         </button>
       )}
       {t.status === 'running' && (
-        <button className="btn" disabled={busy} onClick={() => window.confirm(`Stop "${t.name}"? The campaign pauses.`) && run('stop', 'Stopped')}>
+        <button className="btn" disabled={busy} onClick={() => window.confirm(`Stop "${t.name}"? ${t.kind === 'picture' ? 'Its campaigns pause.' : 'The campaign pauses.'}`) && run('stop', 'Stopped')}>
           <Square aria-hidden /> {busy ? 'Stopping…' : 'Stop'}
         </button>
       )}
@@ -416,13 +480,27 @@ function SearchPreview({ a, link }: { a: GoogleAdInput; link: string }) {
   );
 }
 
+/** A picture ad roughly as it shows in a feed: the wide picture, the logo line, the first headline and text. */
+function PicturePreview({ a, t }: { a: GoogleAdInput; t: GoogleTest }) {
+  return (
+    <div className="gpic">
+      {a.image_url ? <img src={a.image_url} alt="" /> : <div className="gpic-empty">No picture yet</div>}
+      <div className="gpic-text">
+        <span className="gpic-by">{t.logo_url && <img src={t.logo_url} alt="" />}Sponsored · {t.business_name}</span>
+        <strong>{a.headlines[0] ?? 'Headline'}</strong>
+        <span>{a.descriptions[0] ?? ''}</span>
+      </div>
+    </div>
+  );
+}
+
 function Ads({ t }: { t: GoogleTest }) {
   const remove = useRemoveGoogleAd(t.id);
   const pause = usePauseGoogleAd(t.id);
   const toast = useToast();
   const [editing, setEditing] = useState<number | null>(null);
   const inGoogle = t.status !== 'draft';
-  if (!t.ads.length) return <div className="card"><div className="card-body"><p className="subtle">Write two to five ads to compare. Make each one different on purpose: a different promise, not a few changed words.</p></div></div>;
+  if (!t.ads.length) return <div className="card"><div className="card-body"><p className="subtle">{t.kind === 'picture' ? 'Add two to five picture ads to compare. Make each one different on purpose: a different picture or promise, not a few changed words.' : 'Write two to five ads to compare. Make each one different on purpose: a different promise, not a few changed words.'}</p></div></div>;
   const running = t.ads.filter((a) => a.ad_id && !a.paused_reason).length;
   return (
     <div className="card">
@@ -443,7 +521,7 @@ function Ads({ t }: { t: GoogleTest }) {
               <tr key={a.id}>
                 <td>
                   <span className="cell-primary">{a.label}</span>
-                  <SearchPreview a={a} link={t.link} />
+                  {t.kind === 'picture' ? <PicturePreview a={a} t={t} /> : <SearchPreview a={a} link={t.link} />}
                   <span className="cell-secondary">
                     {a.headlines.length} headlines, {a.descriptions.length} descriptions
                     {a.approval && ` · ${APPROVAL[a.approval] ?? a.approval.toLowerCase()}`}
@@ -505,8 +583,43 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
   const [link, setLink] = useState(ad?.link ?? '');
   const [source, setSource] = useState<'write' | 'content' | 'copy'>('write');
   const [picked, setPicked] = useState<number | null>(null);
-  const busy = add.isPending || update.isPending;
-  const input: GoogleAdInput = { label: label.trim(), headlines: lines(heads), descriptions: lines(descs), path1: path1.trim() || null, path2: path2.trim() || null, link: link.trim() || null };
+  const picture = t.kind === 'picture';
+  const [img, setImg] = useState({ landscape: ad?.image_landscape ?? null, square: ad?.image_square ?? null, url: ad?.image_url ?? null, post: ad?.content_post_id ?? null } as { landscape: string | null; square: string | null; url: string | null; post: number | null });
+  const [imgBusy, setImgBusy] = useState(false);
+  const [imgNote, setImgNote] = useState('');
+  const H = picture ? L.pictureHeadline : L.headline;
+  const D = picture ? L.pictureDescription : L.description;
+  const maxH = picture ? L.maxPictureHeadlines : L.maxHeadlines;
+  const maxD = picture ? L.maxPictureDescriptions : L.maxDescriptions;
+  const busy = add.isPending || update.isPending || imgBusy;
+  const input: GoogleAdInput = {
+    label: label.trim(),
+    headlines: lines(heads),
+    descriptions: lines(descs),
+    path1: picture ? null : path1.trim() || null,
+    path2: picture ? null : path2.trim() || null,
+    link: link.trim() || null,
+    ...(picture ? { image_landscape: img.landscape, image_square: img.square, image_url: img.url, content_post_id: img.post } : {}),
+  };
+  /** Cuts one picture to Google's wide and square sizes and uploads both. */
+  const takePicture = async (blob: Blob, post: number | null = null) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(blob.type)) return toast('Use a JPG or PNG picture.');
+    if (blob.size > 8 * 1024 * 1024) return toast('That picture is over 8 MB.');
+    setImgBusy(true);
+    setImgNote('');
+    try {
+      if (await tooSmall(blob)) setImgNote('This picture is small: it may look blurry. 1200 pixels wide or more is best.');
+      const [l, q] = await Promise.all([
+        cutFor(blob, 'landscape').then((b) => uploadGoogleImage(b, 'landscape')),
+        cutFor(blob, 'square').then((b) => uploadGoogleImage(b, 'square')),
+      ]);
+      setImg({ landscape: l.asset, square: q.asset, url: await preview(blob, 360, 188), post });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setImgBusy(false);
+    }
+  };
   const reset = () => {
     setLabel('');
     setHeads('Kochin Jerky Company\n');
@@ -516,6 +629,8 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
     setLink('');
     setPicked(null);
     setSource('write');
+    setImg({ landscape: null, square: null, url: null, post: null });
+    setImgNote('');
   };
   /** A content studio post as a start: its slide lines become headlines, its caption sentences descriptions. */
   const fromPost = (p: Post) => {
@@ -523,9 +638,17 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
     setLabel((x) => x || p.title.slice(0, 60));
     const short = (list: string[], max: number) => [...new Set(list.map((x) => x.replace(/\s+/g, ' ').trim()).filter((x) => x && x.length <= max))];
     const slideLines = p.slides.flatMap((sl) => [sl.headline.replace(/\n/g, ' '), ...sl.headline.split('\n'), sl.sub]);
-    setHeads(['Kochin Jerky Company', ...short(slideLines, L.headline)].slice(0, L.maxHeadlines).join('\n'));
+    setHeads((picture ? short(slideLines, H) : ['Kochin Jerky Company', ...short(slideLines, H)]).slice(0, maxH).join('\n'));
     const sentences = (p.captions.facebook || p.captions.instagram).split(/(?<=[.!?])\s+|\n+/);
-    setDescs(short(sentences.map((x) => x.replace(/#\S+/g, '')), L.description).slice(0, L.maxDescriptions).join('\n'));
+    setDescs(short(sentences.map((x) => x.replace(/#\S+/g, '')), D).slice(0, maxD).join('\n'));
+    if (picture) {
+      const src = p.render_urls[0];
+      if (!src) return toast('That post has no picture yet: render it in Content first, or upload one.');
+      fetch(src)
+        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("Couldn't load the post's picture"))))
+        .then((b) => takePicture(b, p.id))
+        .catch((e: Error) => toast(e.message));
+    }
   };
   const fromAd = (a: GoogleTestAd) => {
     setPicked(a.id);
@@ -535,6 +658,7 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
     setPath1(a.path1 ?? '');
     setPath2(a.path2 ?? '');
     setLink(a.link ?? '');
+    if (picture) setImg({ landscape: a.image_landscape ?? null, square: a.image_square ?? null, url: a.image_url ?? null, post: a.content_post_id ?? null });
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -552,13 +676,27 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
         <div className="field wide">
           <span>From</span>
           <div className="seg" role="group" aria-label="Ad from">
-            <button type="button" aria-pressed={source === 'write'} onClick={() => (setSource('write'), setPicked(null))}>Write it</button>
+            <button type="button" aria-pressed={source === 'write'} onClick={() => (setSource('write'), setPicked(null))}>{picture ? 'Upload a picture' : 'Write it'}</button>
             <button type="button" aria-pressed={source === 'content'} onClick={() => (setSource('content'), setPicked(null))}>The content studio</button>
             {t.ads.length > 0 && <button type="button" aria-pressed={source === 'copy'} onClick={() => (setSource('copy'), setPicked(null))}>One of these ads</button>}
           </div>
         </div>
       )}
-      {!ad && source === 'content' && <StudioPostPick picked={picked} onPick={fromPost} />}
+      {!ad && source === 'content' && <StudioPostPick picked={picked} onPick={fromPost} picture={picture} />}
+      {picture && (ad || source === 'write') && (
+        <div className="field wide">
+          <span>Picture</span>
+          <div className="btn-row">
+            <label className="btn">
+              <ImageUp aria-hidden /> {imgBusy ? 'Uploading to Google…' : img.landscape ? 'Change picture' : 'Upload JPG or PNG'}
+              <input type="file" accept="image/jpeg,image/png" hidden disabled={imgBusy} onChange={(e) => e.target.files?.[0] && takePicture(e.target.files[0])} />
+            </label>
+          </div>
+          <small className="subtle">Cut from the middle to Google's wide (1200×628) and square (1200×1200) sizes, so keep the jerky and words near the centre.</small>
+        </div>
+      )}
+      {picture && imgBusy && source !== 'write' && <p className="subtle field wide">Uploading the picture to Google…</p>}
+      {picture && imgNote && <p className="warn field wide">{imgNote}</p>}
       {!ad && source === 'copy' && (
         <div className="field wide">
           <span>Start from</span>
@@ -567,37 +705,37 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
               <button key={a.id} type="button" className="btn btn-sm" aria-pressed={picked === a.id} onClick={() => fromAd(a)}>{a.label}</button>
             ))}
           </div>
-          <small className="subtle">Copies its text so you can change one thing, like the opening headline or the offer.</small>
+          <small className="subtle">{picture ? 'Copies its picture and text so you can change one thing: upload a new picture below, or change a headline.' : 'Copies its text so you can change one thing, like the opening headline or the offer.'}</small>
         </div>
       )}
       <label className="field">
-        <span>Headlines, one a line ({L.minHeadlines}–{L.maxHeadlines}, up to {L.headline} letters)</span>
+        <span>Headlines, one a line ({picture ? 1 : L.minHeadlines}–{maxH}, up to {H} letters)</span>
         <textarea className="input" rows={8} value={heads} onChange={(e) => setHeads(e.target.value)} placeholder={'Kerala Beef Jerky\n25g Protein a Pack\nFree Shipping Over ₹499'} />
-        <Count list={lines(heads)} max={L.headline} />
+        <Count list={lines(heads)} max={H} />
       </label>
       <label className="field">
-        <span>Descriptions, one a line ({L.minDescriptions}–{L.maxDescriptions}, up to {L.description} letters)</span>
+        <span>Descriptions, one a line ({picture ? 1 : L.minDescriptions}–{maxD}, up to {D} letters)</span>
         <textarea className="input" rows={8} value={descs} onChange={(e) => setDescs(e.target.value)} placeholder="Slow-dried beef with Kerala spices. No preservatives. Order online, delivered across India." />
-        <Count list={lines(descs)} max={L.description} />
+        <Count list={lines(descs)} max={D} />
       </label>
-      <div className="field">
+      {!picture && <div className="field">
         <span>Link words (optional, up to {L.path} letters each)</span>
         <div className="btn-row">
           <input className="input" maxLength={L.path} placeholder="beef-jerky" value={path1} onChange={(e) => setPath1(e.target.value)} />
           <input className="input" maxLength={L.path} placeholder="kerala" value={path2} disabled={!path1.trim()} onChange={(e) => setPath2(e.target.value)} />
         </div>
-      </div>
+      </div>}
       <label className="field">
         <span>Different link for this ad (optional)</span>
         <input className="input" type="url" placeholder={t.link} value={link} onChange={(e) => setLink(e.target.value)} />
       </label>
       <div className="field">
         <span>How it may look</span>
-        <SearchPreview a={input} link={t.link} />
-        {phrases.length > 0 && <small className="subtle">Searches that already sold: {phrases.slice(0, 6).join(', ')}. Using their words in headlines helps.</small>}
+        {picture ? <PicturePreview a={input} t={t} /> : <SearchPreview a={input} link={t.link} />}
+        {!picture && phrases.length > 0 && <small className="subtle">Searches that already sold: {phrases.slice(0, 6).join(', ')}. Using their words in headlines helps.</small>}
       </div>
       <div className="field wide btn-row">
-        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : ad ? 'Save' : <><Plus aria-hidden /> Add ad</>}</button>
+        <button className="btn btn-primary" disabled={busy || (picture && !(img.landscape && img.square))} title={picture && !img.landscape ? 'Add a picture first' : undefined}>{busy ? (imgBusy ? 'Uploading…' : 'Saving…') : ad ? 'Save' : <><Plus aria-hidden /> Add ad</>}</button>
         {onDone && <button type="button" className="btn" onClick={onDone}>Cancel</button>}
       </div>
     </form>
@@ -607,7 +745,7 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
     <div className="card">
       <div className="card-header"><h2>Add one yourself</h2><span className="subtle">{t.ads.length} of {L.maxAds}</span></div>
       <div className="card-body">
-        <p className="subtle">Google mixes the headlines and descriptions, so each must make sense on its own.</p>
+        <p className="subtle">{picture ? 'Google shows the picture with one headline and one text at a time, so each must make sense on its own.' : 'Google mixes the headlines and descriptions, so each must make sense on its own.'}</p>
         {inner}
       </div>
     </div>
@@ -615,7 +753,7 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
 }
 
 /** Content studio posts, newest first: their words are a start for a search ad. */
-function StudioPostPick({ picked, onPick }: { picked: number | null; onPick: (p: Post) => void }) {
+function StudioPostPick({ picked, onPick, picture = false }: { picked: number | null; onPick: (p: Post) => void; picture?: boolean }) {
   const day = (n: number) => istDate(new Date(Date.now() + n * 86_400_000).toISOString());
   const { data, isLoading } = usePosts(day(-90), day(60));
   const posts = (data ?? []).filter((p) => p.format !== 'story').reverse().slice(0, 24);
@@ -635,7 +773,7 @@ function StudioPostPick({ picked, onPick }: { picked: number | null; onPick: (p:
       ) : (
         <span className="subtle">No posts yet. Make one in <Link to="/content">Content</Link>, then pick it here.</span>
       )}
-      <small className="subtle">Uses the post's picture lines as headlines and its Facebook caption as descriptions, as a start: search ads are text only.</small>
+      <small className="subtle">{picture ? "Uses the post's picture (cut to Google's sizes), its picture lines as headlines and its Facebook caption as descriptions." : "Uses the post's picture lines as headlines and its Facebook caption as descriptions, as a start: search ads are text only."}</small>
     </div>
   );
 }

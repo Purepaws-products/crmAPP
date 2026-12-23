@@ -1043,6 +1043,16 @@ export async function uploadAdImage(file: File) {
   return res.json() as Promise<{ hash: string; url: string | null }>;
 }
 
+/** A picture already cut to Google's size, added to the Google Ads asset library. */
+export async function uploadGoogleImage(blob: Blob, kind: 'landscape' | 'square' | 'logo') {
+  const res = await fetch(`/api/marketing/google/images?kind=${kind}`, { method: 'POST', headers: { 'content-type': blob.type || 'image/jpeg' }, body: blob });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, body.error ?? res.statusText);
+  }
+  return res.json() as Promise<{ asset: string }>;
+}
+
 /** Any change to one test: the server returns the test, which refreshes the list too. */
 function useTestMutation<V>(fn: (v: V) => Promise<AdTest>) {
   const qc = useQueryClient();

@@ -1,7 +1,9 @@
-// Google creative tests: one Search campaign, one ad group, the same keywords, and one responsive
-// search ad per variant. Ads rotate evenly (no optimising) on manual cost-per-click bids, so each
-// variant gets a fair share; each is judged on store orders matched by its ad id. Built in the
+// Google creative tests, two kinds, each judged on store orders matched by its ad id. Built in the
 // CRM, created in Google paused, started by the owner. Test mode may pause losing ads, never more.
+//  - search: one Search campaign, one ad group, the same keywords, one responsive search ad per
+//    variant, rotating evenly on manual cost-per-click bids (text only).
+//  - picture: Demand Gen picture ads (YouTube, Discover, Gmail feeds), one campaign with its own
+//    budget per variant (like Meta's ad sets), the same audience; each has its own picture.
 
 import type { AdTestStatus } from './ad-tests.ts';
 import type { AdVerdict } from './marketing.ts';
@@ -22,12 +24,21 @@ export interface GooglePlace {
 }
 export const GOOGLE_INDIA: GooglePlace = { id: '2356', name: 'India' };
 
+export type GoogleTestKind = 'search' | 'picture';
+export const GOOGLE_TEST_KIND_LABELS: Record<GoogleTestKind, string> = { search: 'Search ads (text)', picture: 'Picture ads (YouTube, Discover, Gmail)' };
+
 export interface GoogleTestInput {
   name: string;
-  /** Rupees a day for the whole test (the ads share it). */
+  /** Missing on tests made before picture tests: search. */
+  kind?: GoogleTestKind;
+  /** Rupees a day: search, for the whole test (the ads share it); picture, for each ad (its own campaign). */
   daily_budget: number;
-  /** Most it pays for one click, in rupees. */
+  /** Most it pays for one click, in rupees (picture tests: a cap on Google's automatic bids). */
   max_cpc: number;
+  /** Picture tests: the logo shown with every ad (a Google image asset), and the name beside it. */
+  logo_asset?: string | null;
+  logo_url?: string | null;
+  business_name?: string;
   days: number;
   start_date: string; // YYYY-MM-DD (India)
   locations: GooglePlace[];
@@ -46,6 +57,12 @@ export interface GoogleTestInput {
 /** One responsive search ad: Google mixes the headlines and descriptions it is given. */
 export interface GoogleAdInput {
   label: string;
+  /** Picture tests: Google image assets cut from one upload, wide (1.91:1) and square, and a preview. */
+  image_landscape?: string | null;
+  image_square?: string | null;
+  image_url?: string | null;
+  /** Where the picture came from, when it was the content studio. */
+  content_post_id?: number | null;
   headlines: string[];
   descriptions: string[];
   /** The two optional words shown after the domain: kochinjerkycompany.com/path1/path2. */
@@ -58,6 +75,9 @@ export interface GoogleAdInput {
 export interface GoogleTestAd extends GoogleAdInput {
   id: number;
   ad_id: string | null;
+  /** The campaign and ad group the ad is in (picture tests: its own). */
+  campaign_id: string | null;
+  ad_group_id: string | null;
   /** Google's review: APPROVED, APPROVED_LIMITED, DISAPPROVED, or null before review. */
   approval: string | null;
   paused_reason: string | null;
@@ -121,7 +141,17 @@ export const GOOGLE_LIMITS = {
   keyword: 80,
   minAds: 2,
   maxAds: 5,
+  // Picture (Demand Gen) ads.
+  pictureHeadline: 40,
+  pictureDescription: 90,
+  maxPictureHeadlines: 5,
+  maxPictureDescriptions: 5,
+  businessName: 25,
 } as const;
+
+/** The two cuts Google needs from each picture, and the logo, in pixels. */
+export const GOOGLE_IMAGE_SIZES = { landscape: [1200, 628], square: [1200, 1200], logo: [1200, 1200] } as const;
+export type GoogleImageKind = keyof typeof GOOGLE_IMAGE_SIZES;
 
 /** Rupees a day per ad at least, or Google can't show each enough to compare. */
 export const GOOGLE_MIN_DAILY_PER_AD = 100;

@@ -545,6 +545,9 @@ function migrate(db: DatabaseSync) {
   const adCols = new Set((db.prepare('PRAGMA table_info(ad_objects)').all() as { name: string }[]).map((c) => c.name));
   if (!adCols.has('url_tags')) db.exec('ALTER TABLE ad_objects ADD COLUMN url_tags TEXT');
   const actionCols = new Set((db.prepare('PRAGMA table_info(ad_actions)').all() as { name: string }[]).map((c) => c.name));
+  const gAdCols = new Set((db.prepare('PRAGMA table_info(google_test_ads)').all() as { name: string }[]).map((c) => c.name));
+  if (!gAdCols.has('campaign_id')) db.exec('ALTER TABLE google_test_ads ADD COLUMN campaign_id TEXT'); // picture tests: each ad its own
+  if (!gAdCols.has('ad_group_id')) db.exec('ALTER TABLE google_test_ads ADD COLUMN ad_group_id TEXT');
   if (!actionCols.has('platform')) db.exec("ALTER TABLE ad_actions ADD COLUMN platform TEXT NOT NULL DEFAULT 'meta'");
   db.exec(SCHEMA_ACC);
   db.exec(SCHEMA_ACC_BANK);
