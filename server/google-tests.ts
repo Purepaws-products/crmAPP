@@ -317,6 +317,28 @@ export async function googleStates(db: Db, search: GoogleSearch): Promise<Google
 }
 
 /** Keywords from searches that already worked, states where buyers are, phrases for headlines. */
+/** Which parts Google refused, in words, from its field paths ("mutate_operations[3]…"). */
+export function whichParts(ops: Row[], fields: string[]) {
+  const words = new Set<string>();
+  for (const f of fields) {
+    const i = Number(/mutate_operations\[(\d+)\]/.exec(f)?.[1]);
+    const op = Number.isInteger(i) ? ops[i] : undefined;
+    if (!op) continue;
+    const [kind, body] = Object.entries(op)[0] as [string, Row];
+    const c = obj(body.create ?? body.update);
+    const what =
+      kind === 'campaignBudgetOperation' ? 'the budget'
+      : kind === 'campaignOperation' ? `the campaign "${String(c.name ?? '')}"`
+      : kind === 'adGroupOperation' ? `the ad group "${String(c.name ?? '')}"`
+      : kind === 'adGroupAdOperation' ? `the ad "${String(obj(c.ad).name ?? '')}"`
+      : kind.endsWith('CriterionOperation')
+        ? `${kind.startsWith('campaign') ? 'campaign' : 'ad group'} ${c.location ? 'place' : c.language ? 'language' : c.keyword ? `keyword "${String(obj(c.keyword).text ?? '')}"` : c.ageRange ? 'age group' : c.gender ? 'gender' : 'targeting'}`
+        : kind.replace(/Operation$/, '');
+    words.add(what.trim());
+  }
+  return [...words].slice(0, 4).join(', ');
+}
+
 /** Google's minimum in the test's own terms: the total a day to set. */
 function minimumMessage(t: GoogleTest, min: number) {
   const n = t.ads.length;
@@ -393,9 +415,10 @@ export function pictureOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: G
           },
         },
       },
-      ...t.locations.map((p) => ({ campaignCriterionOperation: { create: { campaign, location: { geoTargetConstant: `geoTargetConstants/${p.id}` } } } })),
-      { campaignCriterionOperation: { create: { campaign, language: { languageConstant: 'languageConstants/1000' } } } },
       { adGroupOperation: { create: { resourceName: adGroup, campaign, name: `${a.label}`, status: 'ENABLED' } } },
+      // Demand Gen takes places and language on the ad group: on the campaign Google refuses them ("not allowed for the given context").
+      ...t.locations.map((p) => ({ adGroupCriterionOperation: { create: { adGroup, location: { geoTargetConstant: `geoTargetConstants/${p.id}` } } } })),
+      { adGroupCriterionOperation: { create: { adGroup, language: { languageConstant: 'languageConstants/1000' } } } },
       ...audienceOps(t, adGroup),
       {
         adGroupAdOperation: {
@@ -517,7 +540,8 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
       const info = err instanceof GoogleAdsError ? err.info : null;
       // Remember Google's minimum, so the form and the next try use it.
       if (info?.minDaily) setSetting(db, `google_min_daily_${t.kind ?? 'search'}`, String(info.minDaily));
-      const msg = info?.minDaily ? minimumMessage(t, info.minDaily) : err instanceof Error ? err.message : String(err);
+      const refused = info ? whichParts(ops, info.parts.map((x) => x.field)) : '';
+      const msg = info?.minDaily ? minimumMessage(t, info.minDaily) : `${err instanceof Error ? err.message : String(err)}${refused ? ` (refused: ${refused})` : ''}`;
       db.prepare('UPDATE google_tests SET error = ? WHERE id = ?').run(msg.slice(0, 500), id);
       log(db, { test_id: id, by: 'owner', action: 'create', object_id: null, detail: `Create "${t.name}" in Google: ${msg}`, ok: false });
       throw new HttpError(err instanceof GoogleAdsError ? 502 : 500, msg, { test: t.name, kind: t.kind ?? 'search', daily_budget: t.daily_budget, min_daily: info?.minDaily ?? null, min_total: info?.minDaily ? totalForMinimum(t.kind, info.minDaily, t.ads.length) : null, google: info?.parts ?? [] });

@@ -21,6 +21,7 @@ import {
   syncGoogleTests,
   updateGoogleAd,
   uploadGoogleImage,
+  whichParts,
 } from './google-tests.ts';
 import type { GoogleAdInput, GoogleTestInput } from '../shared/google-tests.ts';
 
@@ -339,6 +340,13 @@ describe('Google picture ad tests', () => {
     assert.deepEqual(dg.logoImages, [{ asset: 'customers/1234567890/assets/9' }]);
     assert.equal(dg.businessName, 'Kochin Jerky Company');
     assert.ok(!ops.some((o) => o.adGroupCriterionOperation?.create && 'keyword' in o.adGroupCriterionOperation.create), 'no keywords');
+    // Demand Gen: places and language on each ad group, never on the campaign.
+    assert.ok(!ops.some((o) => o.campaignCriterionOperation), 'no campaign targeting');
+    const groupIdx = ops.findIndex((o) => o.adGroupOperation);
+    const placeIdx = ops.findIndex((o) => (o.adGroupCriterionOperation?.create as { location?: unknown } | undefined)?.location);
+    assert.ok(placeIdx > groupIdx, 'the ad group comes before its targeting');
+    assert.equal(ops.filter((o) => (o.adGroupCriterionOperation?.create as { language?: unknown } | undefined)?.language).length, 2);
+    assert.equal(whichParts(ops, ['mutate_operations[1].campaign_operation', `mutate_operations[${placeIdx}].ad_group_criterion_operation`]), 'the campaign "Protein vs gift – CRM test 1 – Protein", ad group place');
 
     assert.deepEqual(t.ads.map((a) => [a.campaign_id, a.ad_group_id, a.ad_id]), [['900', '700', '81'], ['901', '701', '82']]);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ad_coupons WHERE platform = 'google'").get()!.n, 0, 'a code is not tied to one of the campaigns');
