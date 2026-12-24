@@ -48,9 +48,18 @@ import { VerdictBadge } from './MarketingInsights.tsx';
 const money = (n: number | null) => (n == null ? '–' : fmtCurrency(Math.round(n)));
 const indiaToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 const statusClass = (s: GoogleTest['status']) => (s === 'running' ? ' won' : s === 'finished' || s === 'stopped' ? ' lost' : '');
-/** What a test can spend a day: search ads share one budget; each picture ad has its own. */
-const dailyTotal = (t: GoogleTestInput & { ads: { paused_reason: string | null }[] }, liveOnly = false) =>
-  t.kind === 'picture' ? t.daily_budget * Math.max(1, liveOnly ? t.ads.filter((a) => !a.paused_reason).length : t.ads.length) : t.daily_budget;
+/**
+ * The money model, the same for both kinds: daily_budget is the most the whole test spends a day.
+ * Picture ads each get an equal share (each is its own campaign); search ads share one budget.
+ */
+const share = (t: Pick<GoogleTestInput, 'kind' | 'daily_budget'>, ads: number) => (t.kind === 'picture' ? Math.floor(t.daily_budget / Math.max(1, ads)) : t.daily_budget);
+const totalFor = (kind: GoogleTestKind | undefined, min: number, ads: number) => (kind === 'picture' ? min * Math.max(1, ads) : min);
+/** What it spends a day right now: paused picture ads stop spending their share. */
+const spendNow = (t: GoogleTest) => {
+  if (t.kind !== 'picture') return t.daily_budget;
+  const live = t.ads.filter((a) => !a.paused_reason).length;
+  return share(t, t.ads.length) * live;
+};
 const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
 const APPROVAL: Record<string, string> = { APPROVED: 'Approved', APPROVED_LIMITED: 'Approved, limited', DISAPPROVED: 'Disapproved', AREA_OF_INTEREST_ONLY: 'Limited', UNKNOWN: 'In review', UNSPECIFIED: 'In review' };
 
@@ -98,7 +107,7 @@ export function GoogleTestsPage() {
                   <td><Link to={`/marketing/google-tests/${t.id}`}>{t.name}</Link>{t.autopilot && <span className="subtle"> · test mode</span>}</td>
                   <td><span className={`badge${statusClass(t.status)}`}>{GOOGLE_TEST_STATUS_LABELS[t.status]}</span></td>
                   <td className="right num">{t.ads.length}</td>
-                  <td className="right num">{money(dailyTotal(t))}</td>
+                  <td className="right num">{money(t.daily_budget)}</td>
                   <td>{fmtDate(t.start_date)}{t.end_date ? ` – ${fmtDate(t.end_date)}` : ` · ${t.days} days`}</td>
                   <td className="right num">{money(t.ads.reduce((s, a) => s + a.spend, 0))}</td>
                   <td className="right num">{fmtNumber(t.ads.reduce((s, a) => s + a.store_orders, 0))}</td>
@@ -124,7 +133,8 @@ function NewTest({ kind, onCancel }: { kind: GoogleTestKind; onCancel: () => voi
     business_name: 'Kochin Jerky Company',
     logo_asset: null,
     logo_url: null,
-    daily_budget: Math.max(kind === 'picture' ? 150 : 300, tips.data?.min_daily?.[kind] ?? 0),
+    // The total a day: enough for two ads, and Google's minimum when it has named one.
+    daily_budget: Math.max(300, totalFor(kind, tips.data?.min_daily?.[kind] ?? 0, 2)),
     max_cpc: 10,
     days: 14,
     start_date: indiaToday(),
@@ -163,8 +173,8 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
   const picture = s.kind === 'picture';
   const tips = useGoogleTestSuggestions().data;
   const googleMin = tips?.min_daily?.[s.kind ?? 'search'] ?? 0;
-  const min = Math.max(googleMin, picture ? GOOGLE_MIN_DAILY_PER_AD : GOOGLE_MIN_DAILY_PER_AD * n);
-  const total = picture ? s.daily_budget * n : s.daily_budget;
+  const min = Math.max(googleMin ? totalFor(s.kind, googleMin, n) : 0, GOOGLE_MIN_DAILY_PER_AD * n);
+  const total = s.daily_budget;
   const clicks = s.max_cpc ? Math.floor(s.daily_budget / s.max_cpc) : 0;
   const toast = useToast();
   const [logoBusy, setLogoBusy] = useState(false);
@@ -209,11 +219,11 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
         </small>
       </div>
       <label className="field">
-        <span>{picture ? 'Budget per ad, a day (₹)' : 'Budget for the whole test, a day (₹)'}</span>
+        <span>Total to spend a day (₹), for the whole test</span>
         <input className="input num" type="number" min={min} max={MAX_DAILY_TOTAL} step={10} value={s.daily_budget} onChange={(e) => set('daily_budget', Number(e.target.value))} />
         <small className={s.daily_budget < min || total > MAX_DAILY_TOTAL ? 'warn' : 'subtle'}>
-          {picture ? `At least ${money(min)}. With ${n} ads: ${money(total)} a day, up to ${money(total * s.days)} in all.` : `The ads share it. At least ${money(min)} for ${n} ads; up to ${money(s.daily_budget * s.days)} in all.`}
-          {googleMin > 0 && ` Google asks for at least ${money(googleMin)} a day for each campaign of this kind.`}
+          {picture ? `Split equally: ${money(share(s, n))} a day for each of ${n} ads.` : `The ${n} ads share it.`} At most {money(total * s.days)} over {s.days} days. The least is {money(min)}
+          {googleMin > 0 ? ` (Google's minimum is ${money(googleMin)} a day${picture ? ' for each picture ad' : ''}).` : '.'} You can change it later.
         </small>
         {s.daily_budget < min && (
           <button type="button" className="btn btn-sm" onClick={() => set('daily_budget', min)}>Use {money(min)}</button>
@@ -357,7 +367,7 @@ export function GoogleTestPage() {
           <Link to="/marketing/google-tests" className="back-link"><ArrowLeft aria-hidden /> Google ad tests</Link>
           <h1>{t.name} <span className={`badge${statusClass(t.status)}`}>{GOOGLE_TEST_STATUS_LABELS[t.status]}</span></h1>
           <p className="muted">
-            {t.kind === 'picture' ? `${n} picture ad${n === 1 ? '' : 's'} at ${money(t.daily_budget)} a day each (${money(dailyTotal(t))} a day)` : `${n} ad${n === 1 ? '' : 's'} sharing ${money(t.daily_budget)} a day`}, up to {money(t.max_cpc)} a click · {t.days} days from {fmtDate(t.start_date)}
+            {GOOGLE_TEST_KIND_LABELS[t.kind ?? 'search']} · {t.days} days from {fmtDate(t.start_date)}
             {t.end_date && ` to ${fmtDate(t.end_date)}`}
             {t.started_at && ` · started ${fmtRelative(t.started_at)}`}
           </p>
@@ -365,8 +375,10 @@ export function GoogleTestPage() {
         <TestButtons t={t} />
       </div>
       {t.error && t.status === 'draft' && <GoogleRefused t={t} />}
+      <HowItWorks kind={t.kind ?? 'search'} />
       {t.status === 'draft' && <NextSteps t={t} />}
-      {t.status === 'draft' ? <DraftSettings t={t} /> : <><BudgetCard t={t} /><Autopilot t={t} /></>}
+      <MoneyCard t={t} />
+      {t.status === 'draft' ? <DraftSettings t={t} /> : <Autopilot t={t} />}
       <Ads t={t} />
       {t.status === 'draft' && n < L.maxAds && t.kind !== 'picture' && <ClaudeAds t={t} />}
       {t.status === 'draft' && n < L.maxAds && <AdEditor t={t} />}
@@ -377,48 +389,85 @@ export function GoogleTestPage() {
 
 /** Google's refusal, with the fix as one button when there is one. Nothing was made, so nothing was spent. */
 function GoogleRefused({ t }: { t: GoogleTest }) {
-  const save = useUpdateGoogleTest(t.id);
   const act = useGoogleTestAction(t.id);
-  const toast = useToast();
-  const min = Number(/at least ₹(\d+) a day/.exec(t.error ?? '')?.[1]) || null;
-  const budgetProblem = !!min || /per-day minimum|budget/i.test(t.error ?? '');
-  const n = Math.max(1, t.ads.length);
-  const total = min ? (t.kind === 'picture' ? min * n : min) : 0;
-  const busy = save.isPending || act.isPending;
-  const raise = () =>
-    save.mutate(
-      { ...t, daily_budget: min! },
-      { onSuccess: () => act.mutate('create', { onSuccess: () => toast('Created in Google, paused'), onError: (e) => toast(e.message) }), onError: (e) => toast(e.message) },
-    );
+  const tips = useGoogleTestSuggestions().data;
+  const raise = useRaiseAndCreate(t);
+  const learned = tips?.min_daily?.[t.kind ?? 'search'] ?? null;
+  const need = learned ? totalFor(t.kind, learned, t.ads.length) : null;
+  const budgetProblem = /per-day minimum|minimum|at least ₹\d+ a day/i.test(t.error ?? '');
   return (
     <div className="card alert-card">
       <div className="card-body">
         <p className="warn"><strong>Google refused it:</strong> {t.error}</p>
-        <p className="subtle">Nothing was made in Google and nothing was spent.</p>
-        {min && total <= MAX_DAILY_TOTAL && (
+        {budgetProblem && need && need > t.daily_budget && need <= MAX_DAILY_TOTAL && (
           <div className="btn-row">
-            <button className="btn btn-primary" disabled={busy} onClick={raise}>
-              {busy ? 'Working…' : `Raise the budget to ${money(min)} a day${t.kind === 'picture' ? ' per ad' : ''} and create again`}
+            <button className="btn btn-primary" disabled={raise.busy} onClick={() => raise.run(need)}>
+              {raise.busy ? 'Working…' : `Set the total to ${money(need)} a day and create`}
             </button>
-            <span className="subtle">{t.kind === 'picture' ? `${n} ads: ${money(total)} a day in all, ${money(total * t.days)} at most over ${t.days} days.` : `${money(total * t.days)} at most over ${t.days} days.`}</span>
+            <span className="subtle">At most {money(need * t.days)} over {t.days} days. It's made paused: nothing is spent until you press Start.</span>
           </div>
         )}
-        {min && total > MAX_DAILY_TOTAL && (
-          <p>
-            At {money(min)} for each of {n} picture ads that's {money(total)} a day, over this app's {money(MAX_DAILY_TOTAL)} a day limit for one test. Remove an ad or two, or
-            test the words as a search ads test, which shares one budget.
-          </p>
+        {budgetProblem && need && need > MAX_DAILY_TOTAL && (
+          <p>That's {money(need)} a day, over this app's {money(MAX_DAILY_TOTAL)} limit for one test. Remove an ad or two (picture ads each need Google's minimum), or test words as a search test.</p>
         )}
-        {!min && budgetProblem && (
+        {budgetProblem && !need && (
           <div className="btn-row">
-            <button className="btn btn-primary" disabled={busy} onClick={() => act.mutate('create', { onError: () => undefined })}>
-              {act.isPending ? 'Asking Google…' : "Ask Google for its minimum"}
+            <button className="btn btn-primary" disabled={act.isPending} onClick={() => act.mutate('create', { onError: () => undefined })}>
+              {act.isPending ? 'Asking Google…' : 'Ask Google for its minimum'}
             </button>
-            <span className="subtle">Google wants a bigger daily budget. Press this and the app reads the exact amount from Google's answer, then offers to raise it.</span>
+            <span className="subtle">The app reads the exact amount from Google's answer and offers to set it. Nothing is made or spent.</span>
           </div>
         )}
-        <p className="subtle"><Link to="/errors">See the full details in the error log</Link></p>
+        {!budgetProblem && <p className="subtle">Nothing was made in Google and nothing was spent. Fix what it names and press Create in Google again.</p>}
+        <p className="subtle"><Link to="/errors">Full details in the error log</Link></p>
       </div>
+    </div>
+  );
+}
+
+/** Saves a new total a day on a draft, then creates it in Google. */
+function useRaiseAndCreate(t: GoogleTest) {
+  const save = useUpdateGoogleTest(t.id);
+  const act = useGoogleTestAction(t.id);
+  const toast = useToast();
+  return {
+    busy: save.isPending || act.isPending,
+    run: (total: number) =>
+      save.mutate(
+        { ...t, daily_budget: total },
+        { onSuccess: () => act.mutate('create', { onSuccess: () => toast('Created in Google, paused. Check it, then press Start.'), onError: (e) => toast(e.message) }), onError: (e) => toast(e.message) },
+      ),
+  };
+}
+
+/** How the Google tests work, in five lines, open the first time. */
+function HowItWorks({ kind }: { kind: GoogleTestKind }) {
+  const [open, setOpen] = useState(() => localStorage.getItem('gt-how') !== 'seen');
+  const toggle = () => {
+    localStorage.setItem('gt-how', 'seen');
+    setOpen(!open);
+  };
+  return (
+    <div className="card">
+      <div className="card-header">
+        <h2>How it works</h2>
+        <button className="btn btn-sm" onClick={toggle}>{open ? 'Hide' : 'Show'}</button>
+      </div>
+      {open && (
+        <div className="card-body">
+          <ol className="how">
+            <li><strong>You set one number: the total to spend a day.</strong> Change it any time in the Money box, before or after the test starts.</li>
+            <li>
+              {kind === 'picture'
+                ? 'The app splits it equally: each picture ad gets its own small campaign with its share, so Google shows each one fairly in YouTube, Discover and Gmail.'
+                : 'One search campaign holds it. The ads take turns on your keywords, so each gets a fair share of the searches.'}
+            </li>
+            <li>Google charges only for clicks, never more than your "most per click", and never more than the total a day (on a busy day it may go a little over; across the month it evens out).</li>
+            <li>Nothing is spent until you press <strong>Start</strong>. <strong>Create in Google</strong> only sets it up, paused. <strong>Stop</strong> pauses it at once.</li>
+            <li>The app counts store orders from each ad. After 3 days, test mode can pause the losers for you; the winner is the one that sells cheapest.</li>
+          </ol>
+        </div>
+      )}
     </div>
   );
 }
@@ -430,10 +479,15 @@ function NextSteps({ t }: { t: GoogleTest }) {
   const picture = t.kind === 'picture';
   const min = tips.data?.min_daily?.[t.kind ?? 'search'] ?? null;
   const steps: { done: boolean; text: string }[] = [
-    { done: true, text: `Settings: ${picture ? 'picture ads' : `${t.keywords.length} keywords`}, ${money(t.daily_budget)} a day${picture ? ' per ad' : ''}, ${t.days} days. Change them any time before creating.` },
+    { done: true, text: `Settings: ${picture ? 'picture ads' : `${t.keywords.length} keywords`}, ${t.days} days. Change them any time before creating.` },
     ...(picture ? [{ done: !!t.logo_asset, text: 'Upload your logo (Settings → Change): Google shows it with every picture ad.' }] : []),
     { done: n >= L.minAds, text: n >= L.minAds ? `${n} ads to compare.` : `Add at least ${L.minAds} ads below (${n} so far)${picture ? ': upload a picture for each' : ''}.` },
-    ...(min ? [{ done: t.daily_budget >= min, text: t.daily_budget >= min ? `Budget meets Google's minimum (${money(min)} a day).` : `Raise the daily budget to at least ${money(min)}: Google's minimum for this kind.` }] : []),
+    ...(min
+      ? [{
+          done: t.daily_budget >= totalFor(t.kind, min, n),
+          text: t.daily_budget >= totalFor(t.kind, min, n) ? `Total meets Google's minimum.` : `Set the total to at least ${money(totalFor(t.kind, min, n))} a day in the Money box (Google's minimum is ${money(min)} a day${t.kind === 'picture' ? ' for each picture ad' : ''}).`,
+        }]
+      : []),
     { done: false, text: 'Press "Create in Google (paused)". Nothing is spent yet: you check it, then press Start.' },
   ];
   const now = steps.findIndex((x) => !x.done);
@@ -454,49 +508,83 @@ function NextSteps({ t }: { t: GoogleTest }) {
   );
 }
 
-/** Budget and click limit of a test already in Google, changed there too, running or not. */
-function BudgetCard({ t }: { t: GoogleTest }) {
+/** The money: one total a day, the most per click, and how long. Changes go to Google at once once the test is there. */
+function MoneyCard({ t }: { t: GoogleTest }) {
+  const save = useUpdateGoogleTest(t.id);
   const change = useChangeGoogleBudget(t.id);
+  const tips = useGoogleTestSuggestions().data;
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const [budget, setBudget] = useState(t.daily_budget);
+  const [total, setTotal] = useState(t.daily_budget);
   const [cpc, setCpc] = useState(t.max_cpc);
+  const [days, setDays] = useState(t.days);
   if (t.status === 'finished') return null;
+  const draft = t.status === 'draft';
   const picture = t.kind === 'picture';
-  const live = Math.max(1, t.ads.filter((a) => !a.paused_reason).length);
+  const n = t.ads.length;
+  const learned = tips?.min_daily?.[t.kind ?? 'search'] ?? 0;
+  const least = Math.max(GOOGLE_MIN_DAILY_PER_AD * Math.max(1, n), learned ? totalFor(t.kind, learned, n) : 0);
+  const busy = save.isPending || change.isPending;
+  const presets = [...new Set([least, 500, 1000, 2000].filter((x) => x >= least && x <= MAX_DAILY_TOTAL))].sort((a, b) => a - b);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const done = () => (setOpen(false), toast(draft ? 'Saved' : 'Changed in Google'));
+    if (draft) save.mutate({ ...t, daily_budget: total, max_cpc: cpc, days }, { onSuccess: done, onError: (err) => toast(err.message) });
+    else change.mutate({ daily_budget: total, max_cpc: cpc }, { onSuccess: done, onError: (err) => toast(err.message) });
+  };
   return (
     <div className="card">
       <div className="card-header">
-        <h2>Budget</h2>
-        <button className="btn btn-sm" onClick={() => (setOpen(!open), setBudget(t.daily_budget), setCpc(t.max_cpc))}>{open ? 'Close' : 'Change'}</button>
+        <h2>Money</h2>
+        <button className="btn btn-sm btn-primary" onClick={() => (setOpen(!open), setTotal(t.daily_budget), setCpc(t.max_cpc), setDays(t.days))}>{open ? 'Close' : 'Change the amount'}</button>
       </div>
       <div className="card-body">
         {!open ? (
-          <p className="subtle">
-            {money(t.daily_budget)} a day{picture ? ` per ad (${money(dailyTotal(t, true))} a day for the ${live} running)` : ''}, at most {money(t.max_cpc)} a click.
-            Change it here any time: Google gets the new amounts at once{t.status === 'running' ? ', while the test keeps running' : ''}.
-          </p>
+          <>
+            <div className="money-row">
+              <div><span className="money-big">{money(t.daily_budget)}</span><span className="subtle"> a day in total</span></div>
+              <div><span className="money-big">{money(t.daily_budget * t.days)}</span><span className="subtle"> at most over {t.days} days</span></div>
+              <div><span className="money-big">{money(t.max_cpc)}</span><span className="subtle"> at most a click</span></div>
+            </div>
+            <p className="subtle">
+              {picture
+                ? n ? `Split equally: ${money(share(t, n))} a day for each of the ${n} picture ads.` : 'Split equally between the picture ads you add.'
+                : n ? `One budget, shared by the ${n} ads.` : 'One budget, shared by the ads you add.'}
+              {t.status === 'running' && picture && spendNow(t) < t.daily_budget && ` Paused ads stop spending: ${money(spendNow(t))} a day now.`}
+              {learned > 0 && ` Google asks for at least ${money(learned)} a day ${picture ? 'for each picture ad' : 'for the campaign'}${n ? `, so at least ${money(totalFor(t.kind, learned, n))} in total` : ''}.`}
+              {t.daily_budget < least && <strong className="warn"> Below the least it can be: set it to {money(least)} or more.</strong>}
+            </p>
+          </>
         ) : (
-          <form
-            className="test-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              change.mutate({ daily_budget: budget, max_cpc: cpc }, { onSuccess: () => (setOpen(false), toast('Changed in Google')), onError: (err) => toast(err.message) });
-            }}
-          >
-            <label className="field">
-              <span>{picture ? 'Budget per ad, a day (₹)' : 'Budget for the whole test, a day (₹)'}</span>
-              <input className="input num" type="number" min={1} max={MAX_DAILY_TOTAL} step={10} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
-              <small className={(picture ? budget * live : budget) > MAX_DAILY_TOTAL ? 'warn' : 'subtle'}>
-                {picture ? `${money(budget * live)} a day for the ${live} running ads.` : `Up to ${money(budget * t.days)} over ${t.days} days.`}
+          <form className="test-form" onSubmit={submit}>
+            <label className="field wide">
+              <span>Total to spend a day (₹), for the whole test</span>
+              <input className="input num" type="number" min={1} max={MAX_DAILY_TOTAL} step={10} value={total} onChange={(e) => setTotal(Number(e.target.value))} />
+              <div className="chips">
+                {presets.map((x) => (
+                  <button key={x} type="button" className="btn btn-sm" aria-pressed={total === x} onClick={() => setTotal(x)}>{money(x)}{x === least ? ' (least)' : ''}</button>
+                ))}
+              </div>
+              <small className={total < least || total > MAX_DAILY_TOTAL ? 'warn' : 'subtle'}>
+                {picture && n ? `${money(share({ kind: t.kind, daily_budget: total }, n))} a day for each of ${n} picture ads. ` : ''}
+                At most {money(total * (draft ? days : t.days))} over {draft ? days : t.days} days. The least it can be is {money(least)}
+                {learned ? ` (Google's minimum${picture ? ` × ${Math.max(1, n)} ads` : ''})` : ` (${money(GOOGLE_MIN_DAILY_PER_AD)} for each ad, so each gets seen)`}.
               </small>
             </label>
             <label className="field">
               <span>Most for one click (₹)</span>
               <input className="input num" type="number" min={1} max={200} step={1} value={cpc} onChange={(e) => setCpc(Number(e.target.value))} />
+              <small className="subtle">About {fmtNumber(Math.floor(total / Math.max(1, cpc)))} clicks a day at the most. Raise it if Google says "below first page bid".</small>
             </label>
+            {draft && (
+              <label className="field">
+                <span>Days</span>
+                <input className="input num" type="number" min={3} max={60} value={days} onChange={(e) => setDays(Number(e.target.value))} />
+                <small className="subtle">7–14 days is enough to see a winner.</small>
+              </label>
+            )}
             <div className="field wide btn-row">
-              <button className="btn btn-primary" disabled={change.isPending}>{change.isPending ? 'Changing in Google…' : 'Change in Google'}</button>
+              <button className="btn btn-primary" disabled={busy}>{busy ? (draft ? 'Saving…' : 'Changing in Google…') : draft ? 'Save' : 'Change in Google'}</button>
               <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
             </div>
           </form>
@@ -514,7 +602,18 @@ function TestButtons({ t }: { t: GoogleTest }) {
   const n = t.ads.length;
   const live = t.ads.filter((a) => !a.paused_reason).length;
   const ended = !!t.end_date && t.end_date < indiaToday();
-  const run = (a: 'create' | 'start' | 'stop', ok: string) => act.mutate(a, { onSuccess: () => toast(ok), onError: (e) => toast(e.message) });
+  const raise = useRaiseAndCreate(t);
+  const run = (a: 'create' | 'start' | 'stop', ok: string) =>
+    act.mutate(a, {
+      onSuccess: () => toast(ok),
+      onError: (e) => {
+        // Google wants a bigger budget: ask once, in plain numbers, then do it.
+        const need = Number((e as { details?: Record<string, unknown> | null }).details?.min_total) || 0;
+        if (a === 'create' && need > t.daily_budget && need <= MAX_DAILY_TOTAL) {
+          if (window.confirm(`${e.message}\n\nSet the total to ${fmtCurrency(need)} a day (at most ${fmtCurrency(need * t.days)} over ${t.days} days) and create it now? It's made paused: nothing is spent until you press Start.`)) raise.run(need);
+        } else toast(e.message);
+      },
+    });
   const busy = act.isPending;
   return (
     <div className="header-actions">
@@ -523,7 +622,7 @@ function TestButtons({ t }: { t: GoogleTest }) {
           <button className="btn" disabled={del.isPending} onClick={() => window.confirm(`Delete the draft "${t.name}"?`) && del.mutate(t.id, { onSuccess: () => nav('/marketing/google-tests') })}>
             <Trash2 aria-hidden /> Delete
           </button>
-          <button className="btn btn-primary" disabled={busy || n < L.minAds || (t.kind === 'picture' && !t.logo_asset)} title={n < L.minAds ? 'Write at least two ads' : t.kind === 'picture' && !t.logo_asset ? 'Upload the logo in the settings first' : undefined} onClick={() => run('create', 'Created in Google, paused')}>
+          <button className="btn btn-primary" disabled={busy || raise.busy || n < L.minAds || (t.kind === 'picture' && !t.logo_asset)} title={n < L.minAds ? 'Write at least two ads' : t.kind === 'picture' && !t.logo_asset ? 'Upload the logo in the settings first' : undefined} onClick={() => run('create', 'Created in Google, paused')}>
             <FlaskConical aria-hidden /> {busy ? 'Creating…' : 'Create in Google (paused)'}
           </button>
         </>
@@ -534,11 +633,11 @@ function TestButtons({ t }: { t: GoogleTest }) {
           disabled={busy || ended || !live}
           title={ended ? 'Its end date has passed: make a new test' : !live ? 'Every ad is paused: resume one first' : undefined}
           onClick={() =>
-            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(dailyTotal(t, true))} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}, at most ${fmtCurrency(t.max_cpc)} a click.`) &&
+            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(spendNow(t))} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}, at most ${fmtCurrency(t.max_cpc)} a click.`) &&
             run('start', 'Started: the ads show once Google approves them')
           }
         >
-          <Play aria-hidden /> {busy ? 'Starting…' : `Start · ${fmtCurrency(dailyTotal(t, true))} a day`}
+          <Play aria-hidden /> {busy ? 'Starting…' : `Start · ${fmtCurrency(spendNow(t))} a day`}
         </button>
       )}
       {t.status === 'running' && (
@@ -922,7 +1021,7 @@ function PictureTestFrom({ t }: { t: GoogleTest }) {
         business_name: 'Kochin Jerky Company',
         logo_asset: null,
         logo_url: null,
-        daily_budget: Math.max(GOOGLE_MIN_DAILY_PER_AD, Math.round(t.daily_budget / Math.max(2, t.ads.length) / 10) * 10),
+        daily_budget: t.daily_budget, // the same total a day, split between the picture ads
         max_cpc: t.max_cpc,
         days: t.days,
         start_date: t.start_date < indiaToday() ? indiaToday() : t.start_date,

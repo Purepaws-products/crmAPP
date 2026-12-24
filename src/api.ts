@@ -80,10 +80,13 @@ import type { BotChannel, BotContent, BotStatus, BotTryResult } from '../shared/
 export class ApiError extends Error {
   status: number;
   fieldErrors: Record<string, string[] | undefined>;
-  constructor(status: number, message: string, fieldErrors: Record<string, string[] | undefined> = {}) {
+  /** The server's details (e.g. Google's minimum budget), when it sent any. */
+  details: Record<string, unknown> | null;
+  constructor(status: number, message: string, fieldErrors: Record<string, string[] | undefined> = {}, details: Record<string, unknown> | null = null) {
     super(message);
     this.status = status;
     this.fieldErrors = fieldErrors;
+    this.details = details;
   }
 }
 
@@ -96,7 +99,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await res.json().catch(() => ({}));
     // Session expired or missing: let the app show the sign-in screen.
     if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('crm:unauthorized'));
-    throw new ApiError(res.status, body.error ?? res.statusText, body.details?.fieldErrors);
+    throw new ApiError(res.status, body.error ?? res.statusText, body.details?.fieldErrors, body.details && typeof body.details === 'object' ? body.details : null);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

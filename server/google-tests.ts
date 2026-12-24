@@ -173,10 +173,20 @@ export function cleanAd(a: GoogleAdInput, kind: GoogleTestInput['kind'] = 'searc
   };
 }
 
+/**
+ * The money model, the same for both kinds: daily_budget is what the whole test may spend a day.
+ * Search tests have one campaign with that budget, shared by the ads. Picture tests have one
+ * campaign per ad, each with an equal share of it.
+ */
+export const campaignBudget = (t: Pick<GoogleTestInput, 'kind' | 'daily_budget'>, campaigns: number) =>
+  t.kind === 'picture' ? Math.floor(t.daily_budget / Math.max(1, campaigns)) : t.daily_budget;
+
+/** The smallest total a day that gives each campaign Google's minimum. */
+export const totalForMinimum = (kind: GoogleTestKind | undefined, min: number, ads: number) => (kind === 'picture' ? min * Math.max(1, ads) : min);
+
 export function checkGoogleTest(s: GoogleTestInput, ads: number) {
   if (s.kind === 'picture') {
-    if (s.daily_budget < GOOGLE_MIN_DAILY_PER_AD) throw new HttpError(400, `Give each picture ad at least ₹${GOOGLE_MIN_DAILY_PER_AD} a day, or Google can't learn from it.`);
-    if (s.daily_budget * Math.max(1, ads) > MAX_DAILY_TOTAL) throw new HttpError(400, `This app keeps one test under ₹${MAX_DAILY_TOTAL} a day (${Math.max(1, ads)} ads × ₹${s.daily_budget}).`);
+    // picture ads need no keywords
   } else if (!s.keywords.length) throw new HttpError(400, 'Add at least one keyword: the searches the ads should show on.');
   if (s.keywords.length > L.maxKeywords) throw new HttpError(400, `At most ${L.maxKeywords} keywords.`);
   const long = s.keywords.find((k) => k.length > L.keyword || k.split(' ').length > 10);
@@ -186,8 +196,9 @@ export function checkGoogleTest(s: GoogleTestInput, ads: number) {
   if (excludedAges(s.age_min, s.age_max).length === 6) throw new HttpError(400, 'That age range leaves out every Google age group.');
   if (s.max_cpc < 1 || s.max_cpc > GOOGLE_MAX_CPC) throw new HttpError(400, `The most per click must be between ₹1 and ₹${GOOGLE_MAX_CPC}.`);
   if (s.max_cpc > s.daily_budget) throw new HttpError(400, 'The most per click is more than the whole daily budget.');
-  if (s.kind !== 'picture' && ads && s.daily_budget < GOOGLE_MIN_DAILY_PER_AD * ads)
-    throw new HttpError(400, `With ${ads} ads give the test at least ₹${GOOGLE_MIN_DAILY_PER_AD * ads} a day (₹${GOOGLE_MIN_DAILY_PER_AD} for each), or Google can't show each enough to compare.`);
+  const n = Math.max(1, ads);
+  if (s.daily_budget < GOOGLE_MIN_DAILY_PER_AD * n)
+    throw new HttpError(400, `With ${n} ad${n === 1 ? '' : 's'} give the test at least ₹${GOOGLE_MIN_DAILY_PER_AD * n} a day in total (₹${GOOGLE_MIN_DAILY_PER_AD} for each), or Google can't show each enough to compare.`);
   if (s.daily_budget > MAX_DAILY_TOTAL) throw new HttpError(400, `This app keeps one test under ₹${MAX_DAILY_TOTAL} a day.`);
   if (!/^https:\/\//.test(s.link)) throw new HttpError(400, 'The link must start with https://');
 }
@@ -306,6 +317,15 @@ export async function googleStates(db: Db, search: GoogleSearch): Promise<Google
 }
 
 /** Keywords from searches that already worked, states where buyers are, phrases for headlines. */
+/** Google's minimum in the test's own terms: the total a day to set. */
+function minimumMessage(t: GoogleTest, min: number) {
+  const n = t.ads.length;
+  const need = totalForMinimum(t.kind, min, n);
+  return t.kind === 'picture'
+    ? `Google needs at least ₹${min} a day for each picture ad (each is its own campaign). With ${n} ads, set the total to at least ₹${need} a day (it is ₹${t.daily_budget}, so ₹${campaignBudget(t, n)} each). Nothing was made or spent.`
+    : `Google needs at least ₹${min} a day for this campaign. Set the total to at least ₹${need} a day (it is ₹${t.daily_budget}). Nothing was made or spent.`;
+}
+
 /** The smallest daily budgets Google has asked for, per kind of test (learned from its refusals). */
 export function googleMinDaily(db: Db): Record<GoogleTestKind, number | null> {
   const n = (k: string) => Number(getSetting(db, `google_min_daily_${k}`)) || null;
@@ -357,7 +377,7 @@ export function pictureOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: G
     const campaign = `${c}/campaigns/-${i * 10 + 2}`;
     const adGroup = `${c}/adGroups/-${i * 10 + 3}`;
     return [
-      { campaignBudgetOperation: { create: { resourceName: budget, name: `${t.name} – CRM test ${t.id} – ${a.label} budget`, amountMicros: micros(t.daily_budget), deliveryMethod: 'STANDARD', explicitlyShared: false } } },
+      { campaignBudgetOperation: { create: { resourceName: budget, name: `${t.name} – CRM test ${t.id} – ${a.label} budget`, amountMicros: micros(campaignBudget(t, t.ads.length)), deliveryMethod: 'STANDARD', explicitlyShared: false } } },
       {
         campaignOperation: {
           create: {
@@ -464,8 +484,10 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
   for (const a of t.ads) checkGoogleAd(a, t.kind);
   if (t.kind === 'picture' && !t.logo_asset) throw new HttpError(400, 'Upload your logo in the settings: Google shows it with every picture ad.');
   const min = googleMinDaily(db)[t.kind ?? 'search'];
-  if (min && t.daily_budget < min)
-    throw new HttpError(400, `Google needs at least ₹${min} a day for each campaign of this kind (it refused less before). Raise the daily budget, then create it again.`, { min_daily: min });
+  if (min && campaignBudget(t, t.ads.length) < min) {
+    const need = totalForMinimum(t.kind, min, t.ads.length);
+    throw new HttpError(400, minimumMessage(t, min), { min_daily: min, min_total: need });
+  }
   const start = t.start_date > indiaToday(now) ? t.start_date : indiaToday(now);
   const endDate = shift(start, t.days - 1);
   const ops = testOperations(cfg, t, endDate);
@@ -492,13 +514,13 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
         for (const x of groups) delete x[field];
         continue;
       }
-      const msg = err instanceof Error ? err.message : String(err);
       const info = err instanceof GoogleAdsError ? err.info : null;
       // Remember Google's minimum, so the form and the next try use it.
       if (info?.minDaily) setSetting(db, `google_min_daily_${t.kind ?? 'search'}`, String(info.minDaily));
+      const msg = info?.minDaily ? minimumMessage(t, info.minDaily) : err instanceof Error ? err.message : String(err);
       db.prepare('UPDATE google_tests SET error = ? WHERE id = ?').run(msg.slice(0, 500), id);
       log(db, { test_id: id, by: 'owner', action: 'create', object_id: null, detail: `Create "${t.name}" in Google: ${msg}`, ok: false });
-      throw new HttpError(err instanceof GoogleAdsError ? 502 : 500, msg, { test: t.name, kind: t.kind ?? 'search', daily_budget: t.daily_budget, min_daily: info?.minDaily ?? null, google: info?.parts ?? [] });
+      throw new HttpError(err instanceof GoogleAdsError ? 502 : 500, msg, { test: t.name, kind: t.kind ?? 'search', daily_budget: t.daily_budget, min_daily: info?.minDaily ?? null, min_total: info?.minDaily ? totalForMinimum(t.kind, info.minDaily, t.ads.length) : null, google: info?.parts ?? [] });
     }
   }
   if (!results) throw new HttpError(502, 'Google kept refusing the campaign settings.');
@@ -530,7 +552,7 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
     action: 'create',
     object_id: campaignId,
     detail: picture
-      ? `Created "${t.name}" in Google, paused: ${t.ads.length} picture ads, each its own campaign at ₹${t.daily_budget} a day, clicks capped at ₹${t.max_cpc}, until ${endDate}`
+      ? `Created "${t.name}" in Google, paused: ${t.ads.length} picture ads, ₹${t.daily_budget} a day in total (₹${campaignBudget(t, t.ads.length)} each, its own campaign), clicks capped at ₹${t.max_cpc}, until ${endDate}`
       : `Created "${t.name}" in Google, paused: ${t.ads.length} ads, ${t.keywords.length} keywords, ₹${t.daily_budget} a day, up to ₹${t.max_cpc} a click, until ${endDate}`,
     ok: true,
   });
@@ -564,7 +586,7 @@ export async function startGoogleTest(db: Db, cfg: Pick<GoogleAdsConfig, 'custom
   if (!live) throw new HttpError(409, 'Every ad is paused. Resume at least one first.');
   // Picture ads paused one by one stay paused when the test starts again.
   const camps = t.kind === 'picture' ? t.ads.filter((a) => !a.paused_reason && a.campaign_id).map((a) => a.campaign_id!) : [t.campaign_id];
-  const spend = t.kind === 'picture' ? `${live} picture ads at ₹${t.daily_budget} a day each` : `${live} ads sharing ₹${t.daily_budget} a day`;
+  const spend = t.kind === 'picture' ? `${live} picture ads at ₹${campaignBudget(t, t.ads.length)} a day each` : `${live} ads sharing ₹${t.daily_budget} a day`;
   await setStatus(db, cfg, mutate, id, { campaigns: camps }, 'ENABLED', 'owner', 'start', `Started "${t.name}": ${spend}`);
   db.prepare("UPDATE google_tests SET status = 'running', started_at = COALESCE(started_at, ?) WHERE id = ?").run(iso(), id);
   return getGoogleTest(db, id)!;
@@ -590,20 +612,22 @@ export async function changeGoogleBudget(
   checkGoogleTest(next, t.ads.length);
   const camps = campaignsOf(t);
   if (!camps.length) throw new HttpError(409, 'Google has no campaign for this test yet.');
+  const min = googleMinDaily(db)[t.kind ?? 'search'];
+  if (min && campaignBudget(next, camps.length) < min) throw new HttpError(400, minimumMessage(next, min), { min_daily: min, min_total: totalForMinimum(t.kind, min, camps.length) });
   const c = `customers/${cfg.customerId}`;
   const rows = await search(`SELECT campaign.id, campaign.campaign_budget FROM campaign WHERE campaign.id IN (${camps.join(', ')})`);
   const budgets = [...new Set(rows.map((r) => String(obj(r.campaign).campaignBudget ?? '')).filter(Boolean))];
   if (!budgets.length) throw new HttpError(502, "Google didn't say which budget the test uses. Sync Google and try again.");
   const ops: Row[] = [];
   if (change.daily_budget !== t.daily_budget)
-    for (const b of budgets) ops.push({ campaignBudgetOperation: { update: { resourceName: b, amountMicros: micros(change.daily_budget) }, updateMask: 'amount_micros' } });
+    for (const b of budgets) ops.push({ campaignBudgetOperation: { update: { resourceName: b, amountMicros: micros(campaignBudget(next, camps.length)) }, updateMask: 'amount_micros' } });
   if (change.max_cpc !== t.max_cpc) {
     if (t.kind === 'picture')
       for (const id of camps) ops.push({ campaignOperation: { update: { resourceName: `${c}/campaigns/${id}`, targetSpend: { cpcBidCeilingMicros: micros(change.max_cpc) } }, updateMask: 'target_spend.cpc_bid_ceiling_micros' } });
     else if (t.ad_group_id) ops.push({ adGroupOperation: { update: { resourceName: `${c}/adGroups/${t.ad_group_id}`, cpcBidMicros: micros(change.max_cpc) }, updateMask: 'cpc_bid_micros' } });
   }
   if (!ops.length) return t;
-  const detail = `Budget ₹${t.daily_budget} → ₹${change.daily_budget} a day${t.kind === 'picture' ? ' per ad' : ''}, most a click ₹${t.max_cpc} → ₹${change.max_cpc}`;
+  const detail = `Total ₹${t.daily_budget} → ₹${change.daily_budget} a day${t.kind === 'picture' ? ` (₹${campaignBudget(next, camps.length)} for each ad)` : ''}, most a click ₹${t.max_cpc} → ₹${change.max_cpc}`;
   try {
     await mutate(ops);
   } catch (err) {

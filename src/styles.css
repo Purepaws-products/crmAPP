@@ -1372,3 +1372,6 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .steps li.done .step-mark { background: #1d7a3a; border-color: #1d7a3a; color: #fff; }
 .steps li.now .step-mark { border-color: #B9121B; color: #B9121B; }
 .steps li.done .step-text { color: var(--muted, #666); }
+.money-row { display: flex; gap: 28px; flex-wrap: wrap; margin-bottom: 8px; }
+.money-big { font-family: 'Barlow Condensed', 'Barlow', sans-serif; font-size: 26px; font-weight: 700; }
+.how { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }

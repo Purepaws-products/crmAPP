@@ -294,7 +294,7 @@ describe('Google picture ad tests', () => {
   function pictureSetup(logo: string | null = 'customers/1234567890/assets/9') {
     const db = openDb(':memory:');
     saveMarketingSettings(db, { target_cpa: 100, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2, free_ship_cost: 0 });
-    const t = createGoogleTest(db, { ...input, kind: 'picture', daily_budget: 150, logo_asset: logo, logo_url: null, business_name: 'Kochin Jerky Company' });
+    const t = createGoogleTest(db, { ...input, kind: 'picture', daily_budget: 300, logo_asset: logo, logo_url: null, business_name: 'Kochin Jerky Company' });
     addGoogleAd(db, t.id, pic('Protein', 1));
     addGoogleAd(db, t.id, pic('Gift', 2));
     return { db, id: t.id };
@@ -437,5 +437,17 @@ describe("Google's budget minimum and the error log", () => {
     assert.ok(wa.hint);
     resolveError(db, 'all');
     assert.equal(openErrorCount(db), 0);
+  });
+});
+
+describe('Google picture tests: one total a day, split between the ads', () => {
+  test("Google's minimum is per picture ad, so the total it asks for is that × the ads", async () => {
+    const db = openDb(':memory:');
+    saveMarketingSettings(db, { target_cpa: 100, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2, free_ship_cost: 0 });
+    const t = createGoogleTest(db, { ...input, kind: 'picture', daily_budget: 300, logo_asset: 'customers/1234567890/assets/9', logo_url: null, business_name: 'Kochin Jerky Company' });
+    for (const [label, n] of [['A', 1], ['B', 2]] as const)
+      addGoogleAd(db, t.id, { label, headlines: [`${label} jerky`], descriptions: ['Kerala beef jerky.'], path1: null, path2: null, link: null, image_landscape: `customers/1234567890/assets/${n}1`, image_square: `customers/1234567890/assets/${n}2`, image_url: null, content_post_id: null });
+    db.prepare("INSERT INTO settings (key, value) VALUES ('google_min_daily_picture', '200')").run();
+    await assert.rejects(createInGoogle(db, cfg, fakeMutate().mutate, t.id, NOW), (err: Error & { details?: { min_total: number } }) => /at least ₹400 a day/.test(err.message) && err.details?.min_total === 400);
   });
 });
