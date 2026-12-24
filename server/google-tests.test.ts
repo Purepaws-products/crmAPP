@@ -492,6 +492,12 @@ describe('Google picture tests: one total a day, split between the ads', () => {
     assert.ok(camps(sent[0]).every((c) => 'demandGenCampaignSettings' in c));
     assert.ok(camps(sent[1]).every((c) => !('demandGenCampaignSettings' in c)), 'left out of every campaign');
     assert.match(listGoogleActions(db, t.id)[0].detail, /didn't take the upgraded targeting setting/);
+    // Age and gender groups Google refuses are taken out whole.
+    const withAudience = [{ adGroupOperation: { create: { name: 'A' } } }, { adGroupCriterionOperation: { create: { adGroup: 'g', negative: true, ageRange: { type: 'AGE_RANGE_18_24' } } } }, { adGroupCriterionOperation: { create: { adGroup: 'g', negative: true, gender: { type: 'MALE' } } } }];
+    assert.deepEqual(dropRefused(withAudience, ['mutate_operations[1].ad_group_criterion_operation.create.age_range', 'mutate_operations[2].ad_group_criterion_operation.create.gender'], ['criterionError.X', 'criterionError.X']), ['the gender setting (shown to all)', 'the age groups (shown to all ages)']);
+    assert.equal(withAudience.length, 1);
+    // Picture tests send no age or gender groups at all.
+    assert.ok(!sent[0].some((o) => o.adGroupCriterionOperation && ('ageRange' in (o.adGroupCriterionOperation as { create: Record<string, unknown> }).create || 'gender' in (o.adGroupCriterionOperation as { create: Record<string, unknown> }).create)));
     // Something it can't do without is never dropped.
     assert.equal(dropRefused(sent[1], ['mutate_operations[1].campaign_operation.create.campaign_budget'], ['contextError.X']), null);
   });

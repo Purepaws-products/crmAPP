@@ -414,15 +414,27 @@ export function dropRefused(ops: Row[], fields: string[], codes: string[] = []):
   const real = fields.filter((_, i) => !/NOT_FOUND/.test(codes[i] ?? ''));
   if (!real.length) return null;
   const drops: { kind: string; key: string }[] = [];
+  const whole = new Set<string>();
   for (const f of real) {
     const m = /mutate_operations\[(\d+)\]\.(\w+)\.(?:create|update)\.([\w.]+)/.exec(f);
     const op = m ? ops[Number(m[1])] : undefined;
     if (!m || !op) return null;
+    // Age and gender groups the ad group can't take: the ads show to everyone instead.
+    const crit = /^(age_range|gender)\b/.exec(m[3]);
+    if (m[2] === 'ad_group_criterion_operation' && crit) {
+      whole.add(crit[1] === 'gender' ? 'gender' : 'ageRange');
+      continue;
+    }
     const key = Object.keys(OPTIONAL).find((k) => m[3] === k || m[3].startsWith(`${k}.`));
     if (!key) return null;
     drops.push({ kind: Object.keys(op)[0], key });
   }
   const done = new Set<string>();
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const c = obj(obj(ops[i].adGroupCriterionOperation).create);
+    const hit = [...whole].find((k) => k in c);
+    if (hit) (ops.splice(i, 1), done.add(hit === 'gender' ? 'the gender setting (shown to all)' : 'the age groups (shown to all ages)'));
+  }
   for (const { kind, key } of drops) {
     const path = OPTIONAL[key];
     for (const op of ops) {
@@ -477,7 +489,8 @@ export function pictureOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: G
       // Demand Gen takes places and language on the ad group: on the campaign Google refuses them ("not allowed for the given context").
       ...t.locations.map((p) => ({ adGroupCriterionOperation: { create: { adGroup, location: { geoTargetConstant: `geoTargetConstants/${p.id}` } } } })),
       { adGroupCriterionOperation: { create: { adGroup, language: { languageConstant: 'languageConstants/1000' } } } },
-      ...audienceOps(t, adGroup),
+      // No age or gender groups: with upgraded targeting Google refuses them on the ad group ("audience grouped").
+      // Google finds the buyers itself from the places, the pictures and who clicks.
       {
         adGroupAdOperation: {
           create: {

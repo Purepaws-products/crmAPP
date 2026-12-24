@@ -318,6 +318,12 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
           <small className="subtle">From Who buys on the Ads page. You can change any of it below.</small>
         </div>
       )}
+      {picture ? (
+        <div className="field wide">
+          <span>Who sees them</span>
+          <small className="subtle">All ages and genders in the places below. Google doesn't let picture campaigns leave out age or gender groups; it finds the buyers itself from who clicks.</small>
+        </div>
+      ) : (<>
       <div className="field">
         <span>Show to</span>
         <div className="seg" role="group" aria-label="Show to">
@@ -335,6 +341,7 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
         </div>
         <small className="subtle">Google works in age groups (18–24, 25–34 …): {left ? `${left} group${left === 1 ? ' is' : 's are'} left out.` : 'all ages.'} People Google can't place by age still see the ads.</small>
       </div>
+      </>)}
       <GooglePlaces value={s.locations} onChange={(v) => set('locations', v)} />
       <label className="field">
         <span>Shop page the ads open</span>
@@ -742,7 +749,7 @@ function DraftSettings({ t }: { t: GoogleTest }) {
       <div className="card-body">
         {!open ? (
           <p className="subtle">
-            {AD_GENDER_LABELS[t.gender ?? 'all']}, ages {t.age_min ?? 18}–{t.age_max ?? 65} · {t.keywords.length} keyword{t.keywords.length === 1 ? '' : 's'} ({t.keywords.slice(0, 5).join(', ')}{t.keywords.length > 5 ? '…' : ''}) · {t.locations.map((p) => p.name).join(', ')} · opens {t.link}
+            {t.kind === 'picture' ? 'All ages and genders' : `${AD_GENDER_LABELS[t.gender ?? 'all']}, ages ${t.age_min ?? 18}–${t.age_max ?? 65}`} · {t.keywords.length} keyword{t.keywords.length === 1 ? '' : 's'} ({t.keywords.slice(0, 5).join(', ')}{t.keywords.length > 5 ? '…' : ''}) · {t.locations.map((p) => p.name).join(', ')} · opens {t.link}
             {t.coupon_code && ` · code ${t.coupon_code.toUpperCase()}`}
           </p>
         ) : (
