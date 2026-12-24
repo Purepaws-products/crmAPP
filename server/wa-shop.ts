@@ -823,10 +823,11 @@ export function scheduleShop(db: Db, api: ShopApi, transport: WaTransport, opts:
   };
   const daily = async () => {
     if (!shopDailyDue(db)) return;
-    setSetting(db, DAILY_KEY, iso());
     try {
-      if (opts.fetcher) await refreshShipping(db, opts.fetcher);
+      const shipping = opts.fetcher ? await refreshShipping(db, opts.fetcher) : null;
       if (opts.storeUrl) rememberStoreIds(db, await fetchStoreProducts(opts.storeUrl));
+      // Only a complete read counts; after a failure the hourly check tries again.
+      if (!shipping?.error) setSetting(db, DAILY_KEY, iso());
     } catch (err) {
       console.error('WhatsApp shop daily run failed:', err instanceof Error ? err.message : err);
     }
