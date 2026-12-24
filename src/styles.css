@@ -1358,3 +1358,17 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .gpic-text { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; font-size: 13px; }
 .gpic-by { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #666); }
 .gpic-by img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
+.nav-count { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 10px; background: var(--side-accent, #B9121B); color: #fff; font-size: 11px; font-weight: 600; text-align: center; }
+.error-list { display: flex; flex-direction: column; gap: 12px; }
+.error-card.is-fixed { opacity: 0.6; }
+.error-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.error-msg { font-weight: 600; margin: 4px 0; overflow-wrap: anywhere; }
+.error-hint { margin: 6px 0; padding: 8px 10px; border-left: 3px solid #B9121B; background: #fbf2f2; }
+.error-where { font-size: 12px; margin: 4px 0 8px; overflow-wrap: anywhere; }
+.error-details { margin-top: 10px; max-height: 360px; overflow: auto; padding: 10px; background: #f6f6f6; border-radius: 6px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.steps { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.steps li { display: flex; gap: 10px; align-items: flex-start; }
+.steps .step-mark { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; border: 1.5px solid var(--line); }
+.steps li.done .step-mark { background: #1d7a3a; border-color: #1d7a3a; color: #fff; }
+.steps li.now .step-mark { border-color: #B9121B; color: #B9121B; }
+.steps li.done .step-text { color: var(--muted, #666); }

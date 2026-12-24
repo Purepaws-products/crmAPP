@@ -709,6 +709,21 @@ CREATE TABLE IF NOT EXISTS google_test_ads (
 );
 CREATE INDEX IF NOT EXISTS idx_google_test_ads_test ON google_test_ads(test_id);
 
+-- The error log (server/error-log.ts): problems for the owner to read and fix.
+CREATE TABLE IF NOT EXISTS error_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  at          TEXT NOT NULL,
+  last_at     TEXT NOT NULL,
+  count       INTEGER NOT NULL DEFAULT 1,
+  area        TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  message     TEXT NOT NULL,
+  details     TEXT,
+  link        TEXT,
+  resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_error_log_open ON error_log(resolved_at, last_at);
+
 -- Every change the app makes in an ad account, by the owner or by test mode.
 CREATE TABLE IF NOT EXISTS ad_actions (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,

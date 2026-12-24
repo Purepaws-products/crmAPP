@@ -47,6 +47,7 @@ import type { AnalysisCaller } from './marketing-analysis.ts';
 import { contentRouter } from './content-routes.ts';
 import { runnerRouter } from './content-video-routes.ts';
 import { claudeProblem } from './claude-errors.ts';
+import { areaOf, clearResolved, listErrors, logError, openErrorCount, resolveError } from './error-log.ts';
 import { imageServicesFromEnv, type ImageService } from './content-images.ts';
 import { contentDir, mediaHandler } from './content.ts';
 import { httpGraph, socialConfigFromEnv, type Graph } from './content-publish.ts';
@@ -457,6 +458,22 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   }));
   api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, googleSearch: opts.googleSearch, googleMutate: opts.googleMutate, googlePost: opts.googlePost, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
+  // The error log: problems kept for the owner to read and fix.
+  api.get('/errors', (req, res) => {
+    res.json({ open: openErrorCount(db), errors: listErrors(db, { open: req.query.open === '1' }) });
+  });
+  api.get('/errors/count', (_req, res) => {
+    res.json({ open: openErrorCount(db) });
+  });
+  api.post('/errors/:id/resolve', (req, res) => {
+    resolveError(db, req.params.id === 'all' ? 'all' : parseId(req));
+    res.json({ ok: true });
+  });
+  api.delete('/errors/resolved', (_req, res) => {
+    clearResolved(db);
+    res.json({ ok: true });
+  });
+
   api.use((_req, _res) => {
     throw new HttpError(404, 'Not found');
   });
@@ -476,8 +493,20 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     app.get('/{*splat}', (_req, res) => res.sendFile(indexHtml));
   }
 
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  /** The page in the CRM an API path belongs to, so an error log entry can link there. */
+  const pageOf = (url: string) => {
+    const g = /^\/api\/marketing\/google\/tests\/(\d+)/.exec(url);
+    if (g) return `/marketing/google-tests/${g[1]}`;
+    const m = /^\/api\/marketing\/tests\/(\d+)/.exec(url);
+    if (m) return `/marketing/tests/${m[1]}`;
+    const top = /^\/api\/(\w+)/.exec(url)?.[1];
+    return top && ['orders', 'whatsapp', 'social', 'content', 'accounts', 'marketing'].includes(top) ? `/${top}` : null;
+  };
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof HttpError) {
+      // Refusals from Google, Meta and other services (5xx) go in the error log; form mistakes (4xx) don't.
+      if (err.status >= 500)
+        logError(db, { area: areaOf(req.originalUrl), title: `${req.method} ${req.originalUrl.split('?')[0]}`, message: err.message, details: err.details, link: pageOf(req.originalUrl) });
       res.status(err.status).json({ error: err.message, details: err.details });
       return;
     }
@@ -485,7 +514,14 @@ export function createApp(db: Db, opts: AppOptions = {}) {
       res.status(400).json({ error: 'Malformed JSON body' });
       return;
     }
-    console.error(err);
+    process.stderr.write(`${err instanceof Error ? err.stack : String(err)}\n`);
+    logError(db, {
+      area: areaOf(req.originalUrl),
+      title: `${req.method} ${req.originalUrl.split('?')[0]}`,
+      message: err instanceof Error ? err.message : String(err),
+      details: err instanceof Error ? { stack: err.stack?.split('\n').slice(0, 8), ...((err as { info?: object }).info ?? {}) } : undefined,
+      link: pageOf(req.originalUrl),
+    });
     const claude = claudeProblem(err);
     if (claude) {
       res.status(502).json({ error: claude });

@@ -127,6 +127,8 @@ export interface GoogleTestSuggestions {
   audience: { age_min: number; age_max: number; gender: AdGender; reasons: string[] } | null;
   /** Search terms that brought conversions, as headline ideas. */
   phrases: string[];
+  /** The smallest daily budget Google has accepted per kind of test (learned when it refused less). */
+  min_daily?: Record<GoogleTestKind, number | null>;
 }
 
 export const GOOGLE_LIMITS = {

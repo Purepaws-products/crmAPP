@@ -1,3 +1,4 @@
+import type { ErrorEntry } from '../shared/error-log.ts';
 import type { GoogleAdInput, GooglePlace, GoogleTest, GoogleTestInput, GoogleTestSuggestions } from '../shared/google-tests.ts';
 import type { GoogleInsights } from '../shared/google-insights.ts';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1105,9 +1106,17 @@ function useGoogleTestMutation<V>(fn: (v: V) => Promise<GoogleTest>) {
       qc.invalidateQueries({ queryKey: ['google-tests'] });
       qc.invalidateQueries({ queryKey: gTestKey(t.id) });
     },
+    // A refusal is saved on the test and in the error log: show both.
+    onError: () => {
+      qc.invalidateQueries({ queryKey: ['google-test'] });
+      qc.invalidateQueries({ queryKey: ['google-test-suggestions'] });
+      qc.invalidateQueries({ queryKey: ['errors'] });
+    },
   });
 }
 const gt = (id: number) => `/marketing/google/tests/${id}`;
+export const useChangeGoogleBudget = (id: number) =>
+  useGoogleTestMutation((v: { daily_budget: number; max_cpc: number }) => request<GoogleTest>(`${gt(id)}/budget`, { method: 'POST', body: JSON.stringify(v) }));
 export const useCreateGoogleTest = () => useGoogleTestMutation((s: GoogleTestInput) => request<GoogleTest>('/marketing/google/tests', { method: 'POST', body: JSON.stringify(s) }));
 export const useUpdateGoogleTest = (id: number) => useGoogleTestMutation((s: GoogleTestInput) => request<GoogleTest>(gt(id), { method: 'PUT', body: JSON.stringify(s) }));
 export const useAddGoogleAd = (id: number) => useGoogleTestMutation((a: GoogleAdInput) => request<GoogleTest>(`${gt(id)}/ads`, { method: 'POST', body: JSON.stringify(a) }));
@@ -1218,3 +1227,23 @@ export const useBotTry = () =>
     mutationFn: (b: { key: string; channel: BotChannel; text?: string | null; payload?: string | null; phone?: string | null; reset?: boolean }) =>
       request<BotTryResult>('/bot/try', { method: 'POST', body: JSON.stringify(b) }),
   });
+
+// ---------- error log ----------
+
+export const useErrors = (openOnly: boolean) =>
+  useQuery({ queryKey: ['errors', openOnly], queryFn: () => request<{ open: number; errors: ErrorEntry[] }>(`/errors${openOnly ? '?open=1' : ''}`) });
+export const useErrorCount = () => useQuery({ queryKey: ['errors', 'count'], queryFn: () => request<{ open: number }>('/errors/count'), refetchInterval: 120_000 });
+export function useResolveError() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number | 'all') => request<{ ok: true }>(`/errors/${id}/resolve`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['errors'] }),
+  });
+}
+export function useClearResolvedErrors() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<{ ok: true }>('/errors/resolved', { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['errors'] }),
+  });
+}

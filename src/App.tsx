@@ -23,7 +23,7 @@ import { HomePage } from './pages/HomePage.tsx';
 import { NAV } from './nav.ts';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { ToastProvider } from './components/Toast.tsx';
-import { useAuth, useLogout, useMeta } from './api.ts';
+import { useAuth, useErrorCount, useLogout, useMeta } from './api.ts';
 import { setCurrency } from './format.ts';
 
 // Charts are heavy, so the analytics page is loaded on demand.
@@ -37,6 +37,7 @@ const GoogleTestsPage = lazy(() => import('./pages/MarketingGoogleTests.tsx').th
 const GoogleTestPage = lazy(() => import('./pages/MarketingGoogleTests.tsx').then((m) => ({ default: m.GoogleTestPage })));
 const ContentPage = lazy(() => import('./pages/ContentPage.tsx').then((m) => ({ default: m.ContentPage })));
 const ContentPostPage = lazy(() => import('./pages/ContentPost.tsx').then((m) => ({ default: m.ContentPostPage })));
+const ErrorLogPage = lazy(() => import('./pages/ErrorLogPage.tsx').then((m) => ({ default: m.ErrorLogPage })));
 const AccountsPage = lazy(() => import('./pages/AccountsPage.tsx').then((m) => ({ default: m.AccountsPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
 
@@ -76,6 +77,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
   const { data: meta } = useMeta();
   const logout = useLogout();
   const { pathname } = useLocation();
+  const errors = useErrorCount();
   if (!meta) return <div className="loading">Loading…</div>;
   setCurrency(meta.currency); // before anything renders money
 
@@ -104,6 +106,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
               <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
                 <Icon aria-hidden />
                 <span>{label}</span>
+                {to === '/errors' && !!errors.data?.open && <span className="nav-count" aria-label={`${errors.data.open} to fix`}>{errors.data.open}</span>}
               </NavLink>,
             ])}
           </nav>
@@ -167,6 +170,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             <Route path="/marketing/google-tests/:id" element={<Suspense fallback={<div className="loading">Loading…</div>}><GoogleTestPage /></Suspense>} />
             <Route path="/content" element={<Suspense fallback={<div className="loading">Loading…</div>}><ContentPage /></Suspense>} />
             <Route path="/content/:id" element={<Suspense fallback={<div className="loading">Loading…</div>}><ContentPostPage /></Suspense>} />
+            <Route path="/errors" element={<Suspense fallback={<div className="loading">Loading…</div>}><ErrorLogPage /></Suspense>} />
             <Route path="/accounts" element={<Suspense fallback={<div className="loading">Loading…</div>}><AccountsPage /></Suspense>} />
             <Route path="*" element={<Navigate to={START()} replace />} />
           </Routes>

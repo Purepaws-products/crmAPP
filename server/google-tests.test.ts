@@ -4,10 +4,13 @@ import { openDb } from './db.ts';
 import { importWooOrders, type WooOrderFull } from './order-sync.ts';
 import { saveMarketingSettings } from './marketing.ts';
 import type { GoogleMutate, GoogleSearch } from './google-ads.ts';
-import { GoogleAdsError } from './google-ads.ts';
+import { GoogleAdsError, googleErrorInfo, googleProblem } from './google-ads.ts';
+import { captureConsoleErrors, listErrors, logError, openErrorCount, resolveError } from './error-log.ts';
 import {
   addGoogleAd,
+  changeGoogleBudget,
   createGoogleTest,
+  googleTestSuggestions,
   createInGoogle,
   getGoogleTest,
   listGoogleActions,
@@ -350,5 +353,89 @@ describe('Google picture ad tests', () => {
     const queries: string[] = [];
     await syncGoogleTests(db, async (q) => (queries.push(q), []), NOW);
     assert.ok(queries.some((q) => /campaign\.id IN \(900, ?901\)/.test(q)), queries.join('\n'));
+  });
+});
+
+describe("Google's budget minimum and the error log", () => {
+  const refusal = {
+    error: {
+      code: 400,
+      message: 'Request contains an invalid argument.',
+      details: [
+        {
+          errors: [
+            {
+              errorCode: { campaignBudgetError: 'BUDGET_PER_DAY_MINIMUM_ERROR' },
+              message: 'Budget amount or total amount must be above the per-day minimum.',
+              location: { fieldPathElements: [{ fieldName: 'mutate_operations', index: 0 }, { fieldName: 'campaign_budget_operation' }] },
+              details: { budgetPerDayMinimumErrorDetails: { currencyCode: 'INR', minimumBudgetAmountMicros: '425000000', failedBudgetAmountMicros: '150000000' } },
+            },
+            { errorCode: { mutateError: 'RESOURCE_NOT_FOUND' }, message: 'Resource was not found.', location: { fieldPathElements: [{ fieldName: 'mutate_operations', index: 1 }] } },
+          ],
+        },
+      ],
+    },
+  };
+
+  test('reads the minimum, names the cause (not the knock-on), remembers it and offers it next time', async () => {
+    const msg = googleProblem(400, refusal);
+    assert.match(msg, /at least ₹425 a day/);
+    assert.doesNotMatch(msg, /not found/i);
+    const info = googleErrorInfo(refusal);
+    assert.equal(info.minDaily, 425);
+    assert.equal(info.parts[1].field, 'mutate_operations[1]');
+
+    const { db, id } = setup();
+    const mutate: GoogleMutate = async () => {
+      throw new GoogleAdsError(googleProblem(400, refusal), googleErrorInfo(refusal));
+    };
+    await assert.rejects(createInGoogle(db, cfg, mutate, id, NOW), (err: { details?: { min_daily: number } }) => err.details?.min_daily === 425);
+    assert.match(getGoogleTest(db, id)!.error!, /₹425/);
+    assert.equal(googleTestSuggestions(db).min_daily?.search, 425);
+    // The next try stops before Google, with the amount.
+    await assert.rejects(createInGoogle(db, cfg, fakeMutate().mutate, id, NOW), /at least ₹425/);
+  });
+
+  test('budget and click limit change in Google on a created test', async () => {
+    const { db, id } = setup();
+    const g = fakeMutate();
+    await createInGoogle(db, cfg, g.mutate, id, NOW);
+    const search: GoogleSearch = async () => [{ campaign: { id: '900', campaignBudget: 'customers/1234567890/campaignBudgets/50' } }];
+    const t = await changeGoogleBudget(db, cfg, search, g.mutate, id, { daily_budget: 500, max_cpc: 12 });
+    assert.deepEqual(g.calls.at(-1), [
+      { campaignBudgetOperation: { update: { resourceName: 'customers/1234567890/campaignBudgets/50', amountMicros: '500000000' }, updateMask: 'amount_micros' } },
+      { adGroupOperation: { update: { resourceName: 'customers/1234567890/adGroups/700', cpcBidMicros: '12000000' }, updateMask: 'cpc_bid_micros' } },
+    ]);
+    assert.equal(t.daily_budget, 500);
+    assert.equal(t.max_cpc, 12);
+    assert.equal(listGoogleActions(db, id)[0].action, 'budget');
+  });
+
+  test('the error log counts repeats, gives a fix, and keeps console errors', () => {
+    const db = openDb(':memory:');
+    logError(db, { area: 'Google ads', title: 'POST /api/marketing/google/tests/1/create', message: googleProblem(400, refusal), link: '/marketing/google-tests/1' });
+    logError(db, { area: 'Google ads', title: 'POST /api/marketing/google/tests/1/create', message: googleProblem(400, refusal) });
+    let list = listErrors(db, { open: true });
+    assert.equal(list.length, 1);
+    assert.equal(list[0].count, 2);
+    assert.equal(list[0].link, '/marketing/google-tests/1');
+    assert.match(list[0].hint!, /Raise the budget/);
+
+    const original = console.error;
+    console.error = () => undefined;
+    try {
+      captureConsoleErrors(db);
+      console.error('WhatsApp run failed:', new Error('fetch failed'));
+    } finally {
+      console.error = original;
+    }
+    list = listErrors(db, { open: true });
+    assert.equal(list.length, 2);
+    const wa = list.find((e) => e.area === 'WhatsApp')!;
+    assert.equal(wa.title, 'WhatsApp run failed');
+    assert.equal(wa.message, 'fetch failed');
+    assert.ok(wa.hint);
+    resolveError(db, 'all');
+    assert.equal(openErrorCount(db), 0);
   });
 });

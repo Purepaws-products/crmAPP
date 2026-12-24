@@ -10,6 +10,7 @@ import { googleInsights, googleInsightsText, syncGoogleInsights } from './google
 import {
   addGoogleAd,
   createGoogleTest,
+  changeGoogleBudget,
   createInGoogle,
   deleteGoogleTest,
   getGoogleTest,
@@ -519,6 +520,12 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
   r.post('/google/tests/:id/start', async (req, res) => {
     const { cfg, mutate } = googleWrite();
     res.json(withLog(await startGoogleTest(db, cfg, mutate, testId(req.params.id))));
+  });
+  /** A test already in Google: new daily budget and click limit, changed in Google too. */
+  r.post('/google/tests/:id/budget', async (req, res) => {
+    const change = parse(z.object({ daily_budget: z.number().min(1).max(100000), max_cpc: z.number().min(1).max(1000) }), req.body);
+    const { cfg, mutate, search } = googleWrite();
+    res.json(withLog(await changeGoogleBudget(db, cfg, search, mutate, testId(req.params.id), change)));
   });
   r.post('/google/tests/:id/stop', async (req, res) => {
     const { cfg, mutate } = googleWrite();

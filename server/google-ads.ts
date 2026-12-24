@@ -61,7 +61,44 @@ export function googleAdsConfigFromEnv(env: NodeJS.ProcessEnv = process.env): { 
 
 // ---------- transport ----------
 
-export class GoogleAdsError extends Error {}
+/** One of Google's reasons, with the field it was about (kept for the error log). */
+export interface GoogleErrorPart {
+  code: string;
+  message: string;
+  field: string;
+}
+
+export interface GoogleErrorInfo {
+  parts: GoogleErrorPart[];
+  /** Google's smallest daily budget for this kind of campaign, in rupees, when it refused a budget as too small. */
+  minDaily: number | null;
+}
+
+export class GoogleAdsError extends Error {
+  info: GoogleErrorInfo;
+  constructor(message: string, info: GoogleErrorInfo = { parts: [], minDaily: null }) {
+    super(message);
+    this.info = info;
+  }
+}
+
+type RawPart = { message?: string; errorCode?: Record<string, string>; location?: { fieldPathElements?: { fieldName?: string; index?: number }[] }; details?: { budgetPerDayMinimumErrorDetails?: { minimumBudgetAmountMicros?: string | number } } };
+const rawParts = (body: unknown) => ((body as { error?: { details?: { errors?: RawPart[] }[] } } | null)?.error?.details?.flatMap((d) => d.errors ?? []) ?? []) as RawPart[];
+
+/** Google's reasons, one by one, and the budget minimum when it named one. */
+export function googleErrorInfo(body: unknown): GoogleErrorInfo {
+  const raw = rawParts(body);
+  const parts = raw.map((x) => ({
+    code: x.errorCode ? `${Object.keys(x.errorCode)[0]}.${Object.values(x.errorCode)[0]}` : '',
+    message: x.message ?? '',
+    field: (x.location?.fieldPathElements ?? []).map((f) => `${f.fieldName}${f.index !== undefined ? `[${f.index}]` : ''}`).join('.'),
+  }));
+  const mins = raw.map((x) => Number(x.details?.budgetPerDayMinimumErrorDetails?.minimumBudgetAmountMicros)).filter((n) => n > 0);
+  return { parts, minDaily: mins.length ? Math.ceil(Math.max(...mins) / 1_000_000) : null };
+}
+
+/** Throws Google's refusal, in words, with its details. */
+const refusal = (status: number, body: unknown) => new GoogleAdsError(googleProblem(status, body), googleErrorInfo(body));
 
 /** Runs one GAQL query and returns every row (all pages). */
 export type GoogleSearch = (query: string) => Promise<Record<string, unknown>[]>;
@@ -84,9 +121,15 @@ export function googleProblem(status: number, body: unknown): string {
   if (status === 401) return 'Google refused the sign-in. Run the sign-in script again and update GOOGLE_ADS_REFRESH_TOKEN.';
   if (status === 403 && /has not been used|disabled/i.test(msg)) return 'The Google Ads API is switched off in the Google Cloud project. Turn it on under APIs & Services → Library.';
   if (status === 429) return 'Google is limiting requests right now. The next sync will try again.';
+  const info = googleErrorInfo(body);
+  if (info.minDaily)
+    return `Google needs at least ₹${info.minDaily} a day for each campaign of this kind. Raise the daily budget to ₹${info.minDaily} or more and create it again.`;
   // Ad changes can fail on several fields at once, often on an ad policy: name each (up to three).
   type Detail = { message?: string; details?: { policyViolationDetails?: { externalPolicyName?: string }; policyFindingDetails?: { policyTopicEntries?: { topic?: string }[] } } };
-  const all = (e?.details?.flatMap((d) => d.errors ?? []) ?? []) as Detail[];
+  let all = (e?.details?.flatMap((d) => d.errors ?? []) ?? []) as (Detail & { errorCode?: Record<string, string> })[];
+  // One refused part makes the parts that point at it "not found": name the cause, not the knock-on.
+  const notFound = (x: { errorCode?: Record<string, string> }) => /NOT_FOUND/.test(Object.values(x.errorCode ?? {}).join());
+  if (all.some((x) => !notFound(x))) all = all.filter((x) => !notFound(x));
   if (all.length > 1 || all.some((x) => x.details)) {
     const parts = all.slice(0, 3).map((x) => {
       const policy = x.details?.policyViolationDetails?.externalPolicyName ?? x.details?.policyFindingDetails?.policyTopicEntries?.map((t) => t.topic).filter(Boolean).join(', ');
@@ -141,7 +184,7 @@ export function httpGoogleMutate(cfg: GoogleAdsConfig, fetchImpl: typeof fetch =
       signal: AbortSignal.timeout(60_000),
     });
     const body = (await res.json().catch(() => null)) as { mutateOperationResponses?: Record<string, unknown>[] } | null;
-    if (!res.ok) throw new GoogleAdsError(googleProblem(res.status, body));
+    if (!res.ok) throw refusal(res.status, body);
     return body?.mutateOperationResponses ?? [];
   };
 }
@@ -154,7 +197,7 @@ export function httpGooglePost(cfg: GoogleAdsConfig, fetchImpl: typeof fetch = f
   return async (path, body) => {
     const res = await fetchImpl(`${cfg.base}/${path}`, { method: 'POST', headers: await headers(), body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
     const out = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!res.ok) throw new GoogleAdsError(googleProblem(res.status, out));
+    if (!res.ok) throw refusal(res.status, out);
     return out ?? {};
   };
 }
@@ -173,7 +216,7 @@ export function httpGoogleSearch(cfg: GoogleAdsConfig, fetchImpl: typeof fetch =
         signal: AbortSignal.timeout(60_000),
       });
       const body = (await res.json().catch(() => null)) as { results?: Record<string, unknown>[]; nextPageToken?: string } | null;
-      if (!res.ok) throw new GoogleAdsError(googleProblem(res.status, body));
+      if (!res.ok) throw refusal(res.status, body);
       rows.push(...(body?.results ?? []));
       pageToken = body?.nextPageToken;
       if (!pageToken) break;

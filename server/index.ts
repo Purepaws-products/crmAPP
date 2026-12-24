@@ -1,3 +1,4 @@
+import { captureConsoleErrors } from './error-log.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
@@ -38,6 +39,8 @@ try {
   console.error('Startup snapshot failed:', err instanceof Error ? err.message : err);
 }
 const db = openDb();
+// Every error the server prints also goes in the error log, for the owner to read.
+captureConsoleErrors(db);
 scheduleDailyBackups(db, DEFAULT_DB_PATH);
 
 // First run: load mock data so the app has something to show. Set SEED_ON_EMPTY=false to start blank.

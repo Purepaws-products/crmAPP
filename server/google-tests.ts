@@ -306,6 +306,12 @@ export async function googleStates(db: Db, search: GoogleSearch): Promise<Google
 }
 
 /** Keywords from searches that already worked, states where buyers are, phrases for headlines. */
+/** The smallest daily budgets Google has asked for, per kind of test (learned from its refusals). */
+export function googleMinDaily(db: Db): Record<GoogleTestKind, number | null> {
+  const n = (k: string) => Number(getSetting(db, `google_min_daily_${k}`)) || null;
+  return { search: n('search'), picture: n('picture') };
+}
+
 export function googleTestSuggestions(db: Db): GoogleTestSuggestions {
   const i = googleInsights(db);
   const good = i.search_terms.filter((t) => t.action === 'add' || t.action === 'keep');
@@ -325,6 +331,7 @@ export function googleTestSuggestions(db: Db): GoogleTestSuggestions {
     // Ages and gender only from real buying signals (Who buys says when they're only clicks).
     audience: who && who.confidence !== 'thin' ? { age_min: who.age_min, age_max: who.age_max, gender: who.gender, reasons: who.reasons } : null,
     phrases: good.slice(0, 10).map((t) => t.term),
+    min_daily: googleMinDaily(db),
   };
 }
 
@@ -456,6 +463,9 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
   if (t.ads.length < L.minAds) throw new HttpError(400, `Add at least ${L.minAds} ads to compare.`);
   for (const a of t.ads) checkGoogleAd(a, t.kind);
   if (t.kind === 'picture' && !t.logo_asset) throw new HttpError(400, 'Upload your logo in the settings: Google shows it with every picture ad.');
+  const min = googleMinDaily(db)[t.kind ?? 'search'];
+  if (min && t.daily_budget < min)
+    throw new HttpError(400, `Google needs at least ₹${min} a day for each campaign of this kind (it refused less before). Raise the daily budget, then create it again.`, { min_daily: min });
   const start = t.start_date > indiaToday(now) ? t.start_date : indiaToday(now);
   const endDate = shift(start, t.days - 1);
   const ops = testOperations(cfg, t, endDate);
@@ -483,9 +493,12 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
         continue;
       }
       const msg = err instanceof Error ? err.message : String(err);
+      const info = err instanceof GoogleAdsError ? err.info : null;
+      // Remember Google's minimum, so the form and the next try use it.
+      if (info?.minDaily) setSetting(db, `google_min_daily_${t.kind ?? 'search'}`, String(info.minDaily));
       db.prepare('UPDATE google_tests SET error = ? WHERE id = ?').run(msg.slice(0, 500), id);
       log(db, { test_id: id, by: 'owner', action: 'create', object_id: null, detail: `Create "${t.name}" in Google: ${msg}`, ok: false });
-      throw new HttpError(err instanceof GoogleAdsError ? 502 : 500, msg);
+      throw new HttpError(err instanceof GoogleAdsError ? 502 : 500, msg, { test: t.name, kind: t.kind ?? 'search', daily_budget: t.daily_budget, min_daily: info?.minDaily ?? null, google: info?.parts ?? [] });
     }
   }
   if (!results) throw new HttpError(502, 'Google kept refusing the campaign settings.');
@@ -539,7 +552,7 @@ async function setStatus(db: Db, cfg: Pick<GoogleAdsConfig, 'customerId'>, mutat
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     log(db, { test_id: testId, by, action, object_id: objectId, detail: `${detail}: ${msg}`, ok: false });
-    throw new HttpError(502, `Google refused: ${msg}`);
+    throw new HttpError(502, `Google refused: ${msg}`, err instanceof GoogleAdsError ? { google: err.info.parts } : undefined);
   }
 }
 
@@ -554,6 +567,55 @@ export async function startGoogleTest(db: Db, cfg: Pick<GoogleAdsConfig, 'custom
   const spend = t.kind === 'picture' ? `${live} picture ads at ₹${t.daily_budget} a day each` : `${live} ads sharing ₹${t.daily_budget} a day`;
   await setStatus(db, cfg, mutate, id, { campaigns: camps }, 'ENABLED', 'owner', 'start', `Started "${t.name}": ${spend}`);
   db.prepare("UPDATE google_tests SET status = 'running', started_at = COALESCE(started_at, ?) WHERE id = ?").run(iso(), id);
+  return getGoogleTest(db, id)!;
+}
+
+/**
+ * Changes the daily budget and click limit of a test that is already in Google (running or not):
+ * its campaign budgets, and the ad group bid (search) or each campaign's click cap (pictures).
+ */
+export async function changeGoogleBudget(
+  db: Db,
+  cfg: Pick<GoogleAdsConfig, 'customerId'>,
+  search: GoogleSearch,
+  mutate: GoogleMutate,
+  id: number,
+  change: { daily_budget: number; max_cpc: number },
+) {
+  const t = getGoogleTest(db, id);
+  if (!t) throw new HttpError(404, 'No such test');
+  if (t.status === 'draft') throw new HttpError(409, 'This test is still a draft: change it in its settings.');
+  if (t.status === 'finished') throw new HttpError(409, 'This test has finished.');
+  const next = { ...t, ...change };
+  checkGoogleTest(next, t.ads.length);
+  const camps = campaignsOf(t);
+  if (!camps.length) throw new HttpError(409, 'Google has no campaign for this test yet.');
+  const c = `customers/${cfg.customerId}`;
+  const rows = await search(`SELECT campaign.id, campaign.campaign_budget FROM campaign WHERE campaign.id IN (${camps.join(', ')})`);
+  const budgets = [...new Set(rows.map((r) => String(obj(r.campaign).campaignBudget ?? '')).filter(Boolean))];
+  if (!budgets.length) throw new HttpError(502, "Google didn't say which budget the test uses. Sync Google and try again.");
+  const ops: Row[] = [];
+  if (change.daily_budget !== t.daily_budget)
+    for (const b of budgets) ops.push({ campaignBudgetOperation: { update: { resourceName: b, amountMicros: micros(change.daily_budget) }, updateMask: 'amount_micros' } });
+  if (change.max_cpc !== t.max_cpc) {
+    if (t.kind === 'picture')
+      for (const id of camps) ops.push({ campaignOperation: { update: { resourceName: `${c}/campaigns/${id}`, targetSpend: { cpcBidCeilingMicros: micros(change.max_cpc) } }, updateMask: 'target_spend.cpc_bid_ceiling_micros' } });
+    else if (t.ad_group_id) ops.push({ adGroupOperation: { update: { resourceName: `${c}/adGroups/${t.ad_group_id}`, cpcBidMicros: micros(change.max_cpc) }, updateMask: 'cpc_bid_micros' } });
+  }
+  if (!ops.length) return t;
+  const detail = `Budget ₹${t.daily_budget} → ₹${change.daily_budget} a day${t.kind === 'picture' ? ' per ad' : ''}, most a click ₹${t.max_cpc} → ₹${change.max_cpc}`;
+  try {
+    await mutate(ops);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const info = err instanceof GoogleAdsError ? err.info : null;
+    if (info?.minDaily) setSetting(db, `google_min_daily_${t.kind ?? 'search'}`, String(info.minDaily));
+    log(db, { test_id: id, by: 'owner', action: 'budget', object_id: camps.join(','), detail: `${detail}: ${msg}`, ok: false });
+    throw new HttpError(502, `Google refused: ${msg}`, info ? { min_daily: info.minDaily, google: info.parts } : undefined);
+  }
+  const settings = JSON.parse((db.prepare('SELECT settings FROM google_tests WHERE id = ?').get(id) as { settings: string }).settings) as Row;
+  db.prepare('UPDATE google_tests SET settings = ? WHERE id = ?').run(JSON.stringify({ ...settings, ...change }), id);
+  log(db, { test_id: id, by: 'owner', action: 'budget', object_id: camps.join(','), detail, ok: true });
   return getGoogleTest(db, id)!;
 }
 
