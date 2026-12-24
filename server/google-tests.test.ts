@@ -347,6 +347,12 @@ describe('Google picture ad tests', () => {
     assert.ok(placeIdx > groupIdx, 'the ad group comes before its targeting');
     assert.equal(ops.filter((o) => (o.adGroupCriterionOperation?.create as { language?: unknown } | undefined)?.language).length, 2);
     assert.equal(whichParts(ops, ['mutate_operations[1].campaign_operation', `mutate_operations[${placeIdx}].ad_group_criterion_operation`]), 'the campaign "Protein vs gift – CRM test 1 – Protein", ad group place');
+    assert.deepEqual(camps[0].demandGenCampaignSettings, { upgradedTargeting: true });
+    assert.equal(
+      whichParts(ops, ['mutate_operations[2].campaign_criterion_operation', 'mutate_operations[1].campaign_operation.create.target_spend'], ['mutateError.RESOURCE_NOT_FOUND', 'contextError.OPERATION_NOT_PERMITTED_FOR_CONTEXT']),
+      'the campaign "Protein vs gift – CRM test 1 – Protein" (target spend)',
+      'the real cause, with its setting; knock-ons left out',
+    );
 
     assert.deepEqual(t.ads.map((a) => [a.campaign_id, a.ad_group_id, a.ad_id]), [['900', '700', '81'], ['901', '701', '82']]);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ad_coupons WHERE platform = 'google'").get()!.n, 0, 'a code is not tied to one of the campaigns');

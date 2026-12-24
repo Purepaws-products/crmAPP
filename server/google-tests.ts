@@ -318,9 +318,12 @@ export async function googleStates(db: Db, search: GoogleSearch): Promise<Google
 
 /** Keywords from searches that already worked, states where buyers are, phrases for headlines. */
 /** Which parts Google refused, in words, from its field paths ("mutate_operations[3]…"). */
-export function whichParts(ops: Row[], fields: string[]) {
+export function whichParts(ops: Row[], fields: string[], codes: string[] = []) {
   const words = new Set<string>();
-  for (const f of fields) {
+  // The real causes first; "not found" ones only point at something refused before them.
+  const order = fields.map((f, i) => ({ f, knockOn: /NOT_FOUND/.test(codes[i] ?? '') })).sort((a, b) => Number(a.knockOn) - Number(b.knockOn));
+  const real = order.filter((x) => !x.knockOn);
+  for (const { f } of real.length ? real : order) {
     const i = Number(/mutate_operations\[(\d+)\]/.exec(f)?.[1]);
     const op = Number.isInteger(i) ? ops[i] : undefined;
     if (!op) continue;
@@ -334,9 +337,11 @@ export function whichParts(ops: Row[], fields: string[]) {
       : kind.endsWith('CriterionOperation')
         ? `${kind.startsWith('campaign') ? 'campaign' : 'ad group'} ${c.location ? 'place' : c.language ? 'language' : c.keyword ? `keyword "${String(obj(c.keyword).text ?? '')}"` : c.ageRange ? 'age group' : c.gender ? 'gender' : 'targeting'}`
         : kind.replace(/Operation$/, '');
-    words.add(what.trim());
+    // The setting inside it, when Google named one: "…operation.create.target_spend" → target spend.
+    const inner = /\.(?:create|update)\.([a-z_.]+)/.exec(f)?.[1]?.replace(/[_.]/g, ' ');
+    words.add(`${what.trim()}${inner ? ` (${inner})` : ''}`);
   }
-  return [...words].slice(0, 4).join(', ');
+  return [...words].slice(0, 6).join(', ');
 }
 
 /** Google's minimum in the test's own terms: the total a day to set. */
@@ -407,6 +412,8 @@ export function pictureOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: G
             name: `${t.name} – CRM test ${t.id} – ${a.label}`,
             status: 'PAUSED',
             advertisingChannelType: 'DEMAND_GEN',
+            // Places and language on the ad groups need this, set when the campaign is made (it can't be changed later).
+            demandGenCampaignSettings: { upgradedTargeting: true },
             campaignBudget: budget,
             targetSpend: { cpcBidCeilingMicros: micros(t.max_cpc) },
             finalUrlSuffix: GOOGLE_URL_SUFFIX,
@@ -540,7 +547,7 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
       const info = err instanceof GoogleAdsError ? err.info : null;
       // Remember Google's minimum, so the form and the next try use it.
       if (info?.minDaily) setSetting(db, `google_min_daily_${t.kind ?? 'search'}`, String(info.minDaily));
-      const refused = info ? whichParts(ops, info.parts.map((x) => x.field)) : '';
+      const refused = info ? whichParts(ops, info.parts.map((x) => x.field), info.parts.map((x) => x.code)) : '';
       const msg = info?.minDaily ? minimumMessage(t, info.minDaily) : `${err instanceof Error ? err.message : String(err)}${refused ? ` (refused: ${refused})` : ''}`;
       db.prepare('UPDATE google_tests SET error = ? WHERE id = ?').run(msg.slice(0, 500), id);
       log(db, { test_id: id, by: 'owner', action: 'create', object_id: null, detail: `Create "${t.name}" in Google: ${msg}`, ok: false });
