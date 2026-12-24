@@ -211,7 +211,7 @@ Plans, designs and posts social media for Instagram, Facebook and WhatsApp.
 - **Images are drawn, not generated.** The browser draws each slide on a canvas from eight brand layouts (ribbon, stack, photo, heat, facts, quote, offer, seal) using the real pack shots and photos in the Library. Import them from the store with one button.
 - **Copy check** flags stock phrases, risky claims ("no preservatives": the packs contain E250), too many emoji or hashtags.
 - **Posting:** nothing goes out until the owner schedules it or presses Post now. Instagram and Facebook post through the Graph API; WhatsApp goes to opted-in contacts as the `kj_post_image` template (paid per message). WhatsApp Status has no API, so it is shared from a phone and marked as shared.
-- **Scheduler** checks every minute. Posts more than 12 hours late (the app was asleep) are marked failed instead of going out late. A cron job that runs `curl -s $PUBLIC_URL/api/health` every 5 minutes keeps it awake.
+- **Scheduler** checks every minute. Posts more than 12 hours late (the app was asleep) are marked failed instead of going out late. A cron job that runs `curl -s -m 30 -o /dev/null $PUBLIC_URL/api/health` every 4 minutes keeps it awake (the host stops the app after 5 idle minutes, so every 5 is too slow; `-m` stops stuck calls piling up).
 - Post images are public at `/m/<token>.jpg` (Meta has to fetch them); library images stay private.
 - Finished posts can be picked as ad creatives in Marketing, Tests.
 

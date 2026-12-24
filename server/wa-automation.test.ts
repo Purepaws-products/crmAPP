@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import { openDb, setSetting, type Db } from './db.ts';
 import { ensureCatalogue } from './inventory.ts';
 import { getOrderRow, handleLogisticsWebhook } from './orders.ts';
-import { awbsFromStoreNotes, forgetNoteChecks, shipmentFromNote } from './woo-notes.ts';
+import { awbsFromStoreNotes, shipmentFromNote } from './woo-notes.ts';
 import { getThread, handleWebhook, listChats, queueReply, saveWaSettings } from './whatsapp.ts';
-import { handleShopWebhook, refreshShipping, rememberStoreIds, saveShopSettings } from './wa-shop.ts';
+import { handleShopWebhook, refreshShipping, rememberStoreIds, saveShopSettings, shopDailyDue } from './wa-shop.ts';
 import { contactCard, contactText, PERSON_QUESTION, runAssistant, tryAssistant, type AssistantAnswer, type AssistantCaller } from './wa-assistant.ts';
 import { pushWhatsAppOrders, storeOrderBody } from './wa-woo.ts';
 import { importWooOrders, type WooOrderFull, type WooWriter } from './order-sync.ts';
-import type { Fetcher } from './woocommerce.ts';
+import { syncDue, type Fetcher } from './woocommerce.ts';
 
 // All names, numbers and addresses are made up.
 process.env.WHATSAPP_PROVIDER = '360dialog';
@@ -272,7 +272,6 @@ describe('Shipping: AWB when the order is booked in Shiprocket', () => {
     deliver(db, hook([], [paidStatus('WA-0001', 67000)]));
     const id = (db.prepare("SELECT id FROM orders WHERE number = 'WA-0001'").get() as { id: number }).id;
     await pushWhatsAppOrders(db, async () => ({ status: 201, body: { id: 5501, number: 'KJ-5501' } }), null, LATER);
-    forgetNoteChecks();
     return { db, id };
   }
 
@@ -311,7 +310,6 @@ describe('Shipping: AWB when the order is booked in Shiprocket', () => {
     assert.equal(events(db, 'order_shipped').length, 1);
 
     // Done: not read again.
-    forgetNoteChecks();
     assert.equal(await awbsFromStoreNotes(db, fetcher, new Date(LATER.getTime() + 3_600_000)), 0);
     assert.equal(paths.length, 1);
   });
@@ -324,9 +322,45 @@ describe('Shipping: AWB when the order is booked in Shiprocket', () => {
     await awbsFromStoreNotes(db, none, new Date(LATER.getTime() + 5 * 60_000));
     assert.equal(calls, 1);
     db.prepare("UPDATE orders SET payment_status = 'pending'").run();
-    forgetNoteChecks();
     await awbsFromStoreNotes(db, none, new Date(LATER.getTime() + 3_600_000));
     assert.equal(calls, 1);
+  });
+
+  test('waiting orders older than 3 days are read every 2 hours', async () => {
+    const { db } = await storeOrder();
+    db.prepare('UPDATE orders SET placed_at = ?').run(new Date(LATER.getTime() - 4 * 86_400_000).toISOString());
+    let calls = 0;
+    const none: Fetcher = async () => (calls++, { items: [], totalPages: 1 });
+    for (const min of [0, 60, 121]) await awbsFromStoreNotes(db, none, new Date(LATER.getTime() + min * 60_000));
+    assert.equal(calls, 2);
+  });
+
+  test('stops asking for notes when the store is struggling, but not for one missing order', async () => {
+    for (const [code, expected] of [[503, 1], [404, 2]]) {
+      const { db, id } = await storeOrder();
+      const cols = (db.prepare('PRAGMA table_info(orders)').all() as { name: string }[]).map((c) => c.name).filter((c) => c !== 'id');
+      const values = cols.map((c) => (c === 'external_id' ? '5502' : c === 'number' ? "'WA-0002'" : c));
+      db.prepare(`INSERT INTO orders (${cols.join(', ')}) SELECT ${values.join(', ')} FROM orders WHERE id = ?`).run(id);
+      let calls = 0;
+      const failing: Fetcher = async () => {
+        calls++;
+        throw new Error(`Couldn't read notes: the store answered HTTP ${code}.`);
+      };
+      await awbsFromStoreNotes(db, failing, LATER);
+      assert.equal(calls, expected, `HTTP ${code}`);
+    }
+  });
+
+  test('a restart does not repeat the store reads that are not due yet', () => {
+    const db = openDb(':memory:');
+    assert.equal(syncDue(db, 60, NOW), true, 'never synced');
+    setSetting(db, 'woo_last_sync', JSON.stringify({ at: NOW.toISOString(), ok: false }));
+    assert.equal(syncDue(db, 60, new Date(NOW.getTime() + 10 * 60_000)), false);
+    assert.equal(syncDue(db, 60, new Date(NOW.getTime() + 60 * 60_000)), true);
+    assert.equal(shopDailyDue(db, NOW), true, 'never read');
+    setSetting(db, 'wa_shop_daily_at', NOW.toISOString());
+    assert.equal(shopDailyDue(db, new Date(NOW.getTime() + 3_600_000)), false);
+    assert.equal(shopDailyDue(db, new Date(NOW.getTime() + 12 * 3_600_000)), true);
   });
 
   test('a Shiprocket webhook finds a WhatsApp order by its website number', async () => {

@@ -285,7 +285,20 @@ export async function runSync(db: Db, cfg: WooConfig, fetcher: Fetcher = httpFet
   }
 }
 
+/**
+ * Whether a full sync is due, going by the last attempt saved in the database. The host stops an idle
+ * app and starts it again many times a day; a restart alone must not re-read the whole store.
+ */
+export function syncDue(db: Db, minutes: number, now = new Date()) {
+  const raw = getSetting(db, 'woo_last_sync');
+  const last = raw ? Date.parse(JSON.parse(raw).at) : NaN;
+  return !(now.getTime() - last < minutes * 60_000);
+}
+
 export function scheduleSync(db: Db, cfg: WooConfig, minutes: number) {
-  setTimeout(() => void runSync(db, cfg), 10_000).unref();
-  setInterval(() => void runSync(db, cfg), minutes * 60_000).unref();
+  const tick = () => {
+    if (syncDue(db, minutes)) void runSync(db, cfg);
+  };
+  setTimeout(tick, 10_000).unref();
+  setInterval(tick, 60_000).unref();
 }

@@ -469,8 +469,8 @@ function Settings() {
             hours late aren't sent; they come back for a new time.
           </p>
           <p>
-            To keep it awake, add a cron job in hPanel (Advanced → Cron Jobs) that runs every 5 minutes:{' '}
-            <code className="ct-code">curl -s {status?.public_url ?? 'https://your-crm-address'}/api/health</code>
+            To keep it awake, add a cron job in hPanel (Advanced → Cron Jobs) that runs every 4 minutes:{' '}
+            <code className="ct-code">curl -s -m 30 -o /dev/null {status?.public_url ?? 'https://your-crm-address'}/api/health</code>
           </p>
           <p className="subtle">Last check: {status?.checked_at ? new Date(status.checked_at).toLocaleString('en-IN') : 'not yet'}</p>
         </div>

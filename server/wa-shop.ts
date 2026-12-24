@@ -806,6 +806,11 @@ export function handleShopWebhook(db: Db, body: any, now = new Date(), fresh?: S
 
 // ---------- schedule ----------
 
+const DAILY_KEY = 'wa_shop_daily_at';
+
+/** Whether the twice-a-day store read is due. Saved, so a restart alone doesn't repeat it. */
+export const shopDailyDue = (db: Db, now = new Date()) => !(now.getTime() - Date.parse(getSetting(db, DAILY_KEY) ?? '') < 12 * HOUR);
+
 export function scheduleShop(db: Db, api: ShopApi, transport: WaTransport, opts: { storeUrl: string | null; fetcher: Fetcher | null }) {
   kick = () => void setImmediate(() => void sendDue(db, transport).catch(() => undefined));
   const minute = async () => {
@@ -817,6 +822,8 @@ export function scheduleShop(db: Db, api: ShopApi, transport: WaTransport, opts:
     }
   };
   const daily = async () => {
+    if (!shopDailyDue(db)) return;
+    setSetting(db, DAILY_KEY, iso());
     try {
       if (opts.fetcher) await refreshShipping(db, opts.fetcher);
       if (opts.storeUrl) rememberStoreIds(db, await fetchStoreProducts(opts.storeUrl));
@@ -826,5 +833,5 @@ export function scheduleShop(db: Db, api: ShopApi, transport: WaTransport, opts:
   };
   setInterval(() => void minute(), 60_000).unref();
   setTimeout(() => void daily(), 30_000).unref();
-  setInterval(() => void daily(), 12 * HOUR).unref();
+  setInterval(() => void daily(), HOUR).unref();
 }
