@@ -60,6 +60,27 @@ const spendNow = (t: GoogleTest) => {
   const live = t.ads.filter((a) => !a.paused_reason).length;
   return share(t, t.ads.length) * live;
 };
+/** The money in the Google Ads account, as the owner typed it last (Google doesn't tell apps a prepaid balance). */
+const BALANCE_KEY = 'google-balance';
+const readBalance = () => Number(localStorage.getItem(BALANCE_KEY)) || 2000;
+function useBalance() {
+  const [balance, setBalance] = useState(readBalance);
+  const set = (n: number) => (setBalance(n), localStorage.setItem(BALANCE_KEY, String(n)));
+  return [balance, set] as const;
+}
+/**
+ * A total a day and days that fit the balance: keep the days if the balance allows the least a day,
+ * else run fewer days at the least. Totals are rounded down to ₹10.
+ */
+function fitBalance(balance: number, least: number, days: number, canChangeDays: boolean) {
+  const daily = Math.floor(balance / Math.max(1, days) / 10) * 10;
+  if (daily >= least) return { daily: Math.min(daily, MAX_DAILY_TOTAL), days, fits: true };
+  if (!canChangeDays) return { daily: least, days, fits: false };
+  const fewer = Math.floor(balance / Math.max(1, least));
+  return { daily: least, days: Math.max(1, fewer), fits: fewer >= 1 };
+}
+/** Days left of a test in Google, today included. */
+const daysLeft = (t: GoogleTest) => (t.end_date ? Math.max(1, Math.round((Date.parse(t.end_date) - Date.parse(indiaToday())) / 86_400_000) + 1) : t.days);
 const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
 const APPROVAL: Record<string, string> = { APPROVED: 'Approved', APPROVED_LIMITED: 'Approved, limited', DISAPPROVED: 'Disapproved', AREA_OF_INTEREST_ONLY: 'Limited', UNKNOWN: 'In review', UNSPECIFIED: 'In review' };
 
@@ -133,10 +154,13 @@ function NewTest({ kind, onCancel }: { kind: GoogleTestKind; onCancel: () => voi
     business_name: 'Kochin Jerky Company',
     logo_asset: null,
     logo_url: null,
-    // The total a day: enough for two ads, and Google's minimum when it has named one.
-    daily_budget: Math.max(300, totalFor(kind, tips.data?.min_daily?.[kind] ?? 0, 2)),
+    // The total a day and days: enough for two ads (and Google's minimum when it has named one), within the balance.
+    ...(() => {
+      const least = Math.max(GOOGLE_MIN_DAILY_PER_AD * 2, totalFor(kind, tips.data?.min_daily?.[kind] ?? 0, 2));
+      const fit = fitBalance(readBalance(), least, 14, true);
+      return { daily_budget: fit.daily, days: Math.max(3, Math.min(14, fit.days)) };
+    })(),
     max_cpc: 10,
-    days: 14,
     start_date: indiaToday(),
     locations: tips.data?.locations ?? [GOOGLE_INDIA],
     age_min: tips.data?.audience?.age_min ?? 18,
@@ -229,13 +253,19 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
           <button type="button" className="btn btn-sm" onClick={() => set('daily_budget', min)}>Use {money(min)}</button>
         )}
       </label>
-      <label className="field">
-        <span>{picture ? 'Most for one click, cap (₹)' : 'Most for one click (₹)'}</span>
-        <input className="input num" type="number" min={1} max={200} step={1} value={s.max_cpc} onChange={(e) => set('max_cpc', Number(e.target.value))} />
-        <small className="subtle">
-          {picture ? 'Google bids for the most clicks it can get for the budget, never more than this for one.' : `At least ${fmtNumber(clicks)} clicks a day for the budget. Raise it if Google says ads are "below first page bid".`}
-        </small>
-      </label>
+      <BalanceFit total={s.daily_budget} days={s.days} least={min} canChangeDays onFit={(f) => setS((x) => ({ ...x, daily_budget: f.daily, days: f.days }))} />
+      {picture ? (
+        <div className="field">
+          <span>Price of a click</span>
+          <small className="subtle">Google sets it, to get the most clicks for the money. Picture ads (Demand Gen) don't take a cap.</small>
+        </div>
+      ) : (
+        <label className="field">
+          <span>Most for one click (₹)</span>
+          <input className="input num" type="number" min={1} max={200} step={1} value={s.max_cpc} onChange={(e) => set('max_cpc', Number(e.target.value))} />
+          <small className="subtle">At least {fmtNumber(clicks)} clicks a day for the budget. Raise it if Google says ads are "below first page bid".</small>
+        </label>
+      )}
       {picture && (
         <>
           <div className="field">
@@ -462,7 +492,12 @@ function HowItWorks({ kind }: { kind: GoogleTestKind }) {
                 ? 'The app splits it equally: each picture ad gets its own small campaign with its share, so Google shows each one fairly in YouTube, Discover and Gmail.'
                 : 'One search campaign holds it. The ads take turns on your keywords, so each gets a fair share of the searches.'}
             </li>
-            <li>Google charges only for clicks, never more than your "most per click", and never more than the total a day (on a busy day it may go a little over; across the month it evens out).</li>
+            <li>
+              {kind === 'picture'
+                ? 'Google charges only for clicks and sets each click\'s price itself, to get the most clicks for the money.'
+                : 'Google charges only for clicks, never more than your "most per click".'}{' '}
+              It keeps to the total a day (a busy day may go a little over; it evens out). Type the money in your Google account in the Money box and press <strong>Fit</strong>, and the test won't run out part way.
+            </li>
             <li>Nothing is spent until you press <strong>Start</strong>. <strong>Create in Google</strong> only sets it up, paused. <strong>Stop</strong> pauses it at once.</li>
             <li>The app counts store orders from each ad. After 3 days, test mode can pause the losers for you; the winner is the one that sells cheapest.</li>
           </ol>
@@ -544,7 +579,7 @@ function MoneyCard({ t }: { t: GoogleTest }) {
             <div className="money-row">
               <div><span className="money-big">{money(t.daily_budget)}</span><span className="subtle"> a day in total</span></div>
               <div><span className="money-big">{money(t.daily_budget * t.days)}</span><span className="subtle"> at most over {t.days} days</span></div>
-              <div><span className="money-big">{money(t.max_cpc)}</span><span className="subtle"> at most a click</span></div>
+              {!picture && <div><span className="money-big">{money(t.max_cpc)}</span><span className="subtle"> at most a click</span></div>}
             </div>
             <p className="subtle">
               {picture
@@ -554,6 +589,18 @@ function MoneyCard({ t }: { t: GoogleTest }) {
               {learned > 0 && ` Google asks for at least ${money(learned)} a day ${picture ? 'for each picture ad' : 'for the campaign'}${n ? `, so at least ${money(totalFor(t.kind, learned, n))} in total` : ''}.`}
               {t.daily_budget < least && <strong className="warn"> Below the least it can be: set it to {money(least)} or more.</strong>}
             </p>
+            <BalanceFit
+              total={t.daily_budget}
+              days={draft ? t.days : daysLeft(t)}
+              least={least}
+              canChangeDays={draft}
+              busy={busy}
+              onFit={(f) =>
+                draft
+                  ? save.mutate({ ...t, daily_budget: f.daily, days: f.days }, { onSuccess: () => toast('Fitted to your balance'), onError: (err) => toast(err.message) })
+                  : change.mutate({ daily_budget: f.daily, max_cpc: t.max_cpc }, { onSuccess: () => toast('Fitted to your balance, in Google'), onError: (err) => toast(err.message) })
+              }
+            />
           </>
         ) : (
           <form className="test-form" onSubmit={submit}>
@@ -571,11 +618,14 @@ function MoneyCard({ t }: { t: GoogleTest }) {
                 {learned ? ` (Google's minimum${picture ? ` × ${Math.max(1, n)} ads` : ''})` : ` (${money(GOOGLE_MIN_DAILY_PER_AD)} for each ad, so each gets seen)`}.
               </small>
             </label>
-            <label className="field">
-              <span>Most for one click (₹)</span>
-              <input className="input num" type="number" min={1} max={200} step={1} value={cpc} onChange={(e) => setCpc(Number(e.target.value))} />
-              <small className="subtle">About {fmtNumber(Math.floor(total / Math.max(1, cpc)))} clicks a day at the most. Raise it if Google says "below first page bid".</small>
-            </label>
+            <BalanceFit total={total} days={draft ? days : daysLeft(t)} least={least} canChangeDays={draft} onFit={(f) => (setTotal(f.daily), setDays(f.days))} />
+            {!picture && (
+              <label className="field">
+                <span>Most for one click (₹)</span>
+                <input className="input num" type="number" min={1} max={200} step={1} value={cpc} onChange={(e) => setCpc(Number(e.target.value))} />
+                <small className="subtle">About {fmtNumber(Math.floor(total / Math.max(1, cpc)))} clicks a day at the most. Raise it if Google says "below first page bid".</small>
+              </label>
+            )}
             {draft && (
               <label className="field">
                 <span>Days</span>
@@ -590,6 +640,36 @@ function MoneyCard({ t }: { t: GoogleTest }) {
           </form>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The money in the Google account, what the test would spend, and one button to make it fit. */
+function BalanceFit({ total, days, least, canChangeDays, busy, onFit }: { total: number; days: number; least: number; canChangeDays: boolean; busy?: boolean; onFit: (f: { daily: number; days: number }) => void }) {
+  const [balance, setBalance] = useBalance();
+  const spend = total * days;
+  const fit = fitBalance(balance, least, days, canChangeDays);
+  const over = spend > balance;
+  const same = fit.daily === total && fit.days === days;
+  return (
+    <div className="field wide">
+      <span>Money in your Google Ads account (₹)</span>
+      <div className="btn-row">
+        <input className="input num" type="number" min={0} step={100} value={balance} onChange={(e) => setBalance(Math.max(0, Number(e.target.value)))} aria-label="Money in your Google Ads account" />
+        {!same && fit.fits && (
+          <button type="button" className={`btn btn-sm${over ? ' btn-primary' : ''}`} disabled={busy} onClick={() => onFit(fit)}>
+            Fit to {money(balance)}: {money(fit.daily)} a day{fit.days !== days ? ` for ${fit.days} days` : ''}
+          </button>
+        )}
+      </div>
+      <small className={over ? 'warn' : 'subtle'}>
+        {over
+          ? `This can spend ${money(spend)} (${money(total)} × ${days} days), more than the ${money(balance)} in the account. Google stops the ads when the money runs out, part way through the test.`
+          : `It spends at most ${money(spend)} of your ${money(balance)}, leaving ${money(balance - spend)}.`}
+        {!fit.fits && ` ${money(balance)} is less than one day at the least (${money(least)}): add money in Google, or use fewer ads.`}
+        {fit.fits && fit.days < 7 && canChangeDays && !same && ' A short test: 7 days or more gives a clearer winner, so fewer ads may be better.'}
+        {' '}Google can spend up to twice the amount on a busy day, but evens it out over the days.
+      </small>
     </div>
   );
 }
@@ -633,7 +713,7 @@ function TestButtons({ t }: { t: GoogleTest }) {
           disabled={busy || ended || !live}
           title={ended ? 'Its end date has passed: make a new test' : !live ? 'Every ad is paused: resume one first' : undefined}
           onClick={() =>
-            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(spendNow(t))} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}, at most ${fmtCurrency(t.max_cpc)} a click.`) &&
+            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(spendNow(t))} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}${t.kind === 'picture' ? '' : `, at most ${fmtCurrency(t.max_cpc)} a click`}.`) &&
             run('start', 'Started: the ads show once Google approves them')
           }
         >

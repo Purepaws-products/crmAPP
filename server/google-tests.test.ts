@@ -22,6 +22,7 @@ import {
   updateGoogleAd,
   uploadGoogleImage,
   whichParts,
+  dropRefused,
 } from './google-tests.ts';
 import type { GoogleAdInput, GoogleTestInput } from '../shared/google-tests.ts';
 
@@ -330,7 +331,7 @@ describe('Google picture ad tests', () => {
     const camps = ops.filter((o) => o.campaignOperation).map((o) => o.campaignOperation.create);
     assert.equal(camps.length, 2);
     assert.ok(camps.every((c) => c.advertisingChannelType === 'DEMAND_GEN' && c.status === 'PAUSED'));
-    assert.deepEqual(camps[0].targetSpend, { cpcBidCeilingMicros: '10000000' });
+    assert.deepEqual(camps[0].targetSpend, {}, 'maximize clicks with no cap: Demand Gen refuses a cap');
     assert.match(String(camps[0].finalUrlSuffix), /utm_content=\{creative\}/);
     assert.deepEqual(ops.filter((o) => o.campaignBudgetOperation).map((o) => o.campaignBudgetOperation.create.amountMicros), ['150000000', '150000000']);
     const adOp = ops.find((o) => o.adGroupAdOperation)!.adGroupAdOperation.create as { ad: { demandGenMultiAssetAd: Record<string, unknown> } };
@@ -463,5 +464,35 @@ describe('Google picture tests: one total a day, split between the ads', () => {
       addGoogleAd(db, t.id, { label, headlines: [`${label} jerky`], descriptions: ['Kerala beef jerky.'], path1: null, path2: null, link: null, image_landscape: `customers/1234567890/assets/${n}1`, image_square: `customers/1234567890/assets/${n}2`, image_url: null, content_post_id: null });
     db.prepare("INSERT INTO settings (key, value) VALUES ('google_min_daily_picture', '200')").run();
     await assert.rejects(createInGoogle(db, cfg, fakeMutate().mutate, t.id, NOW), (err: Error & { details?: { min_total: number } }) => /at least ₹400 a day/.test(err.message) && err.details?.min_total === 400);
+  });
+
+  test('settings Google refuses that the test can do without are left out and it tries again', async () => {
+    const db = openDb(':memory:');
+    saveMarketingSettings(db, { target_cpa: 100, product_cost_pct: 40, packing_cost: 26.5, payment_fee_pct: 2, free_ship_cost: 0 });
+    const t = createGoogleTest(db, { ...input, kind: 'picture', daily_budget: 300, logo_asset: 'customers/1234567890/assets/9', logo_url: null, business_name: 'Kochin Jerky Company' });
+    for (const [label, n] of [['A', 1], ['B', 2]] as const)
+      addGoogleAd(db, t.id, { label, headlines: [`${label} jerky`], descriptions: ['Kerala beef jerky.'], path1: null, path2: null, link: null, image_landscape: `customers/1234567890/assets/${n}1`, image_square: `customers/1234567890/assets/${n}2`, image_url: null, content_post_id: null });
+    const ok = fakeMutate();
+    const sent: Record<string, unknown>[][] = [];
+    let first = true;
+    const mutate: GoogleMutate = async (ops) => {
+      sent.push(JSON.parse(JSON.stringify(ops)));
+      if (first) {
+        first = false;
+        const part = (i: number) => ({ errorCode: { contextError: 'OPERATION_NOT_PERMITTED_FOR_CONTEXT' }, message: 'The operation is not allowed for the given context.', location: { fieldPathElements: [{ fieldName: 'mutate_operations', index: i }, { fieldName: 'campaign_operation' }, { fieldName: 'create' }, { fieldName: 'demand_gen_campaign_settings' }] } });
+        const body = { error: { details: [{ errors: [part(1), part(9)] }] } };
+        throw new GoogleAdsError('Google Ads: The operation is not allowed for the given context.', googleErrorInfo(body));
+      }
+      return ok.mutate(ops);
+    };
+    const done = await createInGoogle(db, cfg, mutate, t.id, NOW);
+    assert.equal(done.status, 'created');
+    assert.equal(sent.length, 2);
+    const camps = (ops: Record<string, unknown>[]) => ops.filter((o) => o.campaignOperation).map((o) => (o.campaignOperation as { create: Record<string, unknown> }).create);
+    assert.ok(camps(sent[0]).every((c) => 'demandGenCampaignSettings' in c));
+    assert.ok(camps(sent[1]).every((c) => !('demandGenCampaignSettings' in c)), 'left out of every campaign');
+    assert.match(listGoogleActions(db, t.id)[0].detail, /didn't take the upgraded targeting setting/);
+    // Something it can't do without is never dropped.
+    assert.equal(dropRefused(sent[1], ['mutate_operations[1].campaign_operation.create.campaign_budget'], ['contextError.X']), null);
   });
 });

@@ -385,6 +385,56 @@ export function googleTestSuggestions(db: Db): GoogleTestSuggestions {
 // ---------- creating in Google ----------
 
 /** Google renamed some fields between versions: on "Unknown name", fix the operation and try again. */
+/**
+ * Settings Google may refuse for an account or campaign type that the test can do without.
+ * Path inside the create (snake case, as Google names it) → path in our op (camel case).
+ */
+const OPTIONAL: Record<string, string[]> = {
+  'target_spend.cpc_bid_ceiling_micros': ['targetSpend', 'cpcBidCeilingMicros'],
+  demand_gen_campaign_settings: ['demandGenCampaignSettings'],
+  final_url_suffix: ['finalUrlSuffix'],
+  ad_rotation_mode: ['adRotationMode'],
+  explicitly_shared: ['explicitlyShared'],
+  delivery_method: ['deliveryMethod'],
+};
+const OPTIONAL_WORDS: Record<string, string> = {
+  'target_spend.cpc_bid_ceiling_micros': 'the click cap',
+  demand_gen_campaign_settings: 'the upgraded targeting setting',
+  final_url_suffix: 'the tracking suffix on the link',
+  ad_rotation_mode: 'even rotation of the ads',
+  explicitly_shared: 'the budget sharing setting',
+  delivery_method: 'the budget pacing setting',
+};
+
+/**
+ * When Google refuses only optional settings, takes them out of every op of that kind and says which.
+ * Returns null when something it can't do without was refused too.
+ */
+export function dropRefused(ops: Row[], fields: string[], codes: string[] = []): string[] | null {
+  const real = fields.filter((_, i) => !/NOT_FOUND/.test(codes[i] ?? ''));
+  if (!real.length) return null;
+  const drops: { kind: string; key: string }[] = [];
+  for (const f of real) {
+    const m = /mutate_operations\[(\d+)\]\.(\w+)\.(?:create|update)\.([\w.]+)/.exec(f);
+    const op = m ? ops[Number(m[1])] : undefined;
+    if (!m || !op) return null;
+    const key = Object.keys(OPTIONAL).find((k) => m[3] === k || m[3].startsWith(`${k}.`));
+    if (!key) return null;
+    drops.push({ kind: Object.keys(op)[0], key });
+  }
+  const done = new Set<string>();
+  for (const { kind, key } of drops) {
+    const path = OPTIONAL[key];
+    for (const op of ops) {
+      const c = obj(obj(op[kind]).create);
+      let at: Row = c;
+      for (const p of path.slice(0, -1)) at = obj(at[p]);
+      if (path[path.length - 1] in at) (delete at[path[path.length - 1]], done.add(OPTIONAL_WORDS[key]));
+    }
+  }
+  return done.size ? [...done] : null;
+}
+
 function unknownField(err: unknown): string | null {
   const m = /Unknown name \\?"(\w+)\\?"/.exec(err instanceof Error ? err.message : String(err));
   return m ? m[1] : null;
@@ -415,7 +465,8 @@ export function pictureOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: G
             // Places and language on the ad groups need this, set when the campaign is made (it can't be changed later).
             demandGenCampaignSettings: { upgradedTargeting: true },
             campaignBudget: budget,
-            targetSpend: { cpcBidCeilingMicros: micros(t.max_cpc) },
+            // Maximize clicks. Demand Gen takes no click cap: Google sets each click's price within the budget.
+            targetSpend: {},
             finalUrlSuffix: GOOGLE_URL_SUFFIX,
             endDateTime: `${endDate} 23:59:59`,
             containsEuPoliticalAdvertising: 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING',
@@ -527,7 +578,8 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
   const group = groups[0];
 
   let results: Row[] | null = null;
-  for (let attempt = 0; attempt < 4 && !results; attempt++) {
+  const leftOut: string[] = [];
+  for (let attempt = 0; attempt < 6 && !results; attempt++) {
     try {
       results = await mutate(ops);
     } catch (err) {
@@ -545,6 +597,12 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
         continue;
       }
       const info = err instanceof GoogleAdsError ? err.info : null;
+      // Google refused only settings the test can do without: leave them out and try again.
+      const dropped = info && !info.minDaily ? dropRefused(ops, info.parts.map((x) => x.field), info.parts.map((x) => x.code)) : null;
+      if (dropped) {
+        leftOut.push(...dropped);
+        continue;
+      }
       // Remember Google's minimum, so the form and the next try use it.
       if (info?.minDaily) setSetting(db, `google_min_daily_${t.kind ?? 'search'}`, String(info.minDaily));
       const refused = info ? whichParts(ops, info.parts.map((x) => x.field), info.parts.map((x) => x.code)) : '';
@@ -583,8 +641,8 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
     action: 'create',
     object_id: campaignId,
     detail: picture
-      ? `Created "${t.name}" in Google, paused: ${t.ads.length} picture ads, ₹${t.daily_budget} a day in total (₹${campaignBudget(t, t.ads.length)} each, its own campaign), clicks capped at ₹${t.max_cpc}, until ${endDate}`
-      : `Created "${t.name}" in Google, paused: ${t.ads.length} ads, ${t.keywords.length} keywords, ₹${t.daily_budget} a day, up to ₹${t.max_cpc} a click, until ${endDate}`,
+      ? `Created "${t.name}" in Google, paused: ${t.ads.length} picture ads, ₹${t.daily_budget} a day in total (₹${campaignBudget(t, t.ads.length)} each, its own campaign), Google sets each click's price, until ${endDate}${leftOut.length ? `. Google didn't take ${leftOut.join(', ')}, so it was left out` : ''}`
+      : `Created "${t.name}" in Google, paused: ${t.ads.length} ads, ${t.keywords.length} keywords, ₹${t.daily_budget} a day, up to ₹${t.max_cpc} a click, until ${endDate}${leftOut.length ? `. Google didn't take ${leftOut.join(', ')}, so it was left out` : ''}`,
     ok: true,
   });
   return getGoogleTest(db, id)!;
@@ -652,13 +710,16 @@ export async function changeGoogleBudget(
   const ops: Row[] = [];
   if (change.daily_budget !== t.daily_budget)
     for (const b of budgets) ops.push({ campaignBudgetOperation: { update: { resourceName: b, amountMicros: micros(campaignBudget(next, camps.length)) }, updateMask: 'amount_micros' } });
-  if (change.max_cpc !== t.max_cpc) {
-    if (t.kind === 'picture')
-      for (const id of camps) ops.push({ campaignOperation: { update: { resourceName: `${c}/campaigns/${id}`, targetSpend: { cpcBidCeilingMicros: micros(change.max_cpc) } }, updateMask: 'target_spend.cpc_bid_ceiling_micros' } });
-    else if (t.ad_group_id) ops.push({ adGroupOperation: { update: { resourceName: `${c}/adGroups/${t.ad_group_id}`, cpcBidMicros: micros(change.max_cpc) }, updateMask: 'cpc_bid_micros' } });
+  // Picture ads have no click cap in Google (Demand Gen sets the price), so only search ads send one.
+  if (change.max_cpc !== t.max_cpc && t.kind !== 'picture' && t.ad_group_id)
+    ops.push({ adGroupOperation: { update: { resourceName: `${c}/adGroups/${t.ad_group_id}`, cpcBidMicros: micros(change.max_cpc) }, updateMask: 'cpc_bid_micros' } });
+  if (!ops.length) {
+    if (change.max_cpc === t.max_cpc) return t;
+    const settings = JSON.parse((db.prepare('SELECT settings FROM google_tests WHERE id = ?').get(id) as { settings: string }).settings) as Row;
+    db.prepare('UPDATE google_tests SET settings = ? WHERE id = ?').run(JSON.stringify({ ...settings, ...change }), id);
+    return getGoogleTest(db, id)!;
   }
-  if (!ops.length) return t;
-  const detail = `Total ₹${t.daily_budget} → ₹${change.daily_budget} a day${t.kind === 'picture' ? ` (₹${campaignBudget(next, camps.length)} for each ad)` : ''}, most a click ₹${t.max_cpc} → ₹${change.max_cpc}`;
+  const detail = `Total ₹${t.daily_budget} → ₹${change.daily_budget} a day${t.kind === 'picture' ? ` (₹${campaignBudget(next, camps.length)} for each ad)` : `, most a click ₹${t.max_cpc} → ₹${change.max_cpc}`}`;
   try {
     await mutate(ops);
   } catch (err) {
