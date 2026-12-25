@@ -15,7 +15,7 @@ import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import type { GoogleAdsConfig, GoogleMutate, GoogleSearch } from './google-ads.ts';
 import { GoogleAdsError } from './google-ads.ts';
 import { judge, orderEconomics, setCampaignCoupon } from './marketing.ts';
-import { googleInsights } from './google-insights.ts';
+import { googleInsights, purchaseTracking } from './google-insights.ts';
 import { audienceProfile } from './audience.ts';
 import { HttpError } from './http.ts';
 import { GOOGLE_URL_SUFFIX } from '../shared/marketing.ts';
@@ -153,6 +153,10 @@ export function cleanTest(s: GoogleTestInput): GoogleTestInput {
     keywords: kind === 'picture' ? [] : clean(s.keywords.map((k) => k.toLowerCase().replace(/^["[]|["\]]$/g, ''))),
     business_name: (s.business_name ?? '').trim().slice(0, L.businessName) || 'Kochin Jerky Company',
     coupon_code: s.coupon_code?.trim().toLowerCase() || null,
+    bidding: kind === 'picture' ? 'clicks' : (s.bidding ?? 'clicks'),
+    target_cpa: kind !== 'picture' && s.bidding === 'sales' ? (s.target_cpa ?? null) : null,
+    negatives: kind === 'picture' ? [] : clean((s.negatives ?? []).map((k) => k.toLowerCase())),
+    skip_incomes: kind === 'picture' ? [] : (s.skip_incomes ?? []),
   };
 }
 
@@ -191,11 +195,15 @@ export function checkGoogleTest(s: GoogleTestInput, ads: number) {
   if (s.keywords.length > L.maxKeywords) throw new HttpError(400, `At most ${L.maxKeywords} keywords.`);
   const long = s.keywords.find((k) => k.length > L.keyword || k.split(' ').length > 10);
   if (long) throw new HttpError(400, `"${long}" is too long for a keyword (${L.keyword} letters, 10 words at most).`);
+  const negatives = s.negatives ?? [];
+  if (negatives.length > L.maxNegatives) throw new HttpError(400, `At most ${L.maxNegatives} words to keep away from.`);
+  const clash = s.keywords.find((k) => negatives.some((n) => ` ${k} `.includes(` ${n} `)));
+  if (clash) throw new HttpError(400, `"${clash}" contains a word you're keeping away from, so its ads would never show. Remove one of the two.`);
   if (!s.locations.length) throw new HttpError(400, 'Pick where the ads show: India or some states.');
   if ((s.age_min ?? 18) > (s.age_max ?? 65)) throw new HttpError(400, 'The youngest age is above the oldest.');
   if (excludedAges(s.age_min, s.age_max).length === 6) throw new HttpError(400, 'That age range leaves out every Google age group.');
   if (s.max_cpc < 1 || s.max_cpc > GOOGLE_MAX_CPC) throw new HttpError(400, `The most per click must be between ₹1 and ₹${GOOGLE_MAX_CPC}.`);
-  if (s.max_cpc > s.daily_budget) throw new HttpError(400, 'The most per click is more than the whole daily budget.');
+  if (s.bidding !== 'sales' && s.max_cpc > s.daily_budget) throw new HttpError(400, 'The most per click is more than the whole daily budget.');
   const n = Math.max(1, ads);
   if (s.daily_budget < GOOGLE_MIN_DAILY_PER_AD * n)
     throw new HttpError(400, `With ${n} ad${n === 1 ? '' : 's'} give the test at least ₹${GOOGLE_MIN_DAILY_PER_AD * n} a day in total (₹${GOOGLE_MIN_DAILY_PER_AD} for each), or Google can't show each enough to compare.`);
@@ -335,7 +343,7 @@ export function whichParts(ops: Row[], fields: string[], codes: string[] = []) {
       : kind === 'adGroupOperation' ? `the ad group "${String(c.name ?? '')}"`
       : kind === 'adGroupAdOperation' ? `the ad "${String(obj(c.ad).name ?? '')}"`
       : kind.endsWith('CriterionOperation')
-        ? `${kind.startsWith('campaign') ? 'campaign' : 'ad group'} ${c.location ? 'place' : c.language ? 'language' : c.keyword ? `keyword "${String(obj(c.keyword).text ?? '')}"` : c.ageRange ? 'age group' : c.gender ? 'gender' : 'targeting'}`
+        ? `${kind.startsWith('campaign') ? 'campaign' : 'ad group'} ${c.location ? 'place' : c.language ? 'language' : c.keyword ? `keyword "${String(obj(c.keyword).text ?? '')}"` : c.ageRange ? 'age group' : c.gender ? 'gender' : c.incomeRange ? 'income group' : 'targeting'}`
         : kind.replace(/Operation$/, '');
     // The setting inside it, when Google named one: "…operation.create.target_spend" → target spend.
     const inner = /\.(?:create|update)\.([a-z_.]+)/.exec(f)?.[1]?.replace(/[_.]/g, ' ');
@@ -396,6 +404,7 @@ const OPTIONAL: Record<string, string[]> = {
   ad_rotation_mode: ['adRotationMode'],
   explicitly_shared: ['explicitlyShared'],
   delivery_method: ['deliveryMethod'],
+  geo_target_type_setting: ['geoTargetTypeSetting'],
 };
 const OPTIONAL_WORDS: Record<string, string> = {
   'target_spend.cpc_bid_ceiling_micros': 'the click cap',
@@ -404,6 +413,7 @@ const OPTIONAL_WORDS: Record<string, string> = {
   ad_rotation_mode: 'even rotation of the ads',
   explicitly_shared: 'the budget sharing setting',
   delivery_method: 'the budget pacing setting',
+  geo_target_type_setting: 'the "only people in these places" setting',
 };
 
 /**
@@ -420,9 +430,9 @@ export function dropRefused(ops: Row[], fields: string[], codes: string[] = []):
     const op = m ? ops[Number(m[1])] : undefined;
     if (!m || !op) return null;
     // Age and gender groups the ad group can't take: the ads show to everyone instead.
-    const crit = /^(age_range|gender)\b/.exec(m[3]);
+    const crit = /^(age_range|gender|income_range)\b/.exec(m[3]);
     if (m[2] === 'ad_group_criterion_operation' && crit) {
-      whole.add(crit[1] === 'gender' ? 'gender' : 'ageRange');
+      whole.add(crit[1] === 'gender' ? 'gender' : crit[1] === 'income_range' ? 'incomeRange' : 'ageRange');
       continue;
     }
     const key = Object.keys(OPTIONAL).find((k) => m[3] === k || m[3].startsWith(`${k}.`));
@@ -433,7 +443,7 @@ export function dropRefused(ops: Row[], fields: string[], codes: string[] = []):
   for (let i = ops.length - 1; i >= 0; i--) {
     const c = obj(obj(ops[i].adGroupCriterionOperation).create);
     const hit = [...whole].find((k) => k in c);
-    if (hit) (ops.splice(i, 1), done.add(hit === 'gender' ? 'the gender setting (shown to all)' : 'the age groups (shown to all ages)'));
+    if (hit) (ops.splice(i, 1), done.add(hit === 'gender' ? 'the gender setting (shown to all)' : hit === 'incomeRange' ? 'the income groups (shown to all incomes)' : 'the age groups (shown to all ages)'));
   }
   for (const { kind, key } of drops) {
     const path = OPTIONAL[key];
@@ -456,6 +466,7 @@ function unknownField(err: unknown): string | null {
 const audienceOps = (t: GoogleTest, adGroup: string) => [
   ...excludedAges(t.age_min, t.age_max).map((type) => ({ adGroupCriterionOperation: { create: { adGroup, negative: true, ageRange: { type } } } })),
   ...(t.gender === 'men' || t.gender === 'women' ? [{ adGroupCriterionOperation: { create: { adGroup, negative: true, gender: { type: t.gender === 'men' ? 'FEMALE' : 'MALE' } } } }] : []),
+  ...(t.skip_incomes ?? []).map((type) => ({ adGroupCriterionOperation: { create: { adGroup, negative: true, incomeRange: { type } } } })),
 ];
 
 /** Picture test: per ad a budget, a Demand Gen campaign (paused), its places and English, an ad group, the audience and the ad. */
@@ -521,6 +532,7 @@ export function testOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: Goog
   const budget = `${c}/campaignBudgets/-1`;
   const campaign = `${c}/campaigns/-2`;
   const adGroup = `${c}/adGroups/-3`;
+  const sales = t.bidding === 'sales';
   const ops: Record<string, unknown>[] = [
     { campaignBudgetOperation: { create: { resourceName: budget, name: `${t.name} – CRM test ${t.id} budget`, amountMicros: micros(t.daily_budget), deliveryMethod: 'STANDARD', explicitlyShared: false } } },
     {
@@ -531,7 +543,10 @@ export function testOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: Goog
           status: 'PAUSED',
           advertisingChannelType: 'SEARCH',
           campaignBudget: budget,
-          manualCpc: { enhancedCpcEnabled: false },
+          // Sales: Google bids up for people likely to order and down for the rest. Clicks: one fixed price.
+          ...(sales ? { maximizeConversions: t.target_cpa ? { targetCpaMicros: micros(t.target_cpa) } : {} } : { manualCpc: { enhancedCpcEnabled: false } }),
+          // Without this Google also shows the ads to people elsewhere who are only interested in these places.
+          geoTargetTypeSetting: { positiveGeoTargetType: 'PRESENCE' },
           networkSettings: { targetGoogleSearch: true, targetSearchNetwork: false, targetContentNetwork: false, targetPartnerSearchNetwork: false },
           finalUrlSuffix: GOOGLE_URL_SUFFIX,
           endDateTime: `${endDate} 23:59:59`,
@@ -541,9 +556,14 @@ export function testOperations(cfg: Pick<GoogleAdsConfig, 'customerId'>, t: Goog
     },
     ...t.locations.map((p) => ({ campaignCriterionOperation: { create: { campaign, location: { geoTargetConstant: `geoTargetConstants/${p.id}` } } } })),
     { campaignCriterionOperation: { create: { campaign, language: { languageConstant: 'languageConstants/1000' } } } }, // English
+    ...(t.negatives ?? []).map((text) => ({ campaignCriterionOperation: { create: { campaign, negative: true, keyword: { text, matchType: 'PHRASE' } } } })),
     {
       adGroupOperation: {
-        create: { resourceName: adGroup, campaign, name: `${t.name} – all ads`, status: 'ENABLED', type: 'SEARCH_STANDARD', cpcBidMicros: micros(t.max_cpc), adRotationMode: 'ROTATE_FOREVER' },
+        create: {
+          resourceName: adGroup, campaign, name: `${t.name} – all ads`, status: 'ENABLED', type: 'SEARCH_STANDARD',
+          // Sales bidding sets each click's price and shows the better ad more.
+          ...(sales ? {} : { cpcBidMicros: micros(t.max_cpc), adRotationMode: 'ROTATE_FOREVER' }),
+        },
       },
     },
     ...t.keywords.map((text) => ({ adGroupCriterionOperation: { create: { adGroup, status: 'ENABLED', keyword: { text, matchType: 'PHRASE' } } } })),
@@ -577,6 +597,9 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
   if (t.ads.length < L.minAds) throw new HttpError(400, `Add at least ${L.minAds} ads to compare.`);
   for (const a of t.ads) checkGoogleAd(a, t.kind);
   if (t.kind === 'picture' && !t.logo_asset) throw new HttpError(400, 'Upload your logo in the settings: Google shows it with every picture ad.');
+  // Bidding for orders without purchase tracking spends the whole budget blind.
+  if (t.bidding === 'sales' && purchaseTracking(db) !== 'ready')
+    throw new HttpError(400, 'Google can only bid for orders once it is told about purchases. Finish "Tell Google when someone buys" on Ads → Google → Start here, or switch this ad to a fixed price per click.');
   const min = googleMinDaily(db)[t.kind ?? 'search'];
   if (min && campaignBudget(t, t.ads.length) < min) {
     const need = totalForMinimum(t.kind, min, t.ads.length);
@@ -655,7 +678,7 @@ export async function createInGoogle(db: Db, cfg: Pick<GoogleAdsConfig, 'custome
     object_id: campaignId,
     detail: picture
       ? `Created "${t.name}" in Google, paused: ${t.ads.length} picture ads, ₹${t.daily_budget} a day in total (₹${campaignBudget(t, t.ads.length)} each, its own campaign), Google sets each click's price, until ${endDate}${leftOut.length ? `. Google didn't take ${leftOut.join(', ')}, so it was left out` : ''}`
-      : `Created "${t.name}" in Google, paused: ${t.ads.length} ads, ${t.keywords.length} keywords, ₹${t.daily_budget} a day, up to ₹${t.max_cpc} a click, until ${endDate}${leftOut.length ? `. Google didn't take ${leftOut.join(', ')}, so it was left out` : ''}`,
+      : `Created "${t.name}" in Google, paused: ${t.ads.length} ads, ${t.keywords.length} keywords, ₹${t.daily_budget} a day, ${t.bidding === 'sales' ? 'bidding for orders' : `up to ₹${t.max_cpc} a click`}, until ${endDate}${leftOut.length ? `. Google didn't take ${leftOut.join(', ')}, so it was left out` : ''}`,
     ok: true,
   });
   return getGoogleTest(db, id)!;
@@ -724,7 +747,7 @@ export async function changeGoogleBudget(
   if (change.daily_budget !== t.daily_budget)
     for (const b of budgets) ops.push({ campaignBudgetOperation: { update: { resourceName: b, amountMicros: micros(campaignBudget(next, camps.length)) }, updateMask: 'amount_micros' } });
   // Picture ads have no click cap in Google (Demand Gen sets the price), so only search ads send one.
-  if (change.max_cpc !== t.max_cpc && t.kind !== 'picture' && t.ad_group_id)
+  if (change.max_cpc !== t.max_cpc && t.kind !== 'picture' && t.bidding !== 'sales' && t.ad_group_id)
     ops.push({ adGroupOperation: { update: { resourceName: `${c}/adGroups/${t.ad_group_id}`, cpcBidMicros: micros(change.max_cpc) }, updateMask: 'cpc_bid_micros' } });
   if (!ops.length) {
     if (change.max_cpc === t.max_cpc) return t;
@@ -732,7 +755,7 @@ export async function changeGoogleBudget(
     db.prepare('UPDATE google_tests SET settings = ? WHERE id = ?').run(JSON.stringify({ ...settings, ...change }), id);
     return getGoogleTest(db, id)!;
   }
-  const detail = `Total ₹${t.daily_budget} → ₹${change.daily_budget} a day${t.kind === 'picture' ? ` (₹${campaignBudget(next, camps.length)} for each ad)` : `, most a click ₹${t.max_cpc} → ₹${change.max_cpc}`}`;
+  const detail = `Total ₹${t.daily_budget} → ₹${change.daily_budget} a day${t.kind === 'picture' ? ` (₹${campaignBudget(next, camps.length)} for each ad)` : t.bidding === 'sales' ? '' : `, most a click ₹${t.max_cpc} → ₹${change.max_cpc}`}`;
   try {
     await mutate(ops);
   } catch (err) {

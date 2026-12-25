@@ -5,6 +5,8 @@ import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { stateName } from './audience.ts';
 import { orderEconomics } from './marketing.ts';
 import type { GoogleSearch } from './google-ads.ts';
+import { GOOGLE_INCOMES, type GoogleIncome } from '../shared/google-tests.ts';
+import type { PurchaseTracking } from '../shared/google-plan.ts';
 import type {
   GoogleAdGroup,
   GoogleCampaignReach,
@@ -121,6 +123,14 @@ const REPORTS: Report[] = [
     row: (r) => {
       const t = str(obj(obj(r.adGroupCriterion).gender).type);
       return t ? { key: t, label: GENDERS[t] ?? t.toLowerCase() } : null;
+    },
+  },
+  {
+    kind: 'income',
+    query: (a, b) => `SELECT ad_group_criterion.income_range.type, ${METRIC_FIELDS} FROM income_range_view WHERE segments.date BETWEEN '${a}' AND '${b}'`,
+    row: (r) => {
+      const t = str(obj(obj(r.adGroupCriterion).incomeRange).type);
+      return t ? { key: t, label: GOOGLE_INCOMES[t as GoogleIncome] ?? 'Unknown' } : null;
     },
   },
   {
@@ -293,6 +303,20 @@ function readState(db: Db): State {
   }
 }
 
+/**
+ * Is Google told when someone buys? unknown: never read from Google; missing: no purchase action;
+ * secondary: there is one, but bidding ignores it; silent: set up, nothing recorded in 30 days (normal
+ * before the first order from an ad); ready: recording, or the owner checked it with a test order.
+ */
+export function purchaseTracking(db: Db): PurchaseTracking {
+  if (!getSetting(db, 'google_insights_at')) return 'unknown';
+  const on = readState(db).conversion_actions.filter((a) => a.category === 'PURCHASE' && a.status === 'ENABLED');
+  if (!on.length) return 'missing';
+  const primary = on.filter((a) => a.primary);
+  if (!primary.length) return 'secondary';
+  return primary.some((a) => a.recent > 0) || getSetting(db, 'google_purchase_confirmed') ? 'ready' : 'silent';
+}
+
 // ---------- the page's view ----------
 
 interface Stored extends GoogleMetrics {
@@ -453,6 +477,7 @@ export function googleInsights(db: Db): GoogleInsights {
     device: split('device', bySpend),
     age: split('age', byKey),
     gender: split('gender', bySpend),
+    income: split('income', (a, b) => b.key.localeCompare(a.key)),
     region: split('region', bySpend).map((s) => ({ ...s, store_orders: storeByState.get(s.label) ?? 0 })),
     hour: split('hour', byKey),
     weekday: split('weekday', byKey),
@@ -524,7 +549,7 @@ export function googleInsightsText(i: GoogleInsights): string[] {
       'Search share, last 30 days:',
       ...i.campaigns.map((c) => `- ${c.name}: shown on ${c.shown == null ? 'n/a' : pct(c.shown)}, lost to budget ${c.lost_budget == null ? 'n/a' : pct(c.lost_budget)}, lost to rank ${c.lost_rank == null ? 'n/a' : pct(c.lost_rank)}`),
     );
-  for (const k of ['device', 'age', 'gender', 'region', 'weekday'] as GoogleSplit[]) {
+  for (const k of ['device', 'age', 'gender', 'income', 'region', 'weekday'] as GoogleSplit[]) {
     const rows = i.splits[k].filter((s) => s.spend > 0).slice(0, 10);
     if (rows.length) out.push(`By ${k} (compared on ${i.goal}): ${rows.map((s) => `${s.label} ${m(s)} (${s.verdict}${s.store_orders != null ? `, ${s.store_orders} store orders all-time` : ''})`).join('; ')}.`);
   }

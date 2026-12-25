@@ -27,8 +27,30 @@ export const GOOGLE_INDIA: GooglePlace = { id: '2356', name: 'India' };
 export type GoogleTestKind = 'search' | 'picture';
 export const GOOGLE_TEST_KIND_LABELS: Record<GoogleTestKind, string> = { search: 'Search ads (text)', picture: 'Picture ads (YouTube, Discover, Gmail)' };
 
+/** Google's income groups (estimated by Google, India included), as the API names them. */
+export const GOOGLE_INCOMES = {
+  INCOME_RANGE_90_UP: 'Top 10%',
+  INCOME_RANGE_80_90: '11–20%',
+  INCOME_RANGE_70_80: '21–30%',
+  INCOME_RANGE_60_70: '31–40%',
+  INCOME_RANGE_50_60: '41–50%',
+  INCOME_RANGE_0_50: 'Lower 50%',
+} as const;
+export type GoogleIncome = keyof typeof GOOGLE_INCOMES;
+
+/** clicks: a fixed price per click; sales: Google bids for the people most likely to order (needs purchase tracking). */
+export type GoogleBidding = 'clicks' | 'sales';
+
 export interface GoogleTestInput {
   name: string;
+  /** Search tests: missing means clicks. */
+  bidding?: GoogleBidding;
+  /** Sales bidding: the most to pay for an order on average, once there are enough orders. */
+  target_cpa?: number | null;
+  /** Words that keep the ads away (dog, recipe...), as negative keywords. */
+  negatives?: string[];
+  /** Income groups left out. "Unknown" is always kept. */
+  skip_incomes?: GoogleIncome[];
   /** Missing on tests made before picture tests: search. */
   kind?: GoogleTestKind;
   /** Rupees a day: search, for the whole test (the ads share it); picture, for each ad (its own campaign). */
@@ -140,6 +162,7 @@ export const GOOGLE_LIMITS = {
   minDescriptions: 2,
   maxDescriptions: 4,
   maxKeywords: 50,
+  maxNegatives: 100,
   keyword: 80,
   minAds: 2,
   maxAds: 5,

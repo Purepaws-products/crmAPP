@@ -1,8 +1,8 @@
 // Google Ads details for the Ads page: what people searched, keywords, who clicks and buys (device,
 // age, gender, state, hour), searches lost to budget or rank, and a setup check. Last 90 days.
 
-export type GoogleSplit = 'device' | 'age' | 'gender' | 'region' | 'hour' | 'weekday';
-export const GOOGLE_SPLIT_LABELS: Record<GoogleSplit, string> = { device: 'Device', age: 'Age', gender: 'Gender', region: 'State', hour: 'Hour of day', weekday: 'Day of week' };
+export type GoogleSplit = 'device' | 'age' | 'gender' | 'income' | 'region' | 'hour' | 'weekday';
+export const GOOGLE_SPLIT_LABELS: Record<GoogleSplit, string> = { device: 'Device', age: 'Age', gender: 'Gender', income: 'Income', region: 'State', hour: 'Hour of day', weekday: 'Day of week' };
 
 export interface GoogleMetrics {
   spend: number;

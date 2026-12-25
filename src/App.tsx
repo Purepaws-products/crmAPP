@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
+import { mapPage } from './pages/map-transition.ts';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { House, LogOut } from 'lucide-react';
@@ -31,6 +32,7 @@ const OrdersPage = lazy(() => import('./pages/OrdersPage.tsx').then((m) => ({ de
 // The staff stock app is a separate phone screen at /stock.
 const StockApp = lazy(() => import('./pages/StockApp.tsx').then((m) => ({ default: m.StockApp })));
 const MarketingPage = lazy(() => import('./pages/MarketingPage.tsx').then((m) => ({ default: m.MarketingPage })));
+const BuyerMapPage = lazy(() => import('./pages/BuyerMap.tsx').then((m) => ({ default: m.BuyerMapPage })));
 const AdTestsPage = lazy(() => import('./pages/MarketingTests.tsx').then((m) => ({ default: m.AdTestsPage })));
 const AdTestPage = lazy(() => import('./pages/MarketingTests.tsx').then((m) => ({ default: m.AdTestPage })));
 const GoogleTestsPage = lazy(() => import('./pages/MarketingGoogleTests.tsx').then((m) => ({ default: m.GoogleTestsPage })));
@@ -166,6 +168,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
             />
             <Route path="/marketing/tests" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdTestsPage /></Suspense>} />
             <Route path="/marketing/tests/:id" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdTestPage /></Suspense>} />
+            <Route path="/marketing/buyers-map" element={<Suspense fallback={<div className="loading">Loading…</div>}>{mapPage.ready ? <mapPage.ready /> : <BuyerMapPage />}</Suspense>} />
             <Route path="/marketing/google-tests" element={<Suspense fallback={<div className="loading">Loading…</div>}><GoogleTestsPage /></Suspense>} />
             <Route path="/marketing/google-tests/:id" element={<Suspense fallback={<div className="loading">Loading…</div>}><GoogleTestPage /></Suspense>} />
             <Route path="/content" element={<Suspense fallback={<div className="loading">Loading…</div>}><ContentPage /></Suspense>} />

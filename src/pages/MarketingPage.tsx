@@ -9,6 +9,7 @@ import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { WhoBuys } from './MarketingAudience.tsx';
 import { GoogleDetails } from './MarketingGoogle.tsx';
+import { GOOGLE_VIEWS, GoogleSmart, type GoogleView } from './GoogleSmart.tsx';
 import { CustomerLists, GoogleCustomerLists, WeeklyReport } from './MarketingOutreach.tsx';
 import { AdAlerts, AdAnalysis, CampaignCode, DiscountCodes, OrderWorth, VerdictBadge } from './MarketingInsights.tsx';
 
@@ -46,6 +47,14 @@ export function MarketingPage() {
   const platform: AdPlatform = params.get('platform') === 'google' ? 'google' : 'meta';
   const isMeta = platform === 'meta';
   const name = isMeta ? 'Meta' : 'Google';
+  // Google opens on what to do; its figures are under Results.
+  const asked = params.get('view') as GoogleView | null;
+  const view: GoogleView = asked && asked in GOOGLE_VIEWS ? asked : 'start';
+  const setView = (v: GoogleView) => {
+    setParams(v === 'start' ? { platform: 'google' } : { platform: 'google', view: v });
+    window.scrollTo({ top: 0 });
+  };
+  const showResults = isMeta || view === 'results';
   const metaStatus = useMarketingStatus();
   const googleStatus = useGoogleAdsStatus();
   const overview = useMarketingOverview(from, to, platform);
@@ -73,13 +82,13 @@ export function MarketingPage() {
               </button>
             ))}
           </div>
-          <div className="seg" role="group" aria-label="Period">
+          {showResults && <div className="seg" role="group" aria-label="Period">
             {PERIODS.map((p) => (
               <button key={p} aria-pressed={days === p} onClick={() => setDays(p)}>
                 {p === 365 ? '1 year' : `${p} days`}
               </button>
             ))}
-          </div>
+          </div>}
           {s?.connected && (
             <Link className="btn" to={isMeta ? '/marketing/tests' : '/marketing/google-tests'}><FlaskConical aria-hidden /> Creative tests</Link>
           )}
@@ -96,6 +105,11 @@ export function MarketingPage() {
         </div>
       </div>
 
+      {!isMeta && (
+        <div className="seg gs-tabs" role="group" aria-label="Google ads">
+          {(Object.keys(GOOGLE_VIEWS) as GoogleView[]).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{GOOGLE_VIEWS[v]}</button>)}
+        </div>
+      )}
       {s && !s.connected && (isMeta ? <ConnectMeta status={s} /> : <ConnectGoogle status={s} />)}
       {s?.connected && s.last_sync_error && (
         <div className="card alert-card">
@@ -108,9 +122,10 @@ export function MarketingPage() {
         <div className="card"><div className="card-body"><p className="subtle">{s.running ? `Reading your ad history from ${name}. The first sync reads up to two years and can take a few minutes.` : 'Connected. Press Sync now to read your ads.'}</p></div></div>
       )}
 
-      {overview.isLoading && <div className="loading">Loading…</div>}
-      {overview.isError && <div className="empty">The ads overview couldn't be loaded. Check your connection, then refresh</div>}
-      {overview.data && overview.data.platform === platform && (!isMeta && !s?.last_sync_at ? null : <Overview data={overview.data} days={days} />)}
+      {!isMeta && view !== 'results' && <GoogleSmart view={view} go={setView} syncedAt={s?.last_sync_at ?? null} />}
+      {showResults && overview.isLoading && <div className="loading">Loading…</div>}
+      {showResults && overview.isError && <div className="empty">The ads overview couldn't be loaded. Check your connection, then refresh</div>}
+      {showResults && overview.data && overview.data.platform === platform && (!isMeta && !s?.last_sync_at ? null : <Overview data={overview.data} days={days} />)}
     </>
   );
 }

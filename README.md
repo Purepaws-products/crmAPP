@@ -104,6 +104,17 @@ The **WhatsApp** screen sends messages through Meta's WhatsApp Cloud API directl
   - Customers who write "menu", "price list", "I want to order" and so on get the catalog, at most once every 6 hours. The inbox has a *Send menu* button.
   - Setup (Settings tab): the **catalog ID** from Commerce Manager (catalog connected to the WhatsApp account; the token needs `catalog_management`), the **payment configuration name** from WhatsApp Manager → Payment settings (Razorpay linked), then *Turn on* the shop button and the switch. The catalog is filled from the website by the Facebook for WooCommerce plugin (product ids like `FHB_123` are matched to the app by SKU); customers are charged the prices in Inventory.
 
+### Google Ads
+
+Ads → Google opens on **Start here**. Code: `server/google-plan.ts`, `src/pages/GoogleSmart.tsx`.
+
+- **Start here**: how ready the account is, and why it isn't selling, most serious first. *Block them now* adds wasted searches as exact negative keywords to search and Performance Max campaigns.
+- **Buyers**: products, states, cities, pincodes and hours from a year of paid website and WhatsApp orders. Ages and genders come from Meta's results, because orders carry neither. Pincodes can be marked High, Mid or Low income; well-known ones start with an estimate (`AREA_ESTIMATES`).
+- **Map** (`src/pages/BuyerMap.tsx`, its own screen at `/marketing/buyers-map`, opened from Buyers): a sentence says what it shows; states burn hotter the more they buy, with lines from the unit in Kakkanad, or a dot per pincode coloured by area income. No map service or key is used: the shapes are in `shared/india-map.ts` and pincode places in `server/pincodes.txt`. Licences: `docs/third-party.md`.
+- **Build my ad**: picks goal, places, ages, gender, income, keywords, negatives, click price and budget, each with its reason, then makes a draft with two ads. Created paused, as before.
+- **Orders bidding** (Maximize conversions) is refused until Google has recorded a purchase or the owner confirms a test order. A limit per order is set after 15 purchases in 30 days.
+- Search ads only show to people *in* the chosen places.
+
 ### Online store (WooCommerce) sync
 
 With the `WOO_*` variables set, the CRM imports store customers (registered and guest checkouts) as leads with source **Online store**, matched by email. Each order appears on the customer's timeline; paid orders (processing/completed) set the lead's value to lifetime spend and move it to **Won**. Syncs run hourly and from the **Sync now** button on the Leads page. They never create duplicates and never overwrite owner, stage or notes edited in the CRM. Customer import is refused until `APP_PASSWORD` is set.

@@ -1,6 +1,7 @@
 import type { ErrorEntry } from '../shared/error-log.ts';
 import type { GoogleAdInput, GooglePlace, GoogleTest, GoogleTestInput, GoogleTestSuggestions } from '../shared/google-tests.ts';
 import type { GoogleInsights } from '../shared/google-insights.ts';
+import type { AreaTier, GooglePlan, GooglePlanDraftInput } from '../shared/google-plan.ts';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Activity,
@@ -1022,6 +1023,35 @@ export function useSendAudience() {
 /** syncedAt: the last Google sync, so the details reload once a sync finishes. */
 export const useGoogleInsights = (syncedAt: string | null) =>
   useQuery({ queryKey: ['google-insights', syncedAt], queryFn: () => request<GoogleInsights>('/marketing/google/insights') });
+// The Google planner: why it isn't selling, who buys, and the settings the app picks.
+export const useGooglePlan = (syncedAt: string | null) => useQuery({ queryKey: ['google-plan', syncedAt], queryFn: () => request<GooglePlan>('/marketing/google/plan') });
+function usePlanChange<V, R>(fn: (v: V) => Promise<R>, plan: (r: R) => GooglePlan) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: fn, onSuccess: (r) => qc.setQueriesData({ queryKey: ['google-plan'] }, plan(r)) });
+}
+export const useSetAreaTier = () =>
+  usePlanChange(({ pincode, tier }: { pincode: string; tier: AreaTier | null }) => request<GooglePlan>(`/marketing/google/plan/areas/${pincode}`, { method: 'PUT', body: JSON.stringify({ tier }) }), (p) => p);
+export const useConfirmPurchase = () => usePlanChange((on: boolean) => request<GooglePlan>('/marketing/google/plan/purchase', { method: 'PUT', body: JSON.stringify({ on }) }), (p) => p);
+export const useBlockSearches = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (terms: string[]) => request<{ blocked: number; campaigns: number; plan: GooglePlan }>('/marketing/google/plan/block', { method: 'POST', body: JSON.stringify({ terms }) }),
+    onSuccess: (r) => {
+      qc.setQueriesData({ queryKey: ['google-plan'] }, r.plan);
+      qc.invalidateQueries({ queryKey: ['google-insights'] });
+    },
+  });
+};
+export const usePlanDraft = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: GooglePlanDraftInput) => request<{ test: GoogleTest; missing: string[] }>('/marketing/google/plan/draft', { method: 'POST', body: JSON.stringify(v) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['google-tests'] });
+      qc.invalidateQueries({ queryKey: ['google-plan'] });
+    },
+  });
+};
 export const useWhoBuys = () => useQuery({ queryKey: ['who-buys'], queryFn: () => request<AudienceProfile>('/marketing/who-buys') });
 /** The suggested states as Meta location keys (empty: all India). */
 export const fetchWhoBuysPlaces = () => request<GeoPick[]>('/marketing/who-buys/places');

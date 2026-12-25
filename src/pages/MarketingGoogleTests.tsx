@@ -10,6 +10,7 @@ import { MAX_DAILY_TOTAL } from '../../shared/ad-tests.ts';
 import {
   GOOGLE_INDIA,
   excludedAges,
+  GOOGLE_INCOMES,
   GOOGLE_LIMITS as L,
   GOOGLE_MIN_DAILY_PER_AD,
   GOOGLE_TEST_KIND_LABELS,
@@ -192,6 +193,8 @@ function NewTest({ kind, onCancel }: { kind: GoogleTestKind; onCancel: () => voi
 function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { initial: GoogleTestInput; ads: number; busy: boolean; submitLabel: string; onSubmit: (s: GoogleTestInput) => void; onCancel?: () => void }) {
   const [s, setS] = useState(initial);
   const [keywords, setKeywords] = useState(initial.keywords.join('\n'));
+  const [negatives, setNegatives] = useState((initial.negatives ?? []).join('\n'));
+  const sales = s.bidding === 'sales' && s.kind !== 'picture';
   const set = <K extends keyof GoogleTestInput>(k: K, v: GoogleTestInput[K]) => setS((x) => ({ ...x, [k]: v }));
   const n = Math.max(2, ads);
   const picture = s.kind === 'picture';
@@ -220,7 +223,7 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
   const left = excludedAges(s.age_min, s.age_max).length;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    onSubmit({ ...s, keywords: lines(keywords), coupon_code: s.coupon_code?.trim() || null });
+    onSubmit({ ...s, keywords: lines(keywords), negatives: lines(negatives), coupon_code: s.coupon_code?.trim() || null });
   };
   return (
     <form className="test-form" onSubmit={submit}>
@@ -259,6 +262,12 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
           <span>Price of a click</span>
           <small className="subtle">Google sets it, to get the most clicks for the money. Picture ads (Demand Gen) don't take a cap.</small>
         </div>
+      ) : sales ? (
+        <label className="field">
+          <span>Most per order (₹, optional)</span>
+          <input className="input num" type="number" min={1} max={5000} step={5} value={s.target_cpa ?? ''} onChange={(e) => set('target_cpa', e.target.value ? Number(e.target.value) : null)} />
+          <small className="subtle">Leave empty until Google has counted about 15 purchases in a month: too tight a limit stops the ads showing.</small>
+        </label>
       ) : (
         <label className="field">
           <span>Most for one click (₹)</span>
@@ -285,6 +294,16 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
           </label>
         </>
       )}
+      {!picture && (
+        <div className="field">
+          <span>What Google works towards</span>
+          <div className="seg" role="group" aria-label="What Google works towards">
+            <button type="button" aria-pressed={sales} onClick={() => set('bidding', 'sales')}>Orders</button>
+            <button type="button" aria-pressed={!sales} onClick={() => set('bidding', 'clicks')}>Clicks</button>
+          </div>
+          <small className="subtle">Orders needs purchase tracking: see <Link to="/marketing?platform=google&view=guide">the guide</Link>.</small>
+        </div>
+      )}
       <label className="field">
         <span>Days</span>
         <input className="input num" type="number" min={3} max={30} value={s.days} onChange={(e) => set('days', Number(e.target.value))} />
@@ -300,6 +319,11 @@ function TestForm({ initial, ads, busy, submitLabel, onSubmit, onCancel }: { ini
         <small className="subtle">
           The ads show when someone searches these words (in this order, with anything around them). {lines(keywords).length} of {L.maxKeywords}. Filled in from searches that already sold, when there are any.
         </small>
+      </label>}
+      {!picture && <label className="field wide">
+        <span>Keep away from, one a line</span>
+        <textarea className="input" rows={4} value={negatives} onChange={(e) => setNegatives(e.target.value)} placeholder={'dog\nrecipe'} />
+        <small className="subtle">The ads never show on a search with these words in it.</small>
       </label>}
       {who && (
         <div className="field wide">
@@ -412,7 +436,7 @@ export function GoogleTestPage() {
         <TestButtons t={t} />
       </div>
       {t.error && t.status === 'draft' && <GoogleRefused t={t} />}
-      <HowItWorks kind={t.kind ?? 'search'} />
+      <HowItWorks kind={t.kind ?? 'search'} sales={t.bidding === 'sales'} />
       {t.status === 'draft' && <NextSteps t={t} />}
       <MoneyCard t={t} />
       {t.status === 'draft' ? <DraftSettings t={t} /> : <Autopilot t={t} />}
@@ -478,7 +502,7 @@ function useRaiseAndCreate(t: GoogleTest) {
 }
 
 /** How the Google tests work, in five lines, open the first time. */
-function HowItWorks({ kind }: { kind: GoogleTestKind }) {
+function HowItWorks({ kind, sales }: { kind: GoogleTestKind; sales: boolean }) {
   const [open, setOpen] = useState(() => localStorage.getItem('gt-how') !== 'seen');
   const toggle = () => {
     localStorage.setItem('gt-how', 'seen');
@@ -497,12 +521,12 @@ function HowItWorks({ kind }: { kind: GoogleTestKind }) {
             <li>
               {kind === 'picture'
                 ? 'The app splits it equally: each picture ad gets its own small campaign with its share, so Google shows each one fairly in YouTube, Discover and Gmail.'
-                : 'One search campaign holds it. The ads take turns on your keywords, so each gets a fair share of the searches.'}
+                : sales ? 'One search campaign holds it. Google shows the ad more likely to bring an order more often.' : 'One search campaign holds it. The ads take turns on your keywords, so each gets a fair share of the searches.'}
             </li>
             <li>
               {kind === 'picture'
                 ? 'Google charges only for clicks and sets each click\'s price itself, to get the most clicks for the money.'
-                : 'Google charges only for clicks, never more than your "most per click".'}{' '}
+                : sales ? 'Google charges for clicks, but sets each price by how likely that person is to order. Some clicks cost much more than others.' : 'Google charges only for clicks, never more than your "most per click".'}{' '}
               It keeps to the total a day (a busy day may go a little over; it evens out). Type the money in your Google account in the Money box and press <strong>Fit</strong>, and the test won't run out part way.
             </li>
             <li>Nothing is spent until you press <strong>Start</strong>. <strong>Create in Google</strong> only sets it up, paused. <strong>Stop</strong> pauses it at once.</li>
@@ -586,7 +610,9 @@ function MoneyCard({ t }: { t: GoogleTest }) {
             <div className="money-row">
               <div><span className="money-big">{money(t.daily_budget)}</span><span className="subtle"> a day in total</span></div>
               <div><span className="money-big">{money(t.daily_budget * t.days)}</span><span className="subtle"> at most over {t.days} days</span></div>
-              {!picture && <div><span className="money-big">{money(t.max_cpc)}</span><span className="subtle"> at most a click</span></div>}
+              {!picture && (t.bidding === 'sales'
+                ? <div><span className="money-big">{t.target_cpa ? money(t.target_cpa) : 'Orders'}</span><span className="subtle"> {t.target_cpa ? 'aimed for per order' : 'is what Google bids for'}</span></div>
+                : <div><span className="money-big">{money(t.max_cpc)}</span><span className="subtle"> at most a click</span></div>)}
             </div>
             <p className="subtle">
               {picture
@@ -626,7 +652,7 @@ function MoneyCard({ t }: { t: GoogleTest }) {
               </small>
             </label>
             <BalanceFit total={total} days={draft ? days : daysLeft(t)} least={least} canChangeDays={draft} onFit={(f) => (setTotal(f.daily), setDays(f.days))} />
-            {!picture && (
+            {!picture && t.bidding !== 'sales' && (
               <label className="field">
                 <span>Most for one click (₹)</span>
                 <input className="input num" type="number" min={1} max={200} step={1} value={cpc} onChange={(e) => setCpc(Number(e.target.value))} />
@@ -720,7 +746,7 @@ function TestButtons({ t }: { t: GoogleTest }) {
           disabled={busy || ended || !live}
           title={ended ? 'Its end date has passed: make a new test' : !live ? 'Every ad is paused: resume one first' : undefined}
           onClick={() =>
-            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(spendNow(t))} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}${t.kind === 'picture' ? '' : `, at most ${fmtCurrency(t.max_cpc)} a click`}.`) &&
+            window.confirm(`Start "${t.name}"? This spends money: up to ${fmtCurrency(spendNow(t))} a day${t.end_date ? ` until ${fmtDate(t.end_date)}` : ''}${t.kind === 'picture' || t.bidding === 'sales' ? '' : `, at most ${fmtCurrency(t.max_cpc)} a click`}.`) &&
             run('start', 'Started: the ads show once Google approves them')
           }
         >
@@ -751,6 +777,8 @@ function DraftSettings({ t }: { t: GoogleTest }) {
           <p className="subtle">
             {t.kind === 'picture' ? 'All ages and genders' : `${AD_GENDER_LABELS[t.gender ?? 'all']}, ages ${t.age_min ?? 18}–${t.age_max ?? 65}`} · {t.keywords.length} keyword{t.keywords.length === 1 ? '' : 's'} ({t.keywords.slice(0, 5).join(', ')}{t.keywords.length > 5 ? '…' : ''}) · {t.locations.map((p) => p.name).join(', ')} · opens {t.link}
             {t.coupon_code && ` · code ${t.coupon_code.toUpperCase()}`}
+            {!!t.negatives?.length && ` · keeps away from ${t.negatives.slice(0, 4).join(', ')}${t.negatives.length > 4 ? ` and ${t.negatives.length - 4} more` : ''}`}
+            {!!t.skip_incomes?.length && ` · leaves out incomes: ${t.skip_incomes.map((x) => GOOGLE_INCOMES[x].toLowerCase()).join(', ')}`}
           </p>
         ) : (
           <TestForm
@@ -1058,7 +1086,7 @@ function AdEditor({ t, ad, onDone }: { t: GoogleTest; ad?: GoogleTestAd; onDone?
       </label>
       <label className="field">
         <span>Descriptions, one a line ({picture ? 1 : L.minDescriptions}–{maxD}, up to {D} letters)</span>
-        <textarea className="input" rows={8} value={descs} onChange={(e) => setDescs(e.target.value)} placeholder="Slow-dried beef with Kerala spices. No preservatives. Order online, delivered across India." />
+        <textarea className="input" rows={8} value={descs} onChange={(e) => setDescs(e.target.value)} placeholder="Slow-dried beef with Kerala spices. Order online, delivered across India." />
         <Count list={lines(descs)} max={D} />
       </label>
       {!picture && <div className="field">

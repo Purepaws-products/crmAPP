@@ -29,7 +29,9 @@ import {
   updateGoogleTest,
   uploadGoogleImage,
 } from './google-tests.ts';
-import { GOOGLE_LIMITS, GOOGLE_MAX_CPC } from '../shared/google-tests.ts';
+import { GOOGLE_INCOMES, GOOGLE_LIMITS, GOOGLE_MAX_CPC, type GoogleIncome } from '../shared/google-tests.ts';
+import { blockSearches, confirmPurchase, draftFromPlan, googlePlan, setAreaTier } from './google-plan.ts';
+import { AREA_TIERS } from '../shared/google-plan.ts';
 import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleMutate, httpGooglePost, httpGoogleSearch, syncGoogleAds, type GoogleMutate, type GooglePost, type GoogleSearch } from './google-ads.ts';
 import { MetaAdsError, httpMetaGet, httpMetaPost, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet, type MetaPost } from './meta-ads.ts';
 import { REPORT_TEMPLATE, buildWeeklyReport, reportSettings, reportWeek, saveReportSettings, sendReport } from './ads-report.ts';
@@ -440,6 +442,10 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     keywords: z.array(z.string().max(GOOGLE_LIMITS.keyword)).max(GOOGLE_LIMITS.maxKeywords),
     link: z.string().url('Use the full shop link, starting https://'),
     coupon_code: z.string().trim().toLowerCase().max(60).nullable(),
+    bidding: z.enum(['clicks', 'sales']).default('clicks'),
+    target_cpa: z.number().min(1).max(5000).nullable().default(null),
+    negatives: z.array(z.string().max(GOOGLE_LIMITS.keyword)).max(GOOGLE_LIMITS.maxNegatives).default([]),
+    skip_incomes: z.array(z.enum(Object.keys(GOOGLE_INCOMES) as [GoogleIncome, ...GoogleIncome[]])).max(5, 'Leave at least one income group in').default([]),
   });
   const googleAdInput = z.object({
     label: z.string().trim().min(1, 'Name the ad').max(60),
@@ -460,6 +466,39 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
     return t;
   };
   const withLog = (t: ReturnType<typeof googleTest>) => ({ ...t, actions: listGoogleActions(db, t.id) });
+
+  // The planner: why Google isn't selling, who buys, and the settings the app picks (server/google-plan.ts).
+  const plan = () => googlePlan(db, { connected: !!google().cfg });
+  r.get('/google/plan', (_req, res) => {
+    res.json(plan());
+  });
+  r.put('/google/plan/areas/:pincode', (req, res) => {
+    const { pincode } = parse(z.object({ pincode: z.string().regex(/^[1-9]\d{5}$/, 'A pincode has 6 digits') }), req.params);
+    setAreaTier(db, pincode, parse(z.object({ tier: z.enum(AREA_TIERS).nullable() }), req.body).tier);
+    res.json(plan());
+  });
+  r.put('/google/plan/purchase', (req, res) => {
+    confirmPurchase(db, parse(z.object({ on: z.boolean() }), req.body).on);
+    res.json(plan());
+  });
+  r.post('/google/plan/draft', async (req, res) => {
+    const change = parse(
+      z.object({
+        goal: z.enum(['sales', 'clicks']).optional(),
+        where: z.enum(['india', 'states', 'pincodes']).optional(),
+        daily_budget: z.number().min(1).max(MAX_DAILY_TOTAL).optional(),
+        days: z.number().int().min(3).max(30).optional(),
+      }),
+      req.body,
+    );
+    const { search } = googleWrite();
+    res.status(201).json(await meta502(() => draftFromPlan(db, search, change)));
+  });
+  r.post('/google/plan/block', async (req, res) => {
+    const { terms } = parse(z.object({ terms: z.array(z.string().max(200)).min(1).max(200) }), req.body);
+    const { cfg, mutate } = googleWrite();
+    res.json({ ...(await blockSearches(db, cfg, mutate, terms)), plan: plan() });
+  });
 
   r.get('/google/audiences', (_req, res) => {
     res.json(googleAudienceStatus(db));
