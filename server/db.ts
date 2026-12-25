@@ -884,6 +884,8 @@ const ORDER_COLUMNS: [string, string][] = [
   ['attr_term', 'TEXT'], // utm_term: the ad set id
   ['attr_content', 'TEXT'], // utm_content: the ad id
   ['coupon_codes', 'TEXT'], // discount codes used on the order, lower case, comma separated
+  ['packed_at', 'TEXT'], // ticked off on the packing list, before shipping
+  ['packed_items', 'TEXT'], // what was in it then, to notice a change afterwards (server/packing.ts)
   ['shipping_total', 'REAL'], // shipping the customer paid (website orders)
 ];
 

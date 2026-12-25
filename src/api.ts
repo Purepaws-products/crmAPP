@@ -1,5 +1,6 @@
 import type { ErrorEntry } from '../shared/error-log.ts';
 import type { GoogleAdInput, GooglePlace, GoogleTest, GoogleTestInput, GoogleTestSuggestions } from '../shared/google-tests.ts';
+import type { PackingList } from '../shared/packing.ts';
 import type { GoogleInsights } from '../shared/google-insights.ts';
 import type { AreaTier, GooglePlan, GooglePlanDraftInput } from '../shared/google-plan.ts';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -658,6 +659,19 @@ export const useOrders = (filter: { channel?: OrderChannel | ''; search?: string
     placeholderData: keepPreviousData,
     refetchInterval: 60_000, // ages, timers and store updates stay fresh
   });
+
+export const usePacking = () => useQuery({ queryKey: ['orders', 'packing'], queryFn: () => request<PackingList>('/orders/packing'), refetchInterval: 60_000 });
+export function useSetPacked() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { ids: number[]; packed: boolean }) => request<PackingList>('/orders/packed', { method: 'POST', body: JSON.stringify(v) }),
+    onSuccess: (list) => {
+      qc.setQueryData(['orders', 'packing'], list);
+      qc.invalidateQueries({ queryKey: ['orders', 'one'] });
+    },
+    onError: () => qc.invalidateQueries({ queryKey: ['orders', 'packing'] }),
+  });
+}
 
 export const useOrderList = (q: { scope: OrderScope; search: string; stage: OrderStage | ''; page: number }) =>
   useQuery({

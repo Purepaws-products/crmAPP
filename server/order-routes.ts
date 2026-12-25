@@ -23,6 +23,7 @@ import {
   whatsappEnabled,
 } from './orders.ts';
 import { orderLabels } from './labels.ts';
+import { packingList, setPacked } from './packing.ts';
 import { runOrderJob, wooWriteState } from './order-sync.ts';
 import { runShippingSync, shippingStatus, type ShippingProvider } from './shipping-sync.ts';
 import { orderEmailsOn, setOrderEmails } from './order-email.ts';
@@ -130,6 +131,14 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   r.post('/labels', (req, res) => {
     const { ids } = parse(z.object({ ids: z.array(z.number().int().positive()).min(1).max(200) }), req.body);
     res.json(orderLabels(db, ids));
+  });
+
+  r.get('/packing', (_req, res) => {
+    res.json(packingList(db));
+  });
+  r.post('/packed', (req, res) => {
+    const { ids, packed } = parse(z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), packed: z.boolean() }), req.body);
+    res.json(setPacked(db, ids, packed));
   });
 
   r.get('/sales', (_req, res) => {

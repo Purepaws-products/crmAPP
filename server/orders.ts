@@ -107,6 +107,8 @@ export interface OrderRow {
   delivered_at: string | null;
   delivered_by: string | null;
   cancelled_at: string | null;
+  packed_at: string | null;
+  packed_items: string | null;
 }
 
 export const getOrderRow = (db: Db, id: number) =>
@@ -616,7 +618,7 @@ export function moveOrder(db: Db, id: number, target: 'new' | 'shipped' | 'deliv
       const lines = o.history_only ? 0 : returnOrderStock(db, o);
       db.prepare(
         `UPDATE orders SET stage = 'new', shipped_at = NULL, delivered_at = NULL, delivered_by = NULL, courier = NULL, courier_name = NULL,
-           awb = NULL, tracking_url = NULL, stock_status = NULL, exception = NULL, auto_deliver_off = 0, updated_at = ? WHERE id = ?`,
+           awb = NULL, tracking_url = NULL, stock_status = NULL, exception = NULL, auto_deliver_off = 0, packed_at = NULL, packed_items = NULL, updated_at = ? WHERE id = ?`,
       ).run(iso(), id);
       logEvent(db, id, 'moved_back', lines ? 'Back to New. Stock taken at shipping was returned to its lots.' : 'Back to New.', source);
       queueWoo(db, o, 'processing');

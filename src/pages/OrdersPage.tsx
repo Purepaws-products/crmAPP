@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, KanbanSquare, List, Mail, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, KanbanSquare, List, Mail, Package, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
 import {
   AUTO_DELIVER_HOURS,
   BOARD_STAGES,
@@ -41,6 +41,7 @@ import {
 import { fmtCurrency, fmtDate, fmtNumber, fmtQty, fmtRelative } from '../format.ts';
 import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, TrackingFields, ZohoBadge, courierText, trackingValues } from '../components/OrderParts.tsx';
 import { LabelButton } from '../components/LabelButton.tsx';
+import { PackingListView } from './PackingList.tsx';
 import { useOpenLead } from '../components/LeadDrawer.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -75,7 +76,8 @@ const isScope = (v: string | null): v is OrderScope => !!v && (ORDER_SCOPES as r
 export function OrdersPage() {
   const [params, setParams] = useSearchParams();
   const scope: OrderScope = isScope(params.get('scope')) ? (params.get('scope') as OrderScope) : 'all';
-  const view = params.get('view') === 'list' ? 'list' : 'board';
+  const asked = params.get('view');
+  const view = asked === 'list' || asked === 'packing' ? asked : 'board';
   const setParam = (key: string, value: string | null) =>
     setParams((p) => {
       const next = new URLSearchParams(p);
@@ -214,11 +216,16 @@ export function OrdersPage() {
           <button aria-pressed={view === 'list'} onClick={() => setParam('view', 'list')}>
             <List aria-hidden size={14} /> All orders
           </button>
+          <button aria-pressed={view === 'packing'} onClick={() => setParam('view', 'packing')}>
+            <Package aria-hidden size={14} /> Packing list
+          </button>
         </div>
       </div>
 
       {view === 'list' ? (
         <OrderList scope={scope} onOpen={openOrder} />
+      ) : view === 'packing' ? (
+        <PackingListView scope={scope} onOpen={openOrder} />
       ) : (
         <>
           <div className="toolbar">
@@ -483,6 +490,8 @@ const EVENT_LABELS: Record<string, string> = {
   cancelled: 'Cancelled',
   store_status: 'Store status changed',
   moved_back: 'Moved back',
+  packed: 'Packed',
+  unpacked: 'Taken off the packed list',
   payment_received: 'Invoice paid',
   payment_reopened: 'Invoice unpaid again',
   source_updated: 'Updated from Zoho Books',
