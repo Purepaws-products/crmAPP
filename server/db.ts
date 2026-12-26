@@ -710,6 +710,45 @@ CREATE TABLE IF NOT EXISTS google_test_ads (
 CREATE INDEX IF NOT EXISTS idx_google_test_ads_test ON google_test_ads(test_id);
 
 -- The error log (server/error-log.ts): problems for the owner to read and fix.
+-- WhatsApp chat orders: the website pay link made for each (server/chat-order.ts).
+CREATE TABLE IF NOT EXISTS chat_pay_links (
+  order_id    INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  phone       TEXT NOT NULL,
+  shipping    REAL NOT NULL DEFAULT 0,
+  status      TEXT NOT NULL,              -- pending | sent | failed | closed
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  url         TEXT,
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  sent_at     TEXT,
+  reminded_at TEXT
+);
+-- Questions the chat bot couldn't answer, to turn into FAQs.
+CREATE TABLE IF NOT EXISTS bot_unanswered (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel    TEXT NOT NULL,
+  user_key   TEXT NOT NULL,
+  text       TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  done_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bot_unanswered_open ON bot_unanswered(done_at, created_at);
+
+CREATE TABLE IF NOT EXISTS b2b_shops (
+  party_id     INTEGER PRIMARY KEY,          -- acc_parties.id
+  credit_limit REAL,                         -- rupees; NULL = no limit
+  prices       TEXT,                         -- JSON: SKU -> rupees per pack
+  reminders    INTEGER NOT NULL DEFAULT 1,
+  updated_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS b2b_reminders (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id  INTEGER NOT NULL,
+  sent_at TEXT NOT NULL,
+  manual  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_b2b_reminders_doc ON b2b_reminders(doc_id);
+
 CREATE TABLE IF NOT EXISTS error_log (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   at          TEXT NOT NULL,

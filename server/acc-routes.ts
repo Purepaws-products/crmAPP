@@ -7,6 +7,7 @@ import { sortPayee, statementView } from './acc-statement-view.ts';
 import { autoCategorize, ensureBuiltinRules, ignoreLines, listRules, postLines, saveRule, setCategory, unpostLine } from './acc-rules.ts';
 import { balanceSheet, cashFlow, profitAndLoss } from './acc-reports.ts';
 import { autoMatch, matchLine, reconSummary, suggestMatches, unmatchLine } from './acc-recon.ts';
+import { checkCreditLimit } from './b2b.ts';
 import { addPayment, ageing, createDoc, getDoc, listDocs, listParties, saveParty, voidDoc, voidPayment } from './acc-docs.ts';
 import { autopost, autopostFrom, setAutopostFrom } from './acc-autopost.ts';
 import { addAttachment, attachmentFile, createExpense, listAttachments, listExpenses, MAX_RECEIPT_BYTES, voidExpense } from './acc-expenses.ts';
@@ -268,7 +269,11 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
     res.json(listDocs(db, { ...q, open: q.open === '1' }));
   });
   r.get('/docs/:id', (req, res) => res.json(getDoc(db, parseId(req))));
-  r.post('/docs', (req, res) => res.status(201).json(createDoc(db, parse(docInput, req.body), ACTOR)));
+  r.post('/docs', (req, res) => {
+    const input = parse(docInput, req.body);
+    if (input.kind === 'invoice') checkCreditLimit(db, input.party_id, input.lines.reduce((a, l) => a + Math.round(l.qty * l.rate), 0));
+    res.status(201).json(createDoc(db, input, ACTOR));
+  });
   r.post('/docs/:id/void', (req, res) => res.json(voidDoc(db, parseId(req), ACTOR, parse(z.object({ reason: nul(200) }), req.body ?? {}).reason ?? undefined)));
   r.post('/docs/:id/payments', (req, res) => {
     const b = parse(z.object({ date: day, amount: paise.positive(), tds: paise.optional(), tds_section: nul(10), account_id: z.number().int().positive(), reference: nul(80) }), req.body);

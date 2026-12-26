@@ -21,6 +21,12 @@ import { PERSON_QUESTION } from './wa-assistant.ts';
 import { botContent, botOn, hoursText, closeText, teamOpen } from './bot-settings.ts';
 import type { BotButton, BotChannel, BotMessage, BotTryResult } from '../shared/bot.ts';
 import type { Courier } from '../shared/orders.ts';
+import { matchFaq } from './faq-match.ts';
+import {
+  addressText, cartText, chatOrderReady, lastAddress, MAX_QTY, orderableProducts, parseAddress, placeChatOrder, priceCart,
+  type ChatAddress, type ChatLine,
+} from './chat-order.ts';
+import { pushToStoreSoon } from './wa-woo.ts';
 
 const iso = (d = new Date()) => d.toISOString();
 const DAY = 86_400_000;
@@ -93,6 +99,7 @@ const B = {
   problem: { id: 'problem', title: 'Problem with order', description: 'Damaged, wrong, late, payment or changes' },
   bulk: { id: 'bulk', title: 'Bulk & gifting', description: 'Corporate, wholesale and gift orders' },
   more: { id: 'more', title: 'Something else', description: 'Leave a message for our team' },
+  order: { id: 'order', title: 'Order here', description: 'Pick products and pay in this chat' },
   message: { id: 'message', title: 'Leave a message' },
   call: { id: 'call', title: 'Call our team' },
 } satisfies Record<string, BotButton>;
@@ -131,7 +138,9 @@ const MENU_WORDS = /^\s*(menu|main\s*menu|options?|start|help|hi+|hello+|hey+|ha
 const THANKS = /^\s*(thanks?( you)?|thank u|thx|tq|ok(ay)?|k|great|cool|nice|super|done|got it|👍|🙏|❤️|😊)[\s!.]*$/i;
 const STOP_WORDS = /^\s*(stop|start|unsubscribe|stop promotions)\s*$/i;
 const ORDER_NO = /(?:order\s*(?:no\.?|number|#|id)?\s*[:#-]?\s*|#\s*)([A-Z]{0,4}-?\d{3,})|^\s*#?([A-Z]{0,4}-?\d{4,7})\s*$/i;
-const DELIVERY_COST = /\b(deliver(y|ies)?|shipping|ship|courier)\b.*\b(charge|charges|cost|fee|free|rate|price|how\s+(much|many|long)|days|time)\b|\b(charge|charges|cost|fee|free|how\s+much)\b.*\b(deliver(y)?|shipping)\b|\b(pin\s*code|pincode|cod|cash\s+on\s+delivery|deliver\s+to|ship\s+to|do\s+you\s+deliver)\b/i;
+const DELIVERY_COST = /\b(deliver(y|ies)?|shipping|ship|courier)\b.*\b(charge|charges|cost|fee|free|rate|price|how\s+(much|many|long)|days|time)\b|\b(charge|charges|cost|fee|free|how\s+much)\b.*\b(deliver(y)?|shipping)\b|\b(pin\s*code|pincode|deliver\s+to|ship\s+to|do\s+you\s+deliver)\b/i;
+const REORDER = /\b(re-?order|same\s+(again|order|as\s+(last|before))|repeat\s+(my\s+)?order|order\s+again)\b/i;
+const ORDER_WORDS = /\b(buy|order\s+(some|online|now|here)|want\s+to\s+(order|buy)|place\s+(an?\s+)?order|how\s+(to|can\s+i|do\s+i)\s+(order|buy)|i\s+want\s+\d+)\b/i;
 const SHOP = /\b(price|prices|cost|rate|rates|menu|buy|purchase|catalog(ue)?|products?|flavou?rs?|varieties|available|stock|website|link|order\s+(some|online|now)|how\s+(to|can\s+i|do\s+i)\s+order|want\s+to\s+order|place\s+(an\s+)?order)\b/i;
 const BULK = /\b(bulk|wholesale|corporate|gift(s|ing)?|hamper|distributor|dealer|reseller|resell|franchise|b2b|event|wedding)\b/i;
 const DAMAGED = /\b(damag\w*|broken|torn|leak\w*|spoil\w*|smell\w*|fung\w*|mou?ld\w*|expired|bad|rotten|insects?)\b/i;
@@ -255,9 +264,12 @@ interface Turn {
 
 const say = (t: Turn, m: BotMessage) => t.out.push(m);
 
+/** Ordering in the chat: WhatsApp only, when switched on and the website is ready for it. */
+const canOrder = (t: Turn) => t.ctx.channel === 'whatsapp' && !t.ctx.catalog && chatOrderReady(t.db);
+
 function mainMenuButtons(t: Turn): BotButton[] {
   const c = botContent(t.db);
-  return [B.shop, B.track, B.delivery, ...(c.faqs.length ? [B.faq] : []), B.problem, B.bulk, B.more];
+  return [...(canOrder(t) ? [B.order] : []), B.shop, B.track, B.delivery, ...(c.faqs.length ? [B.faq] : []), B.problem, B.bulk, B.more];
 }
 
 function mainMenu(t: Turn, text = 'How can we help? Pick an option below 👇') {
@@ -281,6 +293,7 @@ function showShop(t: Turn) {
     say(t, { text: 'Anything else?', buttons: [B.delivery, B.faq, B.menu].filter((b) => b !== B.faq || botContent(t.db).faqs.length) });
     return;
   }
+  if (canOrder(t)) return say(t, { text: `${head}\n\nOrder right here in the chat and pay online, or tap below.`, buttons: [B.order, B.delivery, B.menu] });
   const url = shopUrl(t.db, t.ctx.channel);
   say(t, url ? { text: `${head}\n\nOrder on our website:`, link: { title: 'Shop now', url }, buttons: [B.delivery, B.menu] } : { text: head, buttons: [B.delivery, B.menu] });
 }
@@ -377,16 +390,191 @@ function call(t: Turn) {
   say(t, { text: `You can call or WhatsApp our team on ${c.contact_phone}. We're available until ${closeText(t.db)} today.`, buttons: [B.menu] });
 }
 
+// ---------- ordering in the chat ----------
+
+const cartOf = (t: Turn): ChatLine[] => (Array.isArray(t.s.data.cart) ? t.s.data.cart : []);
+const CO_MENU = { id: 'menu', title: 'Main menu' };
+
+function startOrder(t: Turn, page = 0, lead = '') {
+  const products = orderableProducts(t.db);
+  if (!products.length) return showShop(t);
+  t.s.state = 'co';
+  t.s.data = { ...t.s.data, cart: cartOf(t) };
+  const cart = cartOf(t);
+  const again = !cart.length && page === 0 && lastOrderLines(t).length > 0;
+  const per = cart.length || again ? 7 : 8;
+  const rows = products.slice(page * per, page * per + per).map((p) => ({
+    id: `co:p:${p.sku}`,
+    title: p.name,
+    description: `${rupees(p.price)}${p.grams ? ` · ${p.grams} g` : ''}`,
+  }));
+  const more = products.length > (page + 1) * per ? [{ id: `co:pg:${page + 1}`, title: 'More products' }] : page ? [{ id: 'co:pg:0', title: 'First products' }] : [];
+  const view = cart.length
+    ? [{ id: 'co:cart', title: `View cart (${cart.reduce((n, l) => n + l.qty, 0)})` }]
+    : again
+      ? [{ id: 'co:again', title: 'Same as last time', description: 'Your last order again' }]
+      : [];
+  say(t, { text: `${lead}Which one would you like? Tap to pick.`.trim(), buttons: [...rows, ...more, ...view, CO_MENU] });
+}
+
+/** Their last order's products that can still be ordered here. */
+function lastOrderLines(t: Turn): ChatLine[] {
+  if (!t.ctx.phone) return [];
+  const o = t.db
+    .prepare("SELECT id FROM orders WHERE phone = ? AND stage != 'cancelled' AND history_only = 0 AND payment_status NOT IN ('refunded') ORDER BY placed_at DESC LIMIT 1")
+    .get(t.ctx.phone) as { id: number } | undefined;
+  if (!o) return [];
+  const can = new Set(orderableProducts(t.db).map((p) => p.sku));
+  const lines = t.db.prepare('SELECT sku, SUM(quantity) qty FROM order_items WHERE order_id = ? GROUP BY sku').all(o.id) as { sku: string; qty: number }[];
+  return lines.filter((l) => can.has(l.sku)).map((l) => ({ sku: l.sku, qty: Math.min(MAX_QTY, Math.max(1, Math.round(l.qty))) }));
+}
+
+function orderAgain(t: Turn) {
+  const lines = lastOrderLines(t);
+  if (!lines.length) return startOrder(t, 0, "We couldn't find your last order here, so pick what you'd like. ");
+  t.s.data = { ...t.s.data, cart: lines, addr: null };
+  showCart(t, 'Here is your last order again 👇\n\n');
+}
+
+function showCart(t: Turn, lead = '') {
+  const cart = cartOf(t);
+  if (!cart.length) return startOrder(t, 0, 'Your cart is empty. ');
+  t.s.state = 'co';
+  say(t, {
+    text: `${lead}Your cart:\n${cartText(t.db, cart)}`,
+    buttons: [{ id: 'co:add', title: 'Add more' }, { id: 'co:checkout', title: 'Checkout' }, { id: 'co:clear', title: 'Clear cart' }],
+  });
+}
+
+function addToCart(t: Turn, qty: number) {
+  const sku = t.s.data.pick as string | undefined;
+  const p = orderableProducts(t.db).find((x) => x.sku === sku);
+  if (!p) return startOrder(t);
+  const cart = cartOf(t);
+  const have = cart.find((l) => l.sku === sku);
+  if (have) have.qty = Math.min(MAX_QTY, have.qty + qty);
+  else cart.push({ sku: p.sku, qty: Math.min(MAX_QTY, qty) });
+  t.s.data = { ...t.s.data, cart, pick: null };
+  showCart(t, `Added ${qty} × ${p.name} ✅\n\n`);
+}
+
+function typedQty(t: Turn, text: string) {
+  const m = /^\s*(\d{1,3})\s*(packs?|nos?|pcs?|pieces?|numbers?)?\s*$/i.exec(text);
+  const n = m ? Number(m[1]) : NaN;
+  if (n >= 1 && n <= MAX_QTY) return addToCart(t, n);
+  say(t, { text: `Please send how many packs, as a number from 1 to ${MAX_QTY}. For more, tap Bulk & gifting in the menu.`, buttons: [{ id: 'co:q:1', title: '1' }, { id: 'co:q:2', title: '2' }, { id: 'co:q:3', title: '3' }] });
+}
+
+function askAddress(t: Turn) {
+  t.s.state = 'co_addr';
+  t.s.data = { ...t.s.data, tries: 0 };
+  say(t, {
+    text: 'Please send your delivery address in one message:\n\nName\nHouse / flat, street, area\nCity, 6-digit PIN code\n\nWe use the PIN code to work out the delivery charge.',
+    buttons: [CO_MENU],
+  });
+}
+
+function typedAddress(t: Turn, text: string) {
+  const a = parseAddress(text, t.ctx.name);
+  if (a) return showTotal(t, a);
+  const tries = (t.s.data.tries ?? 0) + 1;
+  t.s.data = { ...t.s.data, tries };
+  if (tries >= 3) {
+    t.s.state = 'co';
+    return say(t, { text: "Sorry, we couldn't read that address. Leave a message with it and our team will place the order for you.", buttons: [B.message, { id: 'co:cart', title: 'Back to cart' }, CO_MENU] });
+  }
+  say(t, { text: "We need the full address with the 6-digit PIN code (and your name on the first line). Please send it again.", buttons: [CO_MENU] });
+}
+
+function showTotal(t: Turn, a: ChatAddress) {
+  const cart = cartOf(t);
+  if (!cart.length) return startOrder(t, 0, 'Your cart is empty. ');
+  const c = priceCart(t.db, cart, a.state);
+  t.s.state = 'co';
+  t.s.data = { ...t.s.data, addr: a, tries: 0 };
+  if (c.shipping == null)
+    return say(t, { text: "Sorry, we can't take an order to that address in the chat. Leave a message and our team will help.", buttons: [B.message, { id: 'co:addr:new', title: 'Other address' }, CO_MENU] });
+  say(t, {
+    text: `Please check your order:\n\n${cartText(t.db, cart, a.state)}\n\nDeliver to:\n${addressText(a)}\n\nPay online by UPI or card after you confirm.`,
+    buttons: [{ id: 'co:confirm', title: 'Confirm order' }, { id: 'co:addr:new', title: 'Change address' }, { id: 'co:cart', title: 'Change items' }],
+  });
+}
+
+function confirmOrder(t: Turn) {
+  const cart = cartOf(t);
+  const a = t.s.data.addr as ChatAddress | undefined;
+  if (!cart.length) return startOrder(t, 0, 'Your cart is empty. ');
+  if (!a) return askAddress(t);
+  if (t.ctx.sessionChannel === 'try' || !t.ctx.phone) {
+    t.s.state = null;
+    t.s.data = {};
+    return say(t, { text: 'Test only: in a real chat the order is made now and the customer gets the "Pay now" link in a few seconds.', buttons: [CO_MENU] });
+  }
+  try {
+    const o = placeChatOrder(t.db, t.ctx.phone, cart, a, t.now);
+    t.s.state = null;
+    t.s.data = {};
+    pushToStoreSoon();
+    say(t, { text: `Thank you! 🎉 Order ${o.number} is placed: ${rupees(o.total)}.\n\nYour payment link comes here in a few seconds. We pack it as soon as the payment is in.`, buttons: [CO_MENU] });
+  } catch (err) {
+    console.error('WhatsApp chat order:', err instanceof Error ? err.message : err);
+    say(t, { text: "Sorry, we couldn't place that order just now. Leave a message and our team will place it for you.", buttons: [B.message, CO_MENU] });
+  }
+}
+
+function orderTap(t: Turn, id: string) {
+  if (!canOrder(t)) return showShop(t);
+  if (id === 'order' || id === 'co:add') return startOrder(t);
+  if (id.startsWith('co:pg:')) return startOrder(t, Number(id.slice(6)) || 0);
+  if (id.startsWith('co:p:')) {
+    const p = orderableProducts(t.db).find((x) => x.sku === id.slice(5));
+    if (!p) return startOrder(t);
+    t.s.state = 'co_qty';
+    t.s.data = { ...t.s.data, cart: cartOf(t), pick: p.sku };
+    return say(t, {
+      text: `${p.name}: ${rupees(p.price)} a pack.\n\nHow many packs? Tap below or type a number (up to ${MAX_QTY}).`,
+      buttons: [{ id: 'co:q:1', title: '1' }, { id: 'co:q:2', title: '2' }, { id: 'co:q:3', title: '3' }],
+    });
+  }
+  if (id.startsWith('co:q:')) return addToCart(t, Number(id.slice(5)) || 1);
+  if (id === 'co:cart') return showCart(t);
+  if (id === 'co:again') return orderAgain(t);
+  if (id === 'co:clear') {
+    t.s.data = { ...t.s.data, cart: [], addr: null };
+    return startOrder(t, 0, 'Cart cleared. ');
+  }
+  if (id === 'co:checkout') {
+    if (!cartOf(t).length) return startOrder(t, 0, 'Your cart is empty. ');
+    const last = lastAddress(t.db, t.ctx.phone);
+    if (!last) return askAddress(t);
+    t.s.state = 'co';
+    t.s.data = { ...t.s.data, last };
+    return say(t, {
+      text: `Deliver to your last address?\n\n${addressText(last)}`,
+      buttons: [{ id: 'co:addr:last', title: 'Yes, deliver here' }, { id: 'co:addr:new', title: 'New address' }, { id: 'co:cart', title: 'Back to cart' }],
+    });
+  }
+  if (id === 'co:addr:last') return t.s.data.last ? showTotal(t, t.s.data.last) : askAddress(t);
+  if (id === 'co:addr:new') return askAddress(t);
+  if (id === 'co:confirm') return confirmOrder(t);
+  startOrder(t);
+}
+
 function tapped(t: Turn, id: string) {
   const c = botContent(t.db);
   if (id === 'menu') return mainMenu(t);
   if (id === 'shop') return showShop(t);
   if (id === 'track') return startTracking(t);
   if (id === 'delivery') return say(t, { text: `${deliveryText(t.db)}\n\n${c.delivery_note}`.trim(), buttons: [B.shop, B.track, B.menu] });
-  if (id === 'faq') {
+  if (id === 'faq' || id.startsWith('faqp:')) {
     t.s.state = null;
-    return say(t, { text: 'What would you like to know?', buttons: [...c.faqs.map((f) => ({ id: `faq:${f.id}`, title: f.question })), B.menu] });
+    const page = id === 'faq' ? 0 : Number(id.slice(5)) || 0;
+    const per = 8;
+    const shown = c.faqs.slice(page * per, page * per + per).map((f) => ({ id: `faq:${f.id}`, title: f.question }));
+    const more = c.faqs.length > (page + 1) * per ? [{ id: `faqp:${page + 1}`, title: 'More questions' }] : page ? [{ id: 'faq', title: 'First questions' }] : [];
+    return say(t, { text: 'What would you like to know? You can also just type your question.', buttons: [...shown, ...more, B.menu] });
   }
+  if (id === 'order' || id.startsWith('co:')) return orderTap(t, id);
   if (id.startsWith('faq:')) {
     const f = c.faqs.find((x) => `faq:${x.id}` === id);
     return f ? say(t, { text: f.answer, buttons: [B.faq, B.menu] }) : mainMenu(t);
@@ -437,13 +625,9 @@ function typed(t: Turn, text: string): boolean {
   if (BULK.test(text)) return (openCase(t, 'bulk'), true);
   if (DELIVERY_COST.test(text)) return (tapped(t, 'delivery'), true);
   if (TRACKING_QUESTION.test(text)) return (startTracking(t), true);
-  const lower = text.toLowerCase();
-  const faq = c.faqs.find((f) =>
-    f.keywords
-      .split(',')
-      .map((k) => k.trim().toLowerCase())
-      .some((k) => k && new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower)),
-  );
+  if (canOrder(t) && REORDER.test(text)) return (orderAgain(t), true);
+  if (canOrder(t) && ORDER_WORDS.test(text) && !matchFaq(text, c.faqs.filter((f) => !/order/i.test(f.question)))) return (startOrder(t), true);
+  const faq = matchFaq(text, c.faqs);
   if (faq) {
     say(t, { text: faq.answer, buttons: [B.faq, B.menu] });
     return true;
@@ -513,6 +697,12 @@ export function botReply(db: Db, ctx: BotContext, input: BotInput, now = new Dat
     if (MENU_WORDS.test(text) && /menu|option|start/i.test(text)) mainMenu(t);
     return result();
   }
+  if ((s.state === 'co_qty' || s.state === 'co_addr') && text) {
+    if (MENU_WORDS.test(text) && /menu|option|start/i.test(text)) mainMenu(t);
+    else if (s.state === 'co_qty') typedQty(t, text);
+    else typedAddress(t, text);
+    return result();
+  }
   if (ctx.teamActive) return result(); // typed messages are left to the team
 
   if (input.media && !text) {
@@ -530,6 +720,8 @@ export function botReply(db: Db, ctx: BotContext, input: BotInput, now = new Dat
     saveSession(db, ctx, s, now, lastIn);
     return { messages: t.out, handoff: null, to_claude: true, silent: t.out.length === 0 };
   }
+  if (text && ctx.sessionChannel !== 'try')
+    db.prepare('INSERT INTO bot_unanswered (channel, user_key, text, created_at) VALUES (?, ?, ?, ?)').run(ctx.channel, ctx.user, text.slice(0, 500), iso(now));
   s.misses++;
   if (s.misses >= 2) {
     s.state = null;

@@ -23,6 +23,8 @@ import { googleAdsConfigFromEnv, httpGoogleMutate, httpGooglePost, scheduleGoogl
 import { refreshGoogleAudiences } from './google-audiences.ts';
 import { httpMetaPost, metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-ads.ts';
 import { scheduleAdsReport } from './ads-report.ts';
+import { scheduleSummary } from './owner-summary.ts';
+import { currentBalances } from './ad-balance.ts';
 import { refreshAudiences } from './meta-audiences.ts';
 import { runAutopilot } from './ad-tests.ts';
 import { syncAudience } from './audience.ts';
@@ -137,6 +139,9 @@ if (metaAds.cfg && auth.password) {
 }
 // The Monday ads report and overspend alerts, once someone is on the list (Ads page).
 if (auth.password) scheduleAdsReport(db, { sender: email ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
+// The morning summary to the same people, and B2B invoice reminders, once switched on.
+if (auth.password)
+  scheduleSummary(db, { sender: email ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null, balances: () => currentBalances(db) });
 // Content studio: scheduled posts go out to Instagram, Facebook and WhatsApp when their time comes.
 if (auth.password) {
   const social = socialConfigFromEnv();

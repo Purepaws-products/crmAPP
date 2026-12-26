@@ -23,6 +23,7 @@ import { Modal } from '../components/Modal.tsx';
 import { BankTab, ReconTab, RulesTab } from './AccountsBank.tsx';
 import { ReportsTab } from './AccountsReports.tsx';
 import { DocsTab } from './AccountsDocs.tsx';
+import { ShopsTab } from '../components/BusinessCards.tsx';
 import { AssetsTab } from './AccountsAssets.tsx';
 import { TaxTab } from './AccountsTax.tsx';
 import { StatementsTab } from './AccountsStatements.tsx';
@@ -43,6 +44,7 @@ const TABS = [
   ['insights', 'Insights'],
   ['reports', 'Reports'],
   ['docs', 'Sales & bills'],
+  ['shops', 'Shops (B2B)'],
   ['tax', 'GST & TDS'],
   ['assets', 'Assets & budgets'],
   ['tb', 'Trial balance'],
@@ -91,6 +93,7 @@ export function AccountsPage() {
       {tab === 'insights' && <InsightsTab />}
       {tab === 'reports' && <ReportsTab />}
       {tab === 'docs' && <DocsTab />}
+      {tab === 'shops' && <ShopsTab />}
       {tab === 'tax' && <TaxTab />}
       {tab === 'assets' && <AssetsTab />}
       {tab === 'tb' && <TrialBalanceTab />}

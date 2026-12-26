@@ -26,7 +26,7 @@ export function saveBotContent(db: Db, c: Partial<BotContent>) {
   next.faqs = next.faqs
     .map((f): BotFaq => ({ id: f.id || Math.random().toString(36).slice(2, 8), question: f.question.trim(), answer: f.answer.trim(), keywords: f.keywords.trim() }))
     .filter((f) => f.question && f.answer && !ids.has(f.id) && ids.add(f.id));
-  if (next.faqs.length > 9) throw new HttpError(400, 'Up to 9 questions fit in the menu.');
+  if (next.faqs.length > 24) throw new HttpError(400, 'Up to 24 questions: the menu shows them 8 at a time.');
   if (next.faqs.some((f) => f.question.length > 20)) throw new HttpError(400, 'Keep each question to 20 characters, so it fits on a button.');
   setSetting(db, 'bot_content', JSON.stringify(next));
   return next;

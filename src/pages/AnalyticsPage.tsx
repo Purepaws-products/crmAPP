@@ -18,6 +18,7 @@ import { OrderText } from '../components/OrderText.tsx';
 import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { ACTIVITY_ICONS, ACTIVITY_LABELS, useOpenLead } from '../components/LeadDrawer.tsx';
 import { Quarterly } from './AnalyticsQuarter.tsx';
+import { ProfitView } from '../components/BusinessCards.tsx';
 
 export const ACCENT = '#b9121b'; // brand red: offline sales, or the latest month in a single series
 export const INK = '#3f3f3f'; // online sales
@@ -34,6 +35,7 @@ export function AnalyticsPage() {
   const scope: OrderScope = isScope(params.get('scope')) ? (params.get('scope') as OrderScope) : 'all';
   const months = sales.data?.months;
   const byQuarter = params.get('view') === 'quarter';
+  const byProfit = params.get('view') === 'profit';
   const setView = (quarter: boolean) =>
     setParams((p) => {
       const next = new URLSearchParams(p);
@@ -50,14 +52,17 @@ export function AnalyticsPage() {
       <div className="page-header">
         <div>
           <h1>Analytics</h1>
-          {!byQuarter && months && <p className="muted">{fmtMonth(months[0].month, true)} to {fmtMonth(months[11].month, true)}</p>}
+          {byProfit && <p className="muted">What each paid order made after its costs and ads</p>}
+          {!byQuarter && !byProfit && months && <p className="muted">{fmtMonth(months[0].month, true)} to {fmtMonth(months[11].month, true)}</p>}
           {byQuarter && <p className="muted">Calendar quarters: Q1 is January to March</p>}
         </div>
         <div className="seg" role="group" aria-label="Period">
-          <button aria-pressed={!byQuarter} onClick={() => setView(false)}>Last 12 months</button>
+          <button aria-pressed={!byQuarter && !byProfit} onClick={() => setView(false)}>Last 12 months</button>
           <button aria-pressed={byQuarter} onClick={() => setView(true)}>Quarterly</button>
+          <button aria-pressed={byProfit} onClick={() => setParams((p) => { const next = new URLSearchParams(p); next.set('view', 'profit'); next.delete('q'); return next; })}>Profit per order</button>
         </div>
       </div>
+      {byProfit ? <ProfitView /> : <>
       <div className="scope-bar">
         <nav className="scope-tabs" aria-label="Which sales">
           {ORDER_SCOPES.map((s) => (
@@ -97,6 +102,7 @@ export function AnalyticsPage() {
           {data && <Dashboard data={data} />}
         </>
       )}
+      </>}
     </>
   );
 }

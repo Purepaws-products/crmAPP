@@ -4,6 +4,7 @@ import { PackagePlus, Plus, Search, Smartphone } from 'lucide-react';
 import { ITEM_CATEGORY_LABELS, ITEM_STAGES, ITEM_STAGE_HINTS, ITEM_STAGE_LABELS, STOCK_REASON_LABELS, type AddReason, type ItemStage, type ItemSummary, type StockEntry, type StockRow } from '../../shared/erp.ts';
 import { useInventoryAlerts, useItems, useReviewStockEntry, useStockOverview } from '../api.ts';
 import { fmtCurrency, fmtNumber, fmtPrice, fmtQty, fmtRelative } from '../format.ts';
+import { MaterialsCard } from '../components/BusinessCards.tsx';
 import { AlertList, BackupsCard, costPerPurchaseUnit, ExpiryText, ItemFlags, ItemFormModal, StockBadge } from '../components/ErpParts.tsx';
 
 export function InventoryPage() {
@@ -58,6 +59,8 @@ export function InventoryPage() {
       </div>
 
       {!!alerts?.length && <AlertList alerts={alerts} />}
+
+      <MaterialsCard />
 
       <div className="toolbar">
         <div className="seg stage-tabs" role="tablist" aria-label="Stage">

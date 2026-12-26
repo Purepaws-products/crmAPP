@@ -95,6 +95,20 @@ export const WA_TEMPLATES: WaTemplateSpec[] = [
     sample: ['1 Dec – 7 Dec', '₹3,500', '9', '₹389', '₹40', 'Kochikaar video (₹35/order)', 'Founder story (₹900 spent)', 'Pause "Founder story": ₹900 spent with no orders.'],
   },
   {
+    name: 'kj_morning_summary',
+    category: 'utility',
+    purpose: 'Morning summary (to the owner)',
+    body: 'Good morning! Your Kochin Jerky summary.\n\nYesterday: {{1}}\nTo pack: {{2}}\nShipped without an AWB: {{3}}\nAd money: {{4}}\nRaw materials: {{5}}\nNeeds a look: {{6}}\n\nSent by your Kochin Jerky CRM.',
+    sample: ['3 orders, ₹1,450', '4 orders, 9 packs (5 Flaming Hot, 4 Original)', 'none', 'Meta ₹1,200 left, about 6 days: add funds', 'Pouches (4 days left)', '1 error in the Error log'],
+  },
+  {
+    name: 'kj_invoice_reminder',
+    category: 'utility',
+    purpose: 'Unpaid invoice reminder (to shops)',
+    body: 'Hi {{1}}, a reminder from Kochin Jerky Company: invoice {{2}} for {{3}} was due on {{4}}. Please arrange the payment, or reply here if it is already paid. Thank you!',
+    sample: ['Fresh Mart', 'KJ-2026-014', '₹4,800', '15 Dec 2026'],
+  },
+  {
     name: 'kj_ads_alert',
     category: 'utility',
     purpose: 'Ad overspend alert (to the owner)',
@@ -136,7 +150,7 @@ export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; descripti
   },
   reorder_reminder: {
     label: 'Reorder reminders',
-    description: 'Once per order, to customers who agreed to offers and haven’t ordered since',
+    description: 'When a customer usually runs out: from the gap between their own past orders (or the days set here for someone with one order). Once per order, only to customers who agreed to offers. Replying “reorder” in the chat puts their last order in the cart',
     templates: ['kj_reorder_reminder'],
   },
   tracking_reply: {
@@ -161,6 +175,9 @@ export const WA_EVENT_LABELS: Record<string, string> = {
   payment_reminder: 'Payment reminder',
   lead_followup: 'Lead follow-up',
   reorder_reminder: 'Reorder reminder',
+  owner_summary: 'Morning summary',
+  invoice_reminder: 'Invoice reminder',
+  chat_order: 'Chat order',
   broadcast: 'Offer',
   reply: 'Reply',
   opt_out_reply: 'Opt-out confirmation',

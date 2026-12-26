@@ -37,7 +37,7 @@ export const DEFAULT_BOT_CONTENT: BotContent = {
       id: 'shelf',
       question: 'How long it keeps',
       answer: 'Unopened packs keep for up to 6 months. Check the best-before date on the pack. Once opened, reseal it and finish within a few days.',
-      keywords: 'shelf life, expiry, expire, best before, how long, keep, fresh',
+      keywords: 'shelf life, expiry, expire, best before, how long, how many days, fresh',
     },
     {
       id: 'storage',
@@ -54,8 +54,26 @@ export const DEFAULT_BOT_CONTENT: BotContent = {
     {
       id: 'pay',
       question: 'How to pay',
-      answer: 'Pay online on our website when you place the order.',
-      keywords: 'pay, payment, upi, card, gpay, cod, cash on delivery',
+      answer: 'Pay online by UPI or card when you place the order, on our website or with the "Pay now" link in this chat.',
+      keywords: 'pay, payment, upi, card, gpay, phonepe, paytm, how to pay',
+    },
+    {
+      id: 'cod',
+      question: 'Cash on delivery?',
+      answer: "Sorry, we don't offer cash on delivery. All orders are paid online by UPI or card before we ship.",
+      keywords: 'cod, cash on delivery, cash, pay on delivery, pay later',
+    },
+    {
+      id: 'howorder',
+      question: 'How to order',
+      answer: 'Tap Order here in the menu to order in this chat, or order on our website. You pay online and we ship across India.',
+      keywords: 'how to order, place order, order online, buy',
+    },
+    {
+      id: 'ship',
+      question: 'When will it ship?',
+      answer: "We ship paid orders from Kochi and send the tracking link here as soon as it's booked. Tap Track my order any time to see where it is.",
+      keywords: 'when ship, dispatch, when will i get, how many days, delivery time',
     },
   ],
   claude_fallback: false,

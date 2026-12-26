@@ -80,6 +80,10 @@ import type {
   WaStatus,
 } from '../shared/whatsapp.ts';
 import type { SocialChannel, SocialChat, SocialSettings, SocialStatus, SocialThread, SocialTry } from '../shared/social.ts';
+import type { OwnerSummaryStatus } from '../shared/owner-summary.ts';
+import type { ProfitReport } from '../shared/profit.ts';
+import type { MaterialForecast, MaterialSettings } from '../shared/material-forecast.ts';
+import type { B2bShop, B2bShopInput } from '../shared/b2b.ts';
 import type { BotChannel, BotContent, BotStatus, BotTryResult } from '../shared/bot.ts';
 
 export class ApiError extends Error {
@@ -1296,6 +1300,28 @@ export function useBotSave() {
     onSuccess: (s) => qc.setQueryData(['bot'], s),
   });
 }
+export const useChatOrder = () => useQuery({ queryKey: ['bot', 'chat-order'], queryFn: () => request<{ on: boolean; problem: string | null }>('/bot/chat-order') });
+export function useChatOrderSave() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => request<{ on: boolean; problem: string | null }>('/bot/chat-order', { method: 'PUT', body: JSON.stringify({ on }) }),
+    onSuccess: (s) => qc.setQueryData(['bot', 'chat-order'], s),
+  });
+}
+export interface BotUnanswered {
+  id: number;
+  channel: BotChannel;
+  text: string;
+  created_at: string;
+}
+export const useBotUnanswered = () => useQuery({ queryKey: ['bot', 'unanswered'], queryFn: () => request<BotUnanswered[]>('/bot/unanswered') });
+export function useBotUnansweredDone() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: number[]) => request<{ ok: true }>('/bot/unanswered/done', { method: 'POST', body: JSON.stringify({ ids }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['bot', 'unanswered'] }),
+  });
+}
 export const useBotTry = () =>
   useMutation({
     mutationFn: (b: { key: string; channel: BotChannel; text?: string | null; payload?: string | null; phone?: string | null; reset?: boolean }) =>
@@ -1339,5 +1365,60 @@ export function useSetGoogleBalance() {
   return useMutation({
     mutationFn: (amount: number) => request<{ ok: true }>('/marketing/balances/google', { method: 'POST', body: JSON.stringify({ amount }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['ad-balances'] }),
+  });
+}
+
+// ---------- business: morning summary, profit, raw materials, B2B shops ----------
+
+export const useOwnerSummary = () => useQuery({ queryKey: ['business', 'summary'], queryFn: () => request<OwnerSummaryStatus>('/business/summary') });
+export function useOwnerSummaryOn() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => request<OwnerSummaryStatus>('/business/summary', { method: 'PUT', body: JSON.stringify({ on }) }),
+    onSuccess: (s) => qc.setQueryData(['business', 'summary'], s),
+  });
+}
+export const useSendSummary = () => useMutation({ mutationFn: () => request<{ ok: true; to: number }>('/business/summary/send', { method: 'POST' }) });
+export const useProfit = (from: string, to: string) =>
+  useQuery({ queryKey: ['business', 'profit', from, to], queryFn: () => request<ProfitReport>(`/business/profit?from=${from}&to=${to}`) });
+export const useMaterials = () => useQuery({ queryKey: ['business', 'materials'], queryFn: () => request<MaterialForecast>('/business/materials') });
+export function useMaterialSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (s: MaterialSettings) => request<MaterialForecast>('/business/materials/settings', { method: 'PUT', body: JSON.stringify(s) }),
+    onSuccess: (f) => qc.setQueryData(['business', 'materials'], f),
+  });
+}
+export const useShops = () => useQuery({ queryKey: ['business', 'shops'], queryFn: () => request<{ shops: B2bShop[]; reminders_on: boolean; template_ok: boolean }>('/business/shops') });
+export function useShopReminders() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => request<{ ok: true }>('/business/shops/reminders', { method: 'PUT', body: JSON.stringify({ on }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['business', 'shops'] }),
+  });
+}
+export function useSaveShop() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...b }: { id: number } & B2bShopInput) => request<B2bShop>(`/business/shops/${id}`, { method: 'PUT', body: JSON.stringify(b) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['business', 'shops'] }),
+  });
+}
+export const useShopPriceList = () => useMutation({ mutationFn: (id: number) => request<{ text: string }>(`/business/shops/${id}/price-list`) });
+export function useShopInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...b }: { id: number; date: string; qty: Record<string, number> }) => request<{ number: string }>(`/business/shops/${id}/invoice`, { method: 'POST', body: JSON.stringify(b) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['business', 'shops'] });
+      qc.invalidateQueries({ queryKey: ['accounts'] });
+    },
+  });
+}
+export function useRemindInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (docId: number) => request<{ ok: true }>(`/business/invoices/${docId}/remind`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['business', 'shops'] }),
   });
 }

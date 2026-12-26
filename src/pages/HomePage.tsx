@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { useHomeStats } from '../api.ts';
+import { MorningSummaryCard } from '../components/BusinessCards.tsx';
 import { NAV } from '../nav.ts';
 
 /** Phone home screen: what needs attention today, then every section as a big tap target. */
@@ -41,6 +42,8 @@ export function HomePage() {
           </Link>
         ))}
       </div>
+
+      <MorningSummaryCard />
 
       {NAV.reduce<{ group: string; items: typeof NAV }[]>((acc, n) => {
         const g = n.group ?? acc[acc.length - 1]?.group ?? 'Sales';

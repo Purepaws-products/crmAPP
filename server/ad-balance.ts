@@ -117,3 +117,15 @@ export async function googleBalance(db: Db, connected: boolean, search: GoogleSe
   const left = Math.round((t.amount - spent) * 100) / 100;
   return { ...base, left, source: 'google_entered', entered: { amount: t.amount, at: t.at, spent_since: spent }, checked_at: t.at, days_left: daysLeft(left, rate) };
 }
+
+/** Both accounts' balances, from the server's own Meta and Google settings (for the morning summary). */
+export async function currentBalances(db: Db, opts: { env?: NodeJS.ProcessEnv; metaGet?: MetaGet; googleSearch?: GoogleSearch } = {}, now = new Date()) {
+  const { metaAdsConfigFromEnv, httpMetaGet } = await import('./meta-ads.ts');
+  const { googleAdsConfigFromEnv, httpGoogleSearch } = await import('./google-ads.ts');
+  const m = metaAdsConfigFromEnv(opts.env).cfg;
+  const g = googleAdsConfigFromEnv(opts.env).cfg;
+  return [
+    await metaBalance(db, m, m ? (opts.metaGet ?? httpMetaGet(m)) : null, now),
+    await googleBalance(db, !!g, g ? (opts.googleSearch ?? httpGoogleSearch(g)) : null, now),
+  ];
+}

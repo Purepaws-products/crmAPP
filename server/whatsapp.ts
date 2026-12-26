@@ -426,6 +426,16 @@ export function queueLeadFollowup(db: Db, lead: { id: number; first_name: string
   });
 }
 
+/** Days until a customer usually orders again: the middle gap between their orders (ms times, oldest first). */
+export function reorderGap(times: number[], fallback: number) {
+  // Orders a day or two apart are one purchase split up, not a habit.
+  const gaps = times.slice(1).map((t, i) => (t - times[i]) / (24 * HOUR)).filter((g) => g >= 3);
+  if (!gaps.length) return fallback;
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const mid = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+  return Math.min(120, Math.max(10, Math.round(mid)));
+}
+
 /** Payment reminders and reorder reminders that have come due. Safe to run often. */
 export function scanReminders(db: Db, now = new Date()) {
   const s = waSettings(db);
@@ -456,21 +466,29 @@ export function scanReminders(db: Db, now = new Date()) {
       });
   }
   if (automationOn(db, 'reorder_reminder')) {
-    // Each opted-in customer's latest real order, if it is between reorder_days and a week past that.
-    const rows = db
+    // Each opted-in customer's latest real order, once they are due to run out: the usual gap
+    // between their own orders (the middle one, kept between 10 and 120 days), or reorder_days for
+    // someone with one order. Sent within a week of that day, once per order.
+    const people = db
       .prepare(
-        `SELECT o.id, o.customer_name, o.phone, o.placed_at FROM wa_contacts c
-         JOIN orders o ON o.id = (
-           SELECT o2.id FROM orders o2 WHERE o2.phone = c.phone AND o2.stage != 'cancelled'
-             AND o2.payment_status NOT IN ('refunded', 'pending', 'unpaid') ORDER BY o2.placed_at DESC LIMIT 1)
+        `SELECT c.phone, GROUP_CONCAT(o.placed_at, '|') dates FROM wa_contacts c
+         JOIN orders o ON o.phone = c.phone AND o.stage != 'cancelled' AND o.payment_status NOT IN ('refunded', 'pending', 'unpaid') AND o.placed_at >= ?
          WHERE c.opt_in_at IS NOT NULL AND c.opted_out_at IS NULL AND c.marketing_opted_out_at IS NULL
-           AND o.placed_at <= ? AND o.placed_at > ?`,
+         GROUP BY c.phone`,
       )
-      .all(iso(new Date(now.getTime() - s.reorder_days * 24 * HOUR)), iso(new Date(now.getTime() - (s.reorder_days + 7) * 24 * HOUR))) as {
-      id: number;
-      customer_name: string;
-      phone: string;
-    }[];
+      .all(iso(new Date(now.getTime() - 400 * 24 * HOUR))) as { phone: string; dates: string }[];
+    const latest = db.prepare(
+      "SELECT id, customer_name, phone FROM orders WHERE phone = ? AND stage != 'cancelled' AND payment_status NOT IN ('refunded', 'pending', 'unpaid') ORDER BY placed_at DESC LIMIT 1",
+    );
+    const rows: { id: number; customer_name: string; phone: string }[] = [];
+    for (const p of people) {
+      const days = p.dates.split('|').map((d) => Date.parse(d)).sort((a, b) => a - b);
+      const gap = reorderGap(days, s.reorder_days);
+      const since = (now.getTime() - days[days.length - 1]) / (24 * HOUR);
+      if (since < gap || since >= gap + 7) continue;
+      const o = latest.get(p.phone) as { id: number; customer_name: string; phone: string } | undefined;
+      if (o) rows.push(o);
+    }
     for (const o of rows)
       enqueue(db, {
         event: 'reorder_reminder',

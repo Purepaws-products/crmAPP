@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, RotateCcw, Send, Trash2 } from 'lucide-react';
-import { useBot, useBotSave, useBotTry } from '../api.ts';
+import { useBot, useBotSave, useBotTry, useBotUnanswered, useBotUnansweredDone, useChatOrder, useChatOrderSave } from '../api.ts';
 import { useToast } from './Toast.tsx';
 import { BOT_CHANNELS, type BotChannel, type BotContent, type BotFaq, type BotMessage } from '../../shared/bot.ts';
 
@@ -73,7 +73,7 @@ export function ChatMenuCard({ channel }: { channel: BotChannel }) {
 
         <div className="bot-faqs">
           <div className="wa-auto-label">Product questions</div>
-          <div className="subtle">Each is a button (20 characters at most). Typed messages containing a keyword get the answer too.</div>
+          <div className="subtle">Each is a button (20 characters at most), shown 8 at a time. Typed questions get the closest answer, even with spelling slips or other words for the same thing; keywords help it pick.</div>
           {draft.faqs.map((f, i) => (
             <div key={f.id} className="bot-faq">
               <input className="input" maxLength={20} placeholder="Question (button)" value={f.question} onChange={(e) => setFaq(i, { question: e.target.value })} />
@@ -84,12 +84,16 @@ export function ChatMenuCard({ channel }: { channel: BotChannel }) {
               </button>
             </div>
           ))}
-          {draft.faqs.length < 9 && (
+          {draft.faqs.length < 24 && (
             <button className="btn btn-sm" onClick={() => set({ faqs: [...draft.faqs, { id: Math.random().toString(36).slice(2, 8), question: '', answer: '', keywords: '' }] })}>
               <Plus size={16} aria-hidden /> Add a question
             </button>
           )}
         </div>
+
+        <Unanswered onAdd={(q) => set({ faqs: [...draft.faqs, { id: Math.random().toString(36).slice(2, 8), question: '', answer: '', keywords: q.toLowerCase().slice(0, 80) }] })} full={draft.faqs.length >= 24} />
+
+        {channel === 'whatsapp' && <ChatOrderSwitch />}
 
         <label className="bot-check subtle">
           <input type="checkbox" checked={draft.claude_fallback} onChange={(e) => set({ claude_fallback: e.target.checked })} />
@@ -114,6 +118,60 @@ export function ChatMenuCard({ channel }: { channel: BotChannel }) {
         <TryMenu initial={channel} />
       </div>
     </section>
+  );
+}
+
+/** Ordering in the WhatsApp chat: products from a list, the address, the total, then a "Pay now" link. */
+function ChatOrderSwitch() {
+  const { data } = useChatOrder();
+  const save = useChatOrderSave();
+  const toast = useToast();
+  if (!data) return null;
+  return (
+    <div className="bot-faqs">
+      <div className="wa-auto-label">Order in the chat</div>
+      <label className="bot-check subtle">
+        <input type="checkbox" checked={data.on} disabled={save.isPending} onChange={(e) => save.mutate(e.target.checked, { onError: (err) => toast(err.message) })} />
+        Add “Order here” to the WhatsApp menu: customers pick products and quantities, send their address (the last one is offered), see the total with
+        delivery, and get the website’s “Pay now” link (UPI or card). The order shows in Orders, waiting for payment, and moves on when it is paid. No cash
+        on delivery.
+      </label>
+      {data.on && data.problem && <div className="subtle">Not showing yet: {data.problem}</div>}
+      {data.on && !data.problem && <div className="subtle">Showing in the WhatsApp menu now.</div>}
+    </div>
+  );
+}
+
+/** Questions the bot couldn't answer, newest first, to turn into product questions. */
+function Unanswered({ onAdd, full }: { onAdd: (q: string) => void; full: boolean }) {
+  const { data } = useBotUnanswered();
+  const done = useBotUnansweredDone();
+  if (!data?.length) return null;
+  return (
+    <div className="bot-faqs">
+      <div className="wa-auto-label">Questions the menu couldn’t answer ({data.length})</div>
+      <div className="subtle">Make one a product question (its words go in as keywords; write the button and the answer, then Save), or clear it.</div>
+      {data.slice(0, 15).map((u) => (
+        <div key={u.id} className="bot-unanswered">
+          <span>
+            “{u.text}” <span className="subtle">· {u.channel} · {new Date(u.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+          </span>
+          {!full && (
+            <button className="btn btn-sm" onClick={() => (onAdd(u.text), done.mutate([u.id]))}>
+              Make a question
+            </button>
+          )}
+          <button className="btn btn-sm" onClick={() => done.mutate([u.id])}>
+            Clear
+          </button>
+        </div>
+      ))}
+      {data.length > 1 && (
+        <button className="btn btn-sm" onClick={() => done.mutate(data.map((u) => u.id))}>
+          Clear all
+        </button>
+      )}
+    </div>
   );
 }
 

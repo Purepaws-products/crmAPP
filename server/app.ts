@@ -145,6 +145,9 @@ const previewSchema = z.object({
 
 // ---------- app ----------
 
+import { businessRouter } from './business-routes.ts';
+import { currentBalances } from './ad-balance.ts';
+
 export interface AppOptions {
   staticDir?: string;
   auth?: AuthConfig;
@@ -455,6 +458,11 @@ export function createApp(db: Db, opts: AppOptions = {}) {
       graph: opts.contentGraph !== undefined ? opts.contentGraph : social.token && !syncBlocked ? httpGraph(social.base, social.token) : null,
       publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     },
+  }));
+  api.use('/business', businessRouter(db, {
+    sender: opts.adsReportSender ?? null,
+    crmUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
+    balances: () => currentBalances(db, { env: opts.metaEnv, metaGet: opts.metaGet, googleSearch: opts.googleSearch }),
   }));
   api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, googleSearch: opts.googleSearch, googleMutate: opts.googleMutate, googlePost: opts.googlePost, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
