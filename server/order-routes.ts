@@ -33,6 +33,7 @@ import type { ShippingStatus } from '../shared/shipping.ts';
 import { stockAlerts } from './stock.ts';
 import { computeQuarter, computeSales, listAllOrders } from './sales.ts';
 import type { WooConfig } from './woocommerce.ts';
+import { applyAwbs, markManualDispatch, matchAwbs } from './manual-dispatch.ts';
 import { httpZohoSource, requireZoho, runZohoSync, zohoStatus, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { AUTO_DELIVER_HOURS, COURIERS, OFFLINE_CHANNELS, ORDER_CHANNELS, ORDER_SCOPES, ORDER_STAGES, PAYMENT_STATUSES, type HomeStats, type OrderSettings } from '../shared/orders.ts';
 
@@ -131,6 +132,27 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   r.post('/labels', (req, res) => {
     const { ids } = parse(z.object({ ids: z.array(z.number().int().positive()).min(1).max(200) }), req.body);
     res.json(orderLabels(db, ids));
+  });
+
+  // Orders handed to a courier counter by hand: shipped now, AWB later from the receipt.
+  r.post('/manual-dispatch', (req, res) => {
+    const { ids } = parse(z.object({ ids: z.array(z.number().int().positive()).min(1).max(200) }), req.body);
+    const out = markManualDispatch(db, ids);
+    if (out.shipped.length) void runOrderJob(db, opts.woo);
+    res.json(out);
+  });
+  // Text read from photos of courier receipts or booking lists: sure matches are saved at once.
+  r.post('/awbs/match', (req, res) => {
+    const { texts } = parse(z.object({ texts: z.array(z.string().max(20000)).min(1).max(40) }), req.body);
+    const out = matchAwbs(db, texts);
+    if (out.saved.length) void runOrderJob(db, opts.woo);
+    res.json(out);
+  });
+  r.post('/awbs/apply', (req, res) => {
+    const { picks } = parse(z.object({ picks: z.array(z.object({ order_id: z.number().int().positive(), awb: z.string().trim().min(6).max(30), courier: z.string().max(60).nullable() })).min(1).max(200) }), req.body);
+    const out = applyAwbs(db, picks);
+    void runOrderJob(db, opts.woo);
+    res.json(out);
   });
 
   r.get('/packing', (_req, res) => {

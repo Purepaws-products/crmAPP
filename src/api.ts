@@ -44,7 +44,10 @@ import type {
   StockRow,
   Supplier,
 } from '../shared/erp.ts';
+import type { AdBalance } from '../shared/ad-balance.ts';
 import type {
+  AwbMatchResult,
+  ManualDispatchResult,
   HomeStats,
   OfflineOrderInput,
   OrderBoard,
@@ -659,6 +662,30 @@ export const useOrders = (filter: { channel?: OrderChannel | ''; search?: string
     placeholderData: keepPreviousData,
     refetchInterval: 60_000, // ages, timers and store updates stay fresh
   });
+
+/** Ships orders handed to a courier counter by hand: no AWB yet. */
+export function useManualDispatch() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (ids: number[]) => request<ManualDispatchResult>('/orders/manual-dispatch', { method: 'POST', body: JSON.stringify({ ids }) }),
+    onSettled: invalidate,
+  });
+}
+/** Text read from courier receipts or booking lists: sure matches are saved by the server. */
+export function useMatchAwbs() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (texts: string[]) => request<AwbMatchResult>('/orders/awbs/match', { method: 'POST', body: JSON.stringify({ texts }) }),
+    onSettled: invalidate,
+  });
+}
+export function useApplyAwbs() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (picks: { order_id: number; awb: string; courier: string | null }[]) => request<{ saved: string[] }>('/orders/awbs/apply', { method: 'POST', body: JSON.stringify({ picks }) }),
+    onSettled: invalidate,
+  });
+}
 
 export const usePacking = () => useQuery({ queryKey: ['orders', 'packing'], queryFn: () => request<PackingList>('/orders/packing'), refetchInterval: 60_000 });
 export function useSetPacked() {
@@ -1292,5 +1319,25 @@ export function useClearResolvedErrors() {
   return useMutation({
     mutationFn: () => request<{ ok: true }>('/errors/resolved', { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['errors'] }),
+  });
+}
+
+// ---------- ad account balances ----------
+
+/** Money left in the Meta and Google ad accounts. */
+export const useAdBalances = () =>
+  useQuery({ queryKey: ['ad-balances'], queryFn: () => request<AdBalance[]>('/marketing/balances'), refetchInterval: 15 * 60_000, staleTime: 5 * 60_000 });
+export function useRefreshAdBalances() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<AdBalance[]>('/marketing/balances?refresh=1'),
+    onSuccess: (b) => qc.setQueryData(['ad-balances'], b),
+  });
+}
+export function useSetGoogleBalance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (amount: number) => request<{ ok: true }>('/marketing/balances/google', { method: 'POST', body: JSON.stringify({ amount }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['ad-balances'] }),
   });
 }

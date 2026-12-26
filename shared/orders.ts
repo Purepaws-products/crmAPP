@@ -97,6 +97,8 @@ export interface OrderCard {
   tracking_url: string | null;
   /** A photo of the courier slip was added. */
   has_slip: boolean;
+  /** Handed to a courier counter by hand: the AWB comes later from the receipt. */
+  manual_dispatch: boolean;
   /** The courier's latest status text, from Shiprocket, Nimbuspost or a courier webhook. */
   carrier_status: string | null;
   carrier_status_at: string | null;
@@ -117,6 +119,38 @@ export interface OrderCard {
   external_ref: string | null;
   /** Moved back from Delivered: no automatic delivery for this order. */
   auto_deliver_off: boolean;
+}
+
+export interface ManualDispatchResult {
+  shipped: string[];
+  skipped: { number: string; reason: string }[];
+}
+
+/** An order an AWB from a receipt may belong to. */
+export interface AwbOption {
+  order_id: number;
+  number: string;
+  customer_name: string;
+  city: string | null;
+  score: number;
+  /** What matched: pincode, phone, name, order number, city. */
+  why: string[];
+}
+
+export interface AwbMatch extends AwbOption {
+  awb: string;
+  courier: string | null;
+}
+
+export interface AwbMatchResult {
+  /** Matched for sure and saved: the customers have been told. */
+  saved: AwbMatch[];
+  /** Not sure: pick the order by hand. */
+  check: { awb: string; courier: string | null; text: string; options: AwbOption[] }[];
+  /** AWBs already on an order. */
+  already: string[];
+  /** Shipped orders still without an AWB, to pick from. */
+  waiting: AwbOption[];
 }
 
 export interface OrderEvent {

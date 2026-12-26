@@ -25,6 +25,7 @@ import { NAV } from './nav.ts';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { ToastProvider } from './components/Toast.tsx';
 import { useAuth, useErrorCount, useLogout, useMeta } from './api.ts';
+import { useFundsLow } from './components/AdBalances.tsx';
 import { setCurrency } from './format.ts';
 
 // Charts are heavy, so the analytics page is loaded on demand.
@@ -80,6 +81,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
   const logout = useLogout();
   const { pathname } = useLocation();
   const errors = useErrorCount();
+  const fundsLow = useFundsLow();
   if (!meta) return <div className="loading">Loading…</div>;
   setCurrency(meta.currency); // before anything renders money
 
@@ -109,6 +111,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
                 <Icon aria-hidden />
                 <span>{label}</span>
                 {to === '/errors' && !!errors.data?.open && <span className="nav-count" aria-label={`${errors.data.open} to fix`}>{errors.data.open}</span>}
+                {to === '/marketing' && fundsLow && <span className="nav-count" title="An ad account is running out of money" aria-label="Add funds">₹</span>}
               </NavLink>,
             ])}
           </nav>

@@ -33,6 +33,7 @@ import { GOOGLE_INCOMES, GOOGLE_LIMITS, GOOGLE_MAX_CPC, type GoogleIncome } from
 import { blockSearches, confirmPurchase, draftFromPlan, googlePlan, setAreaTier } from './google-plan.ts';
 import { AREA_TIERS } from '../shared/google-plan.ts';
 import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleMutate, httpGooglePost, httpGoogleSearch, syncGoogleAds, type GoogleMutate, type GooglePost, type GoogleSearch } from './google-ads.ts';
+import { googleBalance, metaBalance, setGoogleBalance } from './ad-balance.ts';
 import { MetaAdsError, httpMetaGet, httpMetaPost, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet, type MetaPost } from './meta-ads.ts';
 import { REPORT_TEMPLATE, buildWeeklyReport, reportSettings, reportWeek, saveReportSettings, sendReport } from './ads-report.ts';
 import { audienceStatus, createLookalike, sendAudience } from './meta-audiences.ts';
@@ -87,6 +88,22 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
 
   r.get('/status', (_req, res) => {
     res.json(status());
+  });
+
+  // Money left in the ad accounts, to know when to add funds.
+  r.get('/balances', async (req, res) => {
+    const force = req.query.refresh === '1';
+    const m = meta().cfg;
+    const g = google().cfg;
+    res.json([
+      await metaBalance(db, m, m ? (opts.metaGet ?? httpMetaGet(m)) : null, new Date(), force),
+      await googleBalance(db, !!g, g ? (opts.googleSearch ?? httpGoogleSearch(g)) : null, new Date(), force),
+    ]);
+  });
+  r.post('/balances/google', (req, res) => {
+    const { amount } = parse(z.object({ amount: z.number().min(0).max(10_000_000) }), req.body);
+    setGoogleBalance(db, amount);
+    res.json({ ok: true });
   });
 
   r.post('/meta/sync', async (_req, res) => {

@@ -1633,3 +1633,33 @@ label.btn.disabled { opacity: 0.5; pointer-events: none; }
   .pk-print-only { display: block; }
   .pk-print-box { display: block; width: 20px; height: 20px; border: 1.5px solid #555; border-radius: 4px; }
 }
+
+/* AWBs from courier receipts */
+.awb-result { margin-top: 16px; display: grid; gap: 10px; }
+.awb-result h3 { display: flex; align-items: center; gap: 6px; font-size: 15px; margin: 6px 0 0; }
+.awb-result h3 svg { width: 16px; height: 16px; }
+.awb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.awb-list li { display: grid; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line, #eee); overflow-wrap: anywhere; }
+.awb-list select { max-width: 100%; }
+.awb-text { font-size: 12px; }
+
+/* Money in the ad accounts */
+.funds .card-header h2 { display: flex; align-items: center; gap: 8px; }
+.funds .card-header h2 svg { width: 18px; height: 18px; }
+.funds-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.funds-tile { border: 1px solid var(--line, #e8e8e8); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
+.funds-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.funds-name { font-weight: 600; }
+.funds-big { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.funds-big .subtle { font-size: 14px; font-weight: 400; }
+.funds-bar { height: 8px; border-radius: 4px; background: #eee; overflow: hidden; }
+.funds-bar span { display: block; height: 100%; background: #2e7d32; border-radius: 4px; }
+.funds-tile.level-soon .funds-bar span { background: #c77700; }
+.funds-tile.level-low .funds-bar span, .funds-tile.level-empty .funds-bar span { background: var(--red, #B9121B); }
+.funds-tile.level-low, .funds-tile.level-empty { border-color: var(--red, #B9121B); }
+.funds-badge.level-ok { background: #e8f5e9; color: #1b5e20; }
+.funds-badge.level-soon { background: #fff3e0; color: #8a4b00; }
+.funds-badge.level-low, .funds-badge.level-empty { background: var(--red, #B9121B); color: #fff; }
+.funds-badge.level-unknown { background: #f1f1f1; color: #555; }
+.funds-form .input { width: 140px; }
+.funds .btn svg { width: 14px; height: 14px; }

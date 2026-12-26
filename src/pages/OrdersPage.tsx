@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, KanbanSquare, List, Mail, Package, MessageCircle, Pencil, Plus, RefreshCw, Search, Settings2, Truck, User, X } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, Copy, ExternalLink, KanbanSquare, List, Mail, Package, MessageCircle, Pencil, Plus, RefreshCw, ScanText, Search, Settings2, Truck, User, X } from 'lucide-react';
 import {
   AUTO_DELIVER_HOURS,
   BOARD_STAGES,
@@ -39,6 +39,7 @@ import {
   useZohoSync,
 } from '../api.ts';
 import { fmtCurrency, fmtDate, fmtNumber, fmtQty, fmtRelative } from '../format.ts';
+import { AwbReader } from '../components/ManualDispatch.tsx';
 import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, TrackingFields, ZohoBadge, courierText, trackingValues } from '../components/OrderParts.tsx';
 import { LabelButton } from '../components/LabelButton.tsx';
 import { PackingListView } from './PackingList.tsx';
@@ -99,6 +100,7 @@ export function OrdersPage() {
   const toast = useToast();
   const [dragId, setDragId] = useState<number | null>(null);
   const [overStage, setOverStage] = useState<OrderStage | null>(null);
+  const [readingAwbs, setReadingAwbs] = useState(false);
   const move = useMoveOrder();
   const raw = params.get('order');
   const openId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
@@ -154,6 +156,7 @@ export function OrdersPage() {
 
   return (
     <>
+      {readingAwbs && <AwbReader onClose={() => setReadingAwbs(false)} />}
       <div className="page-header">
         <div>
           <h1>Orders</h1>
@@ -280,9 +283,15 @@ export function OrdersPage() {
                         <LabelButton
                           className="btn btn-sm column-labels"
                           ids={items.filter((o) => !awaitingPayment(o)).slice(0, 200).map((o) => o.id)}
+                          askManual={items.filter((o) => !awaitingPayment(o)).slice(0, 200).map((o) => o.id)}
                           text="Labels"
                           title="Download shipping labels for every order here that is ready to ship"
                         />
+                      )}
+                      {stage === 'shipped' && (
+                        <button className="btn btn-sm column-labels" onClick={() => setReadingAwbs(true)} title="Read AWBs from photos of courier receipts or the booking list">
+                          <ScanText aria-hidden /> AWBs from receipts
+                        </button>
                       )}
                     </div>
                     <div className="column-value num">{fmtCurrency(total)}{stage === 'delivered' ? ' · last 30 days' : ''}</div>
@@ -819,7 +828,9 @@ function OrderActions({
   };
 
   if (o.stage === 'cancelled') return <p className="subtle">{`Cancelled ${o.cancelled_at ? fmtRelative(o.cancelled_at) : ''}.`}</p>;
-  const label = <LabelButton ids={[o.id]} text="Shipping label" title="Download a 150 × 100 mm label (PDF)" />;
+  const label = (
+    <LabelButton ids={[o.id]} askManual={o.stage === 'new' && !awaitingPayment(o) ? [o.id] : undefined} text="Shipping label" title="Download a 150 × 100 mm label (PDF)" />
+  );
   if (o.stage === 'delivered')
     return (
       <div className="order-actions">

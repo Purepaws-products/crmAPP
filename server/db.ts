@@ -887,6 +887,7 @@ const ORDER_COLUMNS: [string, string][] = [
   ['packed_at', 'TEXT'], // ticked off on the packing list, before shipping
   ['packed_items', 'TEXT'], // what was in it then, to notice a change afterwards (server/packing.ts)
   ['shipping_total', 'REAL'], // shipping the customer paid (website orders)
+  ['manual_dispatch', 'INTEGER NOT NULL DEFAULT 0'], // handed to a courier counter by hand; the AWB comes from the receipt
 ];
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

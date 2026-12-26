@@ -39,6 +39,8 @@ import {
   useUpdateGoogleAd,
   useUpdateGoogleTest,
   useChangeGoogleBudget,
+  useAdBalances,
+  useSetGoogleBalance,
   uploadGoogleImage,
 } from '../api.ts';
 import { cutFor, preview, tooSmall } from './google-images.ts';
@@ -64,10 +66,20 @@ const spendNow = (t: GoogleTest) => {
 /** The money in the Google Ads account, as the owner typed it last (Google doesn't tell apps a prepaid balance). */
 const BALANCE_KEY = 'google-balance';
 const readBalance = () => Number(localStorage.getItem(BALANCE_KEY)) || 2000;
+/**
+ * The Google balance: what the Money in the ad accounts card knows (typed there or here, less the spend
+ * since), else the last amount typed on this device. Typing here saves it for both once the box is left.
+ */
 function useBalance() {
-  const [balance, setBalance] = useState(readBalance);
-  const set = (n: number) => (setBalance(n), localStorage.setItem(BALANCE_KEY, String(n)));
-  return [balance, set] as const;
+  const known = useAdBalances().data?.find((b) => b.platform === 'google')?.left;
+  const saveIt = useSetGoogleBalance();
+  const [draft, setDraft] = useState<number | null>(null);
+  const balance = draft ?? (known != null ? Math.max(0, Math.round(known)) : readBalance());
+  const set = (n: number) => (setDraft(n), localStorage.setItem(BALANCE_KEY, String(n)));
+  const commit = () => {
+    if (draft != null && draft !== Math.round(known ?? -1)) saveIt.mutate(draft, { onSettled: () => setDraft(null) });
+  };
+  return [balance, set, commit] as const;
 }
 /**
  * A total a day and days that fit the balance: keep the days if the balance allows the least a day,
@@ -679,7 +691,7 @@ function MoneyCard({ t }: { t: GoogleTest }) {
 
 /** The money in the Google account, what the test would spend, and one button to make it fit. */
 function BalanceFit({ total, days, least, canChangeDays, busy, onFit }: { total: number; days: number; least: number; canChangeDays: boolean; busy?: boolean; onFit: (f: { daily: number; days: number }) => void }) {
-  const [balance, setBalance] = useBalance();
+  const [balance, setBalance, commitBalance] = useBalance();
   const spend = total * days;
   const fit = fitBalance(balance, least, days, canChangeDays);
   const over = spend > balance;
@@ -688,7 +700,7 @@ function BalanceFit({ total, days, least, canChangeDays, busy, onFit }: { total:
     <div className="field wide">
       <span>Money in your Google Ads account (₹)</span>
       <div className="btn-row">
-        <input className="input num" type="number" min={0} step={100} value={balance} onChange={(e) => setBalance(Math.max(0, Number(e.target.value)))} aria-label="Money in your Google Ads account" />
+        <input className="input num" type="number" min={0} step={100} value={balance} onChange={(e) => setBalance(Math.max(0, Number(e.target.value)))} onBlur={commitBalance} aria-label="Money in your Google Ads account" />
         {!same && fit.fits && (
           <button type="button" className={`btn btn-sm${over ? ' btn-primary' : ''}`} disabled={busy} onClick={() => onFit(fit)}>
             Fit to {money(balance)}: {money(fit.daily)} a day{fit.days !== days ? ` for ${fit.days} days` : ''}

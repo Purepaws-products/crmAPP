@@ -110,7 +110,11 @@ export function OrderCardView({
         )}
         {o.stock_status === 'short' && <span className="badge stock-out">Shipped short</span>}
         {o.history_only && <span className="badge lost">Imported</span>}
-        {o.stage === 'shipped' && !o.awb && !o.history_only && <span className="badge stock-low" title="The customer gets shipping details once the AWB is added">Needs AWB</span>}
+        {o.stage === 'shipped' && !o.awb && !o.history_only && (
+          <span className="badge stock-low" title={o.manual_dispatch ? 'Handed in by hand: add the AWB with AWBs from receipts in the Shipped column' : 'The customer gets shipping details once the AWB is added'}>
+            {o.manual_dispatch ? 'Manual · needs AWB' : 'Needs AWB'}
+          </span>
+        )}
         <OrderClock o={o} />
       </div>
     </button>

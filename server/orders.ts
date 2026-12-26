@@ -109,6 +109,7 @@ export interface OrderRow {
   cancelled_at: string | null;
   packed_at: string | null;
   packed_items: string | null;
+  manual_dispatch: number;
 }
 
 export const getOrderRow = (db: Db, id: number) =>
@@ -221,6 +222,7 @@ function toCard(db: Db, r: OrderRow): OrderCard {
     awb: r.awb,
     tracking_url: r.tracking_url,
     has_slip: !!r.tracking_photo,
+    manual_dispatch: !!r.manual_dispatch,
     carrier_status: r.carrier_status,
     carrier_status_at: r.carrier_status_at,
     history_only: !!r.history_only,

@@ -10,6 +10,7 @@ import { useToast } from '../components/Toast.tsx';
 import { WhoBuys } from './MarketingAudience.tsx';
 import { GoogleDetails } from './MarketingGoogle.tsx';
 import { GOOGLE_VIEWS, GoogleSmart, type GoogleView } from './GoogleSmart.tsx';
+import { AdBalances } from '../components/AdBalances.tsx';
 import { CustomerLists, GoogleCustomerLists, WeeklyReport } from './MarketingOutreach.tsx';
 import { AdAlerts, AdAnalysis, CampaignCode, DiscountCodes, OrderWorth, VerdictBadge } from './MarketingInsights.tsx';
 
@@ -110,6 +111,7 @@ export function MarketingPage() {
           {(Object.keys(GOOGLE_VIEWS) as GoogleView[]).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{GOOGLE_VIEWS[v]}</button>)}
         </div>
       )}
+      <AdBalances />
       {s && !s.connected && (isMeta ? <ConnectMeta status={s} /> : <ConnectGoogle status={s} />)}
       {s?.connected && s.last_sync_error && (
         <div className="card alert-card">
