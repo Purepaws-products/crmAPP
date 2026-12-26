@@ -24,6 +24,8 @@ import { refreshGoogleAudiences } from './google-audiences.ts';
 import { httpMetaPost, metaAdsConfigFromEnv, scheduleMetaAdsSync } from './meta-ads.ts';
 import { scheduleAdsReport } from './ads-report.ts';
 import { scheduleSummary } from './owner-summary.ts';
+import { scheduleOutreach } from './prospect-routes.ts';
+import { claudeContentCaller } from './content-ai.ts';
 import { currentBalances } from './ad-balance.ts';
 import { refreshAudiences } from './meta-audiences.ts';
 import { runAutopilot } from './ad-tests.ts';
@@ -139,6 +141,8 @@ if (metaAds.cfg && auth.password) {
 }
 // The Monday ads report and overspend alerts, once someone is on the list (Ads page).
 if (auth.password) scheduleAdsReport(db, { sender: email ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
+// Prospecting: outreach emails from the connected Gmail, its replies, and contact emails from shop websites.
+if (auth.password) scheduleOutreach(db, process.env.ANTHROPIC_API_KEY?.trim() ? claudeContentCaller(process.env.ANTHROPIC_API_KEY.trim()) : null);
 // The morning summary to the same people, and B2B invoice reminders, once switched on.
 if (auth.password)
   scheduleSummary(db, { sender: email ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null, balances: () => currentBalances(db) });

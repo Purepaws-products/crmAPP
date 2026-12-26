@@ -51,7 +51,7 @@ import { areaOf, clearResolved, listErrors, logError, openErrorCount, resolveErr
 import { imageServicesFromEnv, type ImageService } from './content-images.ts';
 import { contentDir, mediaHandler } from './content.ts';
 import { httpGraph, socialConfigFromEnv, type Graph } from './content-publish.ts';
-import type { ContentCaller } from './content-ai.ts';
+import { claudeContentCaller, type ContentCaller } from './content-ai.ts';
 import {
   SORT_COLUMNS,
   addActivity,
@@ -146,6 +146,7 @@ const previewSchema = z.object({
 // ---------- app ----------
 
 import { businessRouter } from './business-routes.ts';
+import { outreachRouter } from './prospect-routes.ts';
 import { currentBalances } from './ad-balance.ts';
 
 export interface AppOptions {
@@ -458,6 +459,10 @@ export function createApp(db: Db, opts: AppOptions = {}) {
       graph: opts.contentGraph !== undefined ? opts.contentGraph : social.token && !syncBlocked ? httpGraph(social.base, social.token) : null,
       publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     },
+  }));
+  api.use('/outreach', outreachRouter(db, {
+    env: opts.metaEnv,
+    caller: opts.contentCaller !== undefined ? opts.contentCaller : process.env.ANTHROPIC_API_KEY?.trim() ? claudeContentCaller(process.env.ANTHROPIC_API_KEY.trim()) : null,
   }));
   api.use('/business', businessRouter(db, {
     sender: opts.adsReportSender ?? null,

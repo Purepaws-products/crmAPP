@@ -75,6 +75,7 @@ function eligibleIds(db: Db, wf: Pick<WorkflowRow, 'id' | 'audience' | 'inactive
       `SELECT l.id FROM leads l
        WHERE ${AUDIENCE_SQL[wf.audience] ?? '0'}
          AND l.stage <> 'lost'
+         AND l.id NOT IN (SELECT lead_id FROM prospects WHERE lead_id IS NOT NULL)
          AND l.email_opt_out_at IS NULL
          AND l.email LIKE '%_@_%._%'
          AND julianday(?) - julianday(${LAST_ACTIVE}) >= ?

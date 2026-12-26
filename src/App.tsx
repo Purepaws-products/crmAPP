@@ -4,6 +4,7 @@ import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query';
 import { House, LogOut } from 'lucide-react';
 import { LeadsPage } from './pages/LeadsPage.tsx';
+import { ProspectsPage } from './pages/ProspectsPage.tsx';
 import { PipelinePage } from './pages/PipelinePage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { WorkflowsPage } from './pages/WorkflowsPage.tsx';
@@ -135,6 +136,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
               }
             />
             <Route path="/leads" element={<LeadsPage />} />
+            <Route path="/prospects" element={<ProspectsPage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
             <Route path="/whatsapp" element={<WhatsAppInbox />} />
             <Route path="/whatsapp/settings" element={<WhatsAppPage />} />

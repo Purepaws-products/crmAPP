@@ -734,6 +734,103 @@ CREATE TABLE IF NOT EXISTS bot_unanswered (
 );
 CREATE INDEX IF NOT EXISTS idx_bot_unanswered_open ON bot_unanswered(done_at, created_at);
 
+CREATE TABLE IF NOT EXISTS prospect_searches (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  category   TEXT NOT NULL,
+  query      TEXT NOT NULL,
+  place      TEXT NOT NULL,
+  source     TEXT NOT NULL,             -- google | osm | both
+  found      INTEGER NOT NULL DEFAULT 0,
+  new_count  INTEGER NOT NULL DEFAULT 0,
+  error      TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prospects (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  source           TEXT NOT NULL,       -- google | osm
+  ext_id           TEXT NOT NULL,
+  search_id        INTEGER,
+  name             TEXT NOT NULL,
+  category         TEXT NOT NULL,
+  address          TEXT,
+  city             TEXT,
+  country          TEXT,
+  phone            TEXT,
+  website          TEXT,
+  email            TEXT,
+  email_source     TEXT,                -- listing | website
+  email_checked_at TEXT,
+  rating           REAL,
+  reviews          INTEGER,
+  lat              REAL,
+  lng              REAL,
+  score            INTEGER NOT NULL DEFAULT 0,
+  status           TEXT NOT NULL DEFAULT 'new', -- new | lead | skipped
+  lead_id          INTEGER,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,
+  UNIQUE (source, ext_id)
+);
+CREATE INDEX IF NOT EXISTS idx_prospects_status ON prospects(status, score);
+CREATE TABLE IF NOT EXISTS outreach_campaigns (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL,
+  steps       TEXT NOT NULL,            -- JSON: [{ day, subject, body }]
+  status      TEXT NOT NULL DEFAULT 'active', -- active | paused
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outreach_enrollments (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  campaign_id   INTEGER NOT NULL,
+  lead_id       INTEGER NOT NULL,
+  email         TEXT NOT NULL,
+  step          INTEGER NOT NULL DEFAULT 0, -- the next step to send
+  next_at       TEXT,
+  status        TEXT NOT NULL,          -- active | replied | done | stopped | bounced | unsubscribed
+  thread_id     TEXT,
+  first_subject TEXT,
+  last_msg_id   TEXT,                   -- RFC Message-ID of our last email, for threading
+  checked_at    TEXT,
+  started_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  UNIQUE (campaign_id, lead_id)
+);
+CREATE INDEX IF NOT EXISTS idx_outreach_enr_due ON outreach_enrollments(status, next_at);
+CREATE TABLE IF NOT EXISTS outreach_messages (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  enrollment_id INTEGER,
+  lead_id       INTEGER NOT NULL,
+  direction     TEXT NOT NULL,          -- out | in
+  gmail_id      TEXT UNIQUE,
+  thread_id     TEXT,
+  rfc_id        TEXT,
+  from_addr     TEXT,
+  subject       TEXT,
+  body          TEXT,
+  at            TEXT NOT NULL,
+  kind          TEXT,                   -- replies: interested | prices | samples | meeting | not_now | not_interested | unsubscribe | out_of_office | bounce | other
+  summary       TEXT,
+  draft         TEXT,
+  draft_status  TEXT NOT NULL DEFAULT 'none', -- none | pending | sent | dismissed
+  slots         TEXT                    -- JSON: meeting times offered
+);
+CREATE INDEX IF NOT EXISTS idx_outreach_msg_lead ON outreach_messages(lead_id, at);
+CREATE TABLE IF NOT EXISTS outreach_optouts (
+  email  TEXT PRIMARY KEY,
+  reason TEXT,
+  at     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outreach_meetings (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_id    INTEGER NOT NULL,
+  event_id   TEXT,
+  start_at   TEXT NOT NULL,
+  minutes    INTEGER NOT NULL,
+  link       TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS b2b_shops (
   party_id     INTEGER PRIMARY KEY,          -- acc_parties.id
   credit_limit REAL,                         -- rupees; NULL = no limit

@@ -84,6 +84,7 @@ import type { OwnerSummaryStatus } from '../shared/owner-summary.ts';
 import type { ProfitReport } from '../shared/profit.ts';
 import type { MaterialForecast, MaterialSettings } from '../shared/material-forecast.ts';
 import type { B2bShop, B2bShopInput } from '../shared/b2b.ts';
+import type { BuyerInsights, OutreachCampaign, OutreachReply, OutreachSettings, OutreachStatus, OutreachStep, Prospect, ProspectSearchInput } from '../shared/prospects.ts';
 import type { BotChannel, BotContent, BotStatus, BotTryResult } from '../shared/bot.ts';
 
 export class ApiError extends Error {
@@ -1422,3 +1423,86 @@ export function useRemindInvoice() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['business', 'shops'] }),
   });
 }
+
+// ---------- prospecting: businesses, outreach, replies, buyers ----------
+
+export const useOutreachStatus = () => useQuery({ queryKey: ['outreach', 'status'], queryFn: () => request<OutreachStatus>('/outreach/status') });
+export function useOutreachSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (s: Partial<OutreachSettings>) => request<OutreachStatus>('/outreach/settings', { method: 'PUT', body: JSON.stringify(s) }),
+    onSuccess: (s) => qc.setQueryData(['outreach', 'status'], s),
+  });
+}
+export const useGmailConnect = () => useMutation({ mutationFn: () => request<{ url: string }>('/outreach/gmail/connect') });
+export function useGmailDisconnect() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: () => request<OutreachStatus>('/outreach/gmail/disconnect', { method: 'POST' }), onSuccess: (s) => qc.setQueryData(['outreach', 'status'], s) });
+}
+export function useOutreachRun() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: () => request<{ sent: number; replies: number }>('/outreach/run', { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['outreach'] }) });
+}
+export const useProspects = (f: { status?: string; category?: string; q?: string }) =>
+  useQuery({
+    queryKey: ['outreach', 'prospects', f],
+    queryFn: () => request<{ prospects: Prospect[]; searches: { id: number; category: string; query: string; place: string; found: number; new_count: number; error: string | null; created_at: string }[] }>(
+      `/outreach/prospects?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`,
+    ),
+  });
+export function useProspectSearch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: ProspectSearchInput) => request<{ found: number; new: number; errors: string[] }>('/outreach/prospects/search', { method: 'POST', body: JSON.stringify(b) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['outreach', 'prospects'] }),
+  });
+}
+export function useProspectSkip() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (b: { ids: number[]; skip?: boolean }) => request('/outreach/prospects/skip', { method: 'POST', body: JSON.stringify(b) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['outreach', 'prospects'] }) });
+}
+export function useProspectsToLeads() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { ids: number[]; campaign_id?: number }) => request<{ leads: number; enrolled: { added: number; skipped: string[] } | null }>('/outreach/prospects/to-leads', { method: 'POST', body: JSON.stringify(b) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['outreach'] });
+      qc.invalidateQueries({ queryKey: ['leads'] });
+    },
+  });
+}
+export const useCampaigns = () => useQuery({ queryKey: ['outreach', 'campaigns'], queryFn: () => request<OutreachCampaign[]>('/outreach/campaigns') });
+export function useSaveCampaign() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...b }: { id?: number; name: string; status: 'active' | 'paused'; steps: OutreachStep[] }) =>
+      request<{ id: number }>(id ? `/outreach/campaigns/${id}` : '/outreach/campaigns', { method: id ? 'PUT' : 'POST', body: JSON.stringify(b) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['outreach', 'campaigns'] }),
+  });
+}
+export const useReplies = () => useQuery({ queryKey: ['outreach', 'replies'], queryFn: () => request<OutreachReply[]>('/outreach/replies') });
+export function useSendReply() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: ({ id, text }: { id: number; text: string }) => request(`/outreach/replies/${id}/send`, { method: 'POST', body: JSON.stringify({ text }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['outreach'] }) });
+}
+export function useDismissReply() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (id: number) => request(`/outreach/replies/${id}/dismiss`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['outreach'] }) });
+}
+export function useBookMeeting() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { lead_id: number; start: string }) => request<{ id: string; link: string | null }>('/outreach/meetings', { method: 'POST', body: JSON.stringify(b) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['outreach'] });
+      qc.invalidateQueries({ queryKey: ['leads'] });
+    },
+  });
+}
+export const useMeetings = () => useQuery({ queryKey: ['outreach', 'meetings'], queryFn: () => request<{ id: number; lead_id: number; company: string; start_at: string; link: string | null }[]>('/outreach/meetings') });
+export const useBuyers = () => useQuery({ queryKey: ['outreach', 'buyers'], queryFn: () => request<BuyerInsights>('/outreach/buyers') });
+export const useAnalyseBuyers = () =>
+  useMutation({
+    mutationFn: () =>
+      request<{ headline: string; psychology: { pattern: string; why: string }[]; actions: { action: string; where: string; expected: string }[] }>('/outreach/buyers/analyse', { method: 'POST' }),
+  });
