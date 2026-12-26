@@ -1443,6 +1443,13 @@ export function useOutreachRun() {
   const qc = useQueryClient();
   return useMutation({ mutationFn: () => request<{ sent: number; replies: number }>('/outreach/run', { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['outreach'] }) });
 }
+export function usePlacesCheck() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<{ ok: boolean; error: string | null }>('/outreach/places/check', { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['outreach'] }),
+  });
+}
 export const useProspects = (f: { status?: string; category?: string; q?: string }) =>
   useQuery({
     queryKey: ['outreach', 'prospects', f],

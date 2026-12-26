@@ -7,7 +7,7 @@
 // pages) for a public contact email. Each one gets a fit score; "Add to leads" makes a lead.
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { transaction, type Db } from './db.ts';
+import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { addActivity, createLead } from './repository.ts';
 import { PROSPECT_CATEGORIES, type Prospect, type ProspectCategory, type ProspectSearchInput } from '../shared/prospects.ts';
@@ -53,6 +53,58 @@ export const placesKey = () => process.env.GOOGLE_PLACES_API_KEY?.trim() || null
 
 // ---------- Google Places (New) ----------
 
+/** Google's error, turned into what to change in Google Cloud. */
+export function placesErrorText(status: number, body: any): string {
+  const raw = String(body?.error?.message ?? `HTTP ${status}`);
+  const reasons: string[] = (body?.error?.details ?? []).map((d: any) => String(d?.reason ?? '')).filter(Boolean);
+  const has = (r: string) => reasons.includes(r) || raw.toUpperCase().includes(r);
+  let fix = '';
+  if (has('SERVICE_DISABLED') || /has not been used|is disabled/i.test(raw))
+    fix = 'Turn on "Places API (New)" in the Google Cloud project that owns this key (APIs & Services → Library). The older "Places API" is a different one.';
+  else if (has('API_KEY_INVALID') || /api key not valid/i.test(raw)) fix = 'The key is wrong. Copy it again from Google Cloud → Credentials into GOOGLE_PLACES_API_KEY.';
+  else if (has('API_KEY_HTTP_REFERRER_BLOCKED') || /referer/i.test(raw)) fix = 'The key only allows websites. Edit the key → Application restrictions → None.';
+  else if (has('API_KEY_IP_ADDRESS_BLOCKED') || has('API_KEY_ANDROID_APP_BLOCKED') || has('API_KEY_IOS_APP_BLOCKED') || /client application/i.test(raw))
+    fix = 'The key is locked to certain apps or IP addresses. Edit the key → Application restrictions → None.';
+  else if (has('API_KEY_SERVICE_BLOCKED') || /requests to this api .* are blocked/i.test(raw))
+    fix = 'The key is restricted to other APIs. Edit the key → API restrictions → tick "Places API (New)".';
+  else if (has('BILLING_DISABLED') || /billing/i.test(raw)) fix = 'Billing is off. Link a billing account to the project (Google Cloud → Billing).';
+  else if (status === 429 || has('RATE_LIMIT_EXCEEDED') || /quota/i.test(raw)) fix = 'The daily quota is used up. Try later or raise the quota in Google Cloud.';
+  return `Google Places: ${fix || raw}${fix ? ` (Google said: ${raw.slice(0, 160)})` : ''}`;
+}
+
+/** Keeps the last Google answer so Setup can show it. */
+export function notePlaces(db: Db, error: string | null) {
+  setSetting(db, 'places_check', JSON.stringify({ error, at: new Date().toISOString() }));
+  if (error) console.error(error);
+}
+export function placesCheck(db: Db): { error: string | null; at: string | null } {
+  try {
+    const v = JSON.parse(getSetting(db, 'places_check') || 'null');
+    return { error: v?.error ?? null, at: v?.at ?? null };
+  } catch {
+    return { error: null, at: null };
+  }
+}
+
+/** One tiny search (ids only, the cheapest kind) to see if the key works. */
+export async function checkPlacesKey(db: Db, key: string, f: Fetcher = fetch): Promise<string | null> {
+  let error: string | null = null;
+  try {
+    const res = await f('https://places.googleapis.com/v1/places:searchText', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.id' },
+      body: JSON.stringify({ textQuery: 'supermarket in Kochi', pageSize: 1 }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) error = placesErrorText(res.status, await res.json().catch(() => null));
+  } catch (err) {
+    error = `Google Places: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  notePlaces(db, error);
+  if (!error) console.log('Google Places key works.');
+  return error;
+}
+
 const FIELDS = [
   'places.id',
   'places.displayName',
@@ -79,7 +131,7 @@ export async function googleSearch(key: string, query: string, max: number, f: F
       signal: AbortSignal.timeout(20_000),
     });
     const body = (await res.json().catch(() => null)) as any;
-    if (!res.ok) throw new HttpError(502, `Google Places: ${body?.error?.message ?? `HTTP ${res.status}`}`);
+    if (!res.ok) throw new HttpError(502, placesErrorText(res.status, body));
     for (const p of body?.places ?? []) {
       if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') continue;
       const comp = (type: string) => (p.addressComponents ?? []).find((c: any) => (c.types ?? []).includes(type))?.longText ?? null;
@@ -200,7 +252,15 @@ export async function searchProspects(db: Db, input: ProspectSearchInput, deps: 
   const useGoogle = !!key && input.source !== 'osm';
   const useOsm = input.source !== 'google' && input.category !== 'custom';
   if (!useGoogle && !useOsm) throw new HttpError(400, 'Add GOOGLE_PLACES_API_KEY on the server to search Google, or pick a kind of business for the free map.');
-  if (useGoogle) await googleSearch(key!, `${what} in ${input.place}`, max, f).then((r) => found.push(...r), (e) => errors.push(e instanceof Error ? e.message : String(e)));
+  if (useGoogle)
+    await googleSearch(key!, `${what} in ${input.place}`, max, f).then(
+      (r) => (found.push(...r), notePlaces(db, null)),
+      (e) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        errors.push(msg);
+        notePlaces(db, msg);
+      },
+    );
   if (useOsm) await osmSearch(input.category, input.place, max, f).then((r) => found.push(...r), (e) => errors.push(e instanceof Error ? e.message : String(e)));
   if (!found.length && errors.length) throw new HttpError(502, errors.join(' · '));
 

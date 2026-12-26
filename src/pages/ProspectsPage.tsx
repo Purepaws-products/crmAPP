@@ -13,6 +13,7 @@ import {
   useGmailDisconnect,
   useMeetings,
   useOutreachRun,
+  usePlacesCheck,
   useOutreachSettings,
   useOutreachStatus,
   useProspectSearch,
@@ -514,6 +515,7 @@ function SetupTab() {
   const save = useOutreachSettings();
   const connect = useGmailConnect();
   const disconnect = useGmailDisconnect();
+  const placesCheck = usePlacesCheck();
   const toast = useToast();
   const [params] = useSearchParams();
   const [draft, setDraft] = useState<OutreachSettings | null>(null);
@@ -558,6 +560,17 @@ function SetupTab() {
             {status.places ? 'Connected.' : 'Not set up: searches use the free map only.'} To add it: in the same Google Cloud project turn on <strong>Places API (New)</strong>, create an API
             key restricted to that API, and add it as <code>GOOGLE_PLACES_API_KEY</code> in hPanel. Google gives a free monthly allowance, then charges per search; each search here reads up to 60 places.
           </p>
+          {status.places && status.places_checked_at && !status.places_error && <p>Working (checked {fmtRelative(status.places_checked_at)}).</p>}
+          {status.places_error && <p className="biz-loss">{status.places_error}</p>}
+          {status.places && (
+            <button
+              className="btn btn-sm"
+              disabled={placesCheck.isPending}
+              onClick={() => placesCheck.mutate(undefined, { onSuccess: (r) => toast(r.ok ? 'Google Places key works' : (r.error ?? 'Failed')), onError: (e) => toast(e.message) })}
+            >
+              {placesCheck.isPending ? 'Testing…' : 'Test Google key'}
+            </button>
+          )}
         </div>
       </section>
 

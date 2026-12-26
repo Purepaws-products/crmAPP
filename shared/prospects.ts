@@ -108,6 +108,9 @@ export interface OutreachSettings {
 export interface OutreachStatus {
   gmail: { configured: boolean; connected: boolean; email: string | null; missing: string[]; redirect_uri: string | null; error: string | null };
   places: boolean;
+  /** Last Google Places answer: null until a search or the start-up check has run. */
+  places_error: string | null;
+  places_checked_at: string | null;
   claude: boolean;
   settings: OutreachSettings;
   sent_today: number;

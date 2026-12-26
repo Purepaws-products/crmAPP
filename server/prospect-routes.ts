@@ -3,7 +3,7 @@ import express from 'express';
 import { z } from 'zod';
 import type { Db } from './db.ts';
 import { HttpError, parse, parseId } from './http.ts';
-import { listProspects, placesKey, runEmailFinder, prospectsToLeads, recentSearches, searchProspects, skipProspects, type Fetcher } from './prospects.ts';
+import { checkPlacesKey, listProspects, placesCheck, placesKey, runEmailFinder, prospectsToLeads, recentSearches, searchProspects, skipProspects, type Fetcher } from './prospects.ts';
 import { authUrl, disconnectGmail, finishConnect, gmailAccount, gmailConfigFromEnv, gmailError, httpGmail, type GmailApi } from './gmail.ts';
 import {
   bookMeeting,
@@ -48,7 +48,9 @@ export function outreachRouter(db: Db, deps: OutreachDeps) {
     const acc = gmailAccount(db);
     return {
       gmail: { configured: !!g.cfg, connected: !!acc, email: acc?.email ?? null, missing: g.missing, redirect_uri: g.redirect, error: gmailError(db) },
-      places: !!(env.GOOGLE_PLACES_API_KEY?.trim() ?? placesKey()),
+      places: !!(env.GOOGLE_PLACES_API_KEY?.trim() || placesKey()),
+      places_error: placesCheck(db).error,
+      places_checked_at: placesCheck(db).at,
       claude: !!deps.caller,
       settings: outreachSettings(db),
       sent_today: sentToday(db),
@@ -58,6 +60,13 @@ export function outreachRouter(db: Db, deps: OutreachDeps) {
   };
 
   r.get('/status', (_req, res) => res.json(status()));
+
+  r.post('/places/check', async (_req, res) => {
+    const key = env.GOOGLE_PLACES_API_KEY?.trim() || null;
+    if (!key) throw new HttpError(400, 'GOOGLE_PLACES_API_KEY is not set on the server');
+    const error = await checkPlacesKey(db, key, deps.fetcher);
+    res.json({ ok: !error, error });
+  });
   r.put('/settings', (req, res) => {
     const b = parse(
       z.object({
@@ -188,6 +197,8 @@ export function scheduleOutreach(db: Db, caller: ContentCaller | null) {
     }
   };
   setTimeout(() => void tick(), 3 * 60_000).unref();
+  const key = placesKey();
+  if (key) setTimeout(() => void checkPlacesKey(db, key), 20_000).unref();
   setInterval(() => void tick(), 5 * 60_000).unref();
   setInterval(() => void runEmailFinder(db).catch((err) => console.error('Finding shop emails failed:', err instanceof Error ? err.message : err)), 2 * 60_000).unref();
 }

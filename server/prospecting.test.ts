@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { openDb, type Db } from './db.ts';
 import { ensureCatalogue } from './inventory.ts';
 import { insertOrder } from './orders.ts';
-import { emailsIn, findEmail, prospectsToLeads, runEmailFinder, searchProspects } from './prospects.ts';
+import { checkPlacesKey, emailsIn, findEmail, placesCheck, placesErrorText, prospectsToLeads, runEmailFinder, searchProspects } from './prospects.ts';
 import { bookMeeting, enrollLeads, freshText, listCampaigns, listReplies, readReplies, sendDraft, sendDue } from './outreach.ts';
 import { buyerInsights } from './buyer-insights.ts';
 import type { GmailApi, GmailMessage } from './gmail.ts';
@@ -201,5 +201,28 @@ describe('buyer insights', () => {
     assert.equal(i.median_gap_days, 30);
     assert.equal(i.pairs[0].orders, 20);
     assert.ok(i.findings.some((f) => /about 30 days/.test(f)));
+  });
+});
+
+describe('Google Places errors', () => {
+  const gErr = (status: number, message: string, reason?: string) => ({ error: { code: status, message, details: reason ? [{ reason }] : [] } });
+
+  test('common Google answers become what to change', () => {
+    assert.match(placesErrorText(403, gErr(403, 'Places API (New) has not been used in project 1 before or it is disabled.', 'SERVICE_DISABLED')), /Turn on "Places API \(New\)"/);
+    assert.match(placesErrorText(400, gErr(400, 'API key not valid. Please pass a valid API key.', 'API_KEY_INVALID')), /key is wrong/);
+    assert.match(placesErrorText(403, gErr(403, 'Requests from referer <empty> are blocked.', 'API_KEY_HTTP_REFERRER_BLOCKED')), /Application restrictions → None/);
+    assert.match(placesErrorText(403, gErr(403, 'Requests to this API places.googleapis.com method google.maps.places.v1.Places.SearchText are blocked.', 'API_KEY_SERVICE_BLOCKED')), /API restrictions/);
+    assert.match(placesErrorText(403, gErr(403, 'This API method requires billing to be enabled.', 'BILLING_DISABLED')), /Billing is off/);
+    assert.equal(placesErrorText(500, gErr(500, 'Internal error')), 'Google Places: Internal error');
+  });
+
+  test('the key check and searches remember the last answer', async () => {
+    const db = setup();
+    const err = await checkPlacesKey(db, 'k', async () => json(gErr(403, 'Requests from referer <empty> are blocked.', 'API_KEY_HTTP_REFERRER_BLOCKED'), 403));
+    assert.match(err ?? '', /Application restrictions/);
+    assert.match(placesCheck(db).error ?? '', /Application restrictions/);
+    assert.equal(await checkPlacesKey(db, 'k', async () => json({ places: [{ id: 'x' }] })), null);
+    assert.equal(placesCheck(db).error, null);
+    assert.ok(placesCheck(db).at);
   });
 });
