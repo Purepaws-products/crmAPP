@@ -153,6 +153,33 @@ export interface AwbMatchResult {
   waiting: AwbOption[];
 }
 
+/** One parcel read from a receipt photo by Claude. */
+export interface AwbSlip {
+  awb: string;
+  /** Claude could read every character. */
+  awb_clear: boolean;
+  /** The AWB fits the courier's pattern (and India Post's check digit). */
+  format_ok: boolean;
+  format_note: string | null;
+  courier: string | null;
+  /** The receiver, never the sender. */
+  name: string | null;
+  phone: string | null;
+  pincode: string | null;
+  city: string | null;
+  order_ref: string | null;
+  /** The photo it came from, held on the server for 30 minutes to attach to the order. */
+  photo: string | null;
+}
+
+export interface AwbSlipResult {
+  /** Saved: `told` is null when the customer gets the WhatsApp and email, else why not. */
+  saved: (AwbMatch & { told: string | null })[];
+  check: { slip: AwbSlip; reason: string; options: AwbOption[] }[];
+  already: { awb: string; number: string }[];
+  waiting: AwbOption[];
+}
+
 export interface OrderEvent {
   id: number;
   kind: string;

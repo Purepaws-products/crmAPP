@@ -34,6 +34,8 @@ import { stockAlerts } from './stock.ts';
 import { computeQuarter, computeSales, listAllOrders } from './sales.ts';
 import type { WooConfig } from './woocommerce.ts';
 import { applyAwbs, markManualDispatch, matchAwbs } from './manual-dispatch.ts';
+import { attachInboxPhoto, keepPhoto, matchSlips, readSlipPhoto, requireReader } from './awb-vision.ts';
+import type { ContentCaller } from './content-ai.ts';
 import { httpZohoSource, requireZoho, runZohoSync, zohoStatus, type ZohoConfig, type ZohoSource } from './zoho.ts';
 import { AUTO_DELIVER_HOURS, COURIERS, OFFLINE_CHANNELS, ORDER_CHANNELS, ORDER_SCOPES, ORDER_STAGES, PAYMENT_STATUSES, type HomeStats, type OrderSettings } from '../shared/orders.ts';
 
@@ -87,6 +89,8 @@ export interface OrderRouteOptions {
   publicUrl: string | null;
   /** Where slip photos are stored; null turns photo uploads off. */
   uploadsDir?: string | null;
+  /** Claude, for reading AWBs off receipt photos; null falls back to reading in the browser. */
+  reader?: ContentCaller | null;
   /** Shiprocket / Nimbuspost connections. */
   shipping?: ShippingProvider[];
   /** Whether Resend is set up and allowed to send (so order emails can go out). */
@@ -148,9 +152,40 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
     if (out.saved.length) void runOrderJob(db, opts.woo);
     res.json(out);
   });
+  // One receipt photo at a time, read by Claude: the slips on it (AWB, courier, receiver).
+  r.get('/awbs/reader', (_req, res) => res.json({ ready: !!opts.reader }));
+  r.post('/awbs/photo', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), async (req, res) => {
+    const reader = requireReader(opts.reader);
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!buf.length) throw new HttpError(400, 'Add a JPG or PNG photo');
+    const mime = String(req.headers['content-type'] ?? 'image/jpeg').split(';')[0];
+    const slips = await readSlipPhoto(reader, buf, mime);
+    const photo = slips.length ? keepPhoto(buf) : null;
+    res.json({ slips: slips.map((s) => ({ ...s, photo })) });
+  });
+  const slipSchema = z.object({
+    awb: z.string().trim().min(6).max(30),
+    awb_clear: z.boolean(),
+    format_ok: z.boolean(),
+    format_note: z.string().max(200).nullable(),
+    courier: z.string().max(60).nullable(),
+    name: z.string().max(120).nullable(),
+    phone: z.string().max(20).nullable(),
+    pincode: z.string().max(10).nullable(),
+    city: z.string().max(80).nullable(),
+    order_ref: z.string().max(40).nullable(),
+    photo: z.string().max(40).nullable(),
+  });
+  r.post('/awbs/match-slips', (req, res) => {
+    const { slips } = parse(z.object({ slips: z.array(slipSchema).min(1).max(200) }), req.body);
+    const out = matchSlips(db, slips, { uploadsDir: opts.uploadsDir });
+    if (out.saved.length) void runOrderJob(db, opts.woo);
+    res.json(out);
+  });
   r.post('/awbs/apply', (req, res) => {
-    const { picks } = parse(z.object({ picks: z.array(z.object({ order_id: z.number().int().positive(), awb: z.string().trim().min(6).max(30), courier: z.string().max(60).nullable() })).min(1).max(200) }), req.body);
-    const out = applyAwbs(db, picks);
+    const { picks } = parse(z.object({ picks: z.array(z.object({ order_id: z.number().int().positive(), awb: z.string().trim().min(6).max(30), courier: z.string().max(60).nullable(), photo: z.string().max(40).nullable().optional() })).min(1).max(200) }), req.body);
+    for (const p of picks) if (p.photo) attachInboxPhoto(db, opts.uploadsDir ?? null, p.order_id, p.photo);
+    const out = applyAwbs(db, picks.map((p) => ({ ...p, awb: p.awb.toUpperCase().replace(/[\s-]/g, '') })));
     void runOrderJob(db, opts.woo);
     res.json(out);
   });

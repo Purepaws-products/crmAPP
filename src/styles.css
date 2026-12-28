@@ -1772,3 +1772,11 @@ tr.biz-open > td { background: rgb(23 23 23 / 2%); }
   .aa-step-row { grid-template-columns: minmax(0, 1fr) 72px 40px; }
   .aa-kpis .kpi-value { font-size: 24px; line-height: 28px; }
 }
+.awb-check { grid-template-columns: 72px minmax(0, 1fr); gap: 12px !important; align-items: start; }
+.awb-thumb img { width: 72px; height: 96px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.awb-check-body { display: grid; gap: 6px; min-width: 0; }
+.awb-check-row { display: flex; gap: 8px; align-items: center; }
+.awb-edit { max-width: 200px; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+.awb-failed { margin-top: 10px; color: var(--warn); }
+.awb-failed li { display: flex; gap: 6px; align-items: center; }
+.awb-failed svg { width: 14px; height: 14px; flex-shrink: 0; }

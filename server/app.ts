@@ -433,7 +433,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
 
   api.use(
     '/orders',
-    ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, uploadsDir, shipping, emailReady: !!email && !emailBlocked, zoho: { ...(opts.zoho ?? zohoConfigFromEnv()), blocked: syncBlocked, source: opts.zohoSource } }),
+    ordersRouter(db, { woo: syncBlocked ? null : woo, secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, uploadsDir, shipping,
+      reader: opts.contentCaller !== undefined ? opts.contentCaller : process.env.ANTHROPIC_API_KEY?.trim() ? claudeContentCaller(process.env.ANTHROPIC_API_KEY.trim()) : null, emailReady: !!email && !emailBlocked, zoho: { ...(opts.zoho ?? zohoConfigFromEnv()), blocked: syncBlocked, source: opts.zohoSource } }),
   );
   api.use('/whatsapp', whatsappRouter(db, { secret: auth.secret, publicUrl: process.env.PUBLIC_URL || null, blocked: syncBlocked, transport: opts.waTransport, shopApi: opts.waShopApi, storeProducts: opts.storeProducts,
     wooFetcher: opts.wooFetcher ?? (woo && !syncBlocked ? httpFetcher(woo) : null),

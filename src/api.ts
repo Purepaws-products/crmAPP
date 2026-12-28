@@ -684,10 +684,29 @@ export function useMatchAwbs() {
     onSettled: invalidate,
   });
 }
+export const useAwbReader = () => useQuery({ queryKey: ['orders', 'awb-reader'], queryFn: () => request<{ ready: boolean }>('/orders/awbs/reader'), staleTime: 300_000 });
+/** One receipt photo to the server, where Claude reads the slips on it. */
+export async function readAwbPhoto(photo: Blob): Promise<{ slips: import('../shared/orders.ts').AwbSlip[] }> {
+  const res = await fetch('/api/orders/awbs/photo', { method: 'POST', headers: { 'content-type': photo.type || 'image/jpeg' }, body: photo });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401) window.dispatchEvent(new Event('crm:unauthorized'));
+    throw new ApiError(res.status, body.error ?? res.statusText);
+  }
+  return res.json();
+}
+export function useMatchSlips() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (slips: import('../shared/orders.ts').AwbSlip[]) =>
+      request<import('../shared/orders.ts').AwbSlipResult>('/orders/awbs/match-slips', { method: 'POST', body: JSON.stringify({ slips }) }),
+    onSettled: invalidate,
+  });
+}
 export function useApplyAwbs() {
   const invalidate = useInvalidateOrders();
   return useMutation({
-    mutationFn: (picks: { order_id: number; awb: string; courier: string | null }[]) => request<{ saved: string[] }>('/orders/awbs/apply', { method: 'POST', body: JSON.stringify({ picks }) }),
+    mutationFn: (picks: { order_id: number; awb: string; courier: string | null; photo?: string | null }[]) => request<{ saved: string[] }>('/orders/awbs/apply', { method: 'POST', body: JSON.stringify({ picks }) }),
     onSettled: invalidate,
   });
 }
