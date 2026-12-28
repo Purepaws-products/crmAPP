@@ -32,6 +32,7 @@ import {
 import { GOOGLE_INCOMES, GOOGLE_LIMITS, GOOGLE_MAX_CPC, type GoogleIncome } from '../shared/google-tests.ts';
 import { blockSearches, confirmPurchase, draftFromPlan, googlePlan, setAreaTier } from './google-plan.ts';
 import { AREA_TIERS } from '../shared/google-plan.ts';
+import { adAnalytics } from './ad-analytics.ts';
 import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleMutate, httpGooglePost, httpGoogleSearch, syncGoogleAds, type GoogleMutate, type GooglePost, type GoogleSearch } from './google-ads.ts';
 import { googleBalance, metaBalance, setGoogleBalance } from './ad-balance.ts';
 import { MetaAdsError, httpMetaGet, httpMetaPost, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet, type MetaPost } from './meta-ads.ts';
@@ -123,6 +124,12 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
       clearTimeout(timer);
     }
     res.json(status());
+  });
+
+  r.get('/analytics', (req, res) => {
+    const p = parse(period, req.query);
+    checkPeriod(p);
+    res.json(adAnalytics(db, p.from, p.to, { meta: status(), google: gStatus() }));
   });
 
   r.get('/overview', (req, res) => {

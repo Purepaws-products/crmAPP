@@ -971,6 +971,12 @@ export const useMarketingStatus = () =>
     refetchInterval: (q) => (q.state.data?.running ? 4000 : false),
   });
 
+export const useAdAnalytics = (from: string, to: string) =>
+  useQuery({
+    queryKey: ['ad-analytics', from, to],
+    queryFn: () => request<import('../shared/ad-analytics.ts').AdAnalytics>(`/marketing/analytics?from=${from}&to=${to}`),
+    placeholderData: keepPreviousData,
+  });
 export const useMarketingOverview = (from: string, to: string, platform: AdPlatform = 'meta') =>
   useQuery({
     queryKey: ['marketing-overview', from, to, platform],

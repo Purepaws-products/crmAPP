@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ChevronDown, ChevronRight, Copy, FlaskConical, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ChartNoAxesCombined, ChevronDown, ChevronRight, Copy, FlaskConical, RefreshCw } from 'lucide-react';
 import { GOOGLE_URL_SUFFIX, META_URL_TAGS, type AdPlatform, ORDER_CHANNEL_LABELS, type AdMetrics, type AdRow, type MarketingOverview, type MetaAdsStatus } from '../../shared/marketing.ts';
 import { useGoogleAdsStatus, useMarketingOverview, useMarketingStatus, useSyncGoogleAds, useSyncMetaAds } from '../api.ts';
 import { fmtCompactCurrency, fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
@@ -90,6 +90,7 @@ export function MarketingPage() {
               </button>
             ))}
           </div>}
+          <Link className="btn" to="/marketing/analysis"><ChartNoAxesCombined aria-hidden /> Analysis</Link>
           {s?.connected && (
             <Link className="btn" to={isMeta ? '/marketing/tests' : '/marketing/google-tests'}><FlaskConical aria-hidden /> Creative tests</Link>
           )}
