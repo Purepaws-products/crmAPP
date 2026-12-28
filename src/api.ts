@@ -698,8 +698,8 @@ export async function readAwbPhoto(photo: Blob): Promise<{ slips: import('../sha
 export function useMatchSlips() {
   const invalidate = useInvalidateOrders();
   return useMutation({
-    mutationFn: (slips: import('../shared/orders.ts').AwbSlip[]) =>
-      request<import('../shared/orders.ts').AwbSlipResult>('/orders/awbs/match-slips', { method: 'POST', body: JSON.stringify({ slips }) }),
+    mutationFn: ({ slips, courier }: { slips: import('../shared/orders.ts').AwbSlip[]; courier: string | null }) =>
+      request<import('../shared/orders.ts').AwbSlipResult>('/orders/awbs/match-slips', { method: 'POST', body: JSON.stringify({ slips, courier }) }),
     onSettled: invalidate,
   });
 }

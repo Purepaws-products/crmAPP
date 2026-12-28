@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ImagePlus, ScanText } from 'lucide-react';
 import { readAwbPhoto, useApplyAwbs, useAwbReader, useManualDispatch, useMatchAwbs, useMatchSlips } from '../api.ts';
-import type { AwbMatchResult, AwbSlip, AwbSlipResult } from '../../shared/orders.ts';
+import type { AwbMatchResult, AwbOption, AwbSlip, AwbSlipResult } from '../../shared/orders.ts';
+import { COURIER_COMPANIES } from '../../shared/shipping.ts';
 import { Modal } from './Modal.tsx';
 import { useToast } from './Toast.tsx';
 
@@ -207,6 +208,9 @@ function AwbReaderClaude({ onClose }: { onClose: () => void }) {
   const [picks, setPicks] = useState<Record<string, number>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  // For photos that don't name the courier (booking lists): remembered for next time.
+  const [courier, setCourier] = useState(() => localStorage.getItem('awb-courier') ?? 'DTDC');
+  const chooseCourier = (c: string) => (setCourier(c), localStorage.setItem('awb-courier', c));
   useEffect(() => () => Object.values(thumbs).forEach((u) => URL.revokeObjectURL(u)), [thumbs]);
 
   const pick = async (list: FileList | null) => {
@@ -245,7 +249,7 @@ function AwbReaderClaude({ onClose }: { onClose: () => void }) {
     setFailed(bad);
     setThumbs(urls);
     if (!slips.length) return;
-    match.mutate(slips, {
+    match.mutate({ slips, courier: courier || null }, {
       onSuccess: (r) => {
         setResult(r);
         setPicks(Object.fromEntries(r.check.filter((c) => c.options[0] && c.options[0].score >= 3).map((c) => [c.slip.awb, c.options[0].order_id])));
@@ -255,7 +259,7 @@ function AwbReaderClaude({ onClose }: { onClose: () => void }) {
   };
 
   const chosen = result
-    ? result.check.filter((c) => picks[c.slip.awb]).map((c) => ({ order_id: picks[c.slip.awb], awb: (edits[c.slip.awb] ?? c.slip.awb).trim(), courier: c.slip.courier, photo: c.slip.photo }))
+    ? result.check.filter((c) => picks[c.slip.awb]).map((c) => ({ order_id: picks[c.slip.awb], awb: (edits[c.slip.awb] ?? c.slip.awb).trim(), courier: c.slip.courier ?? (courier || null), photo: c.slip.photo }))
     : [];
   const save = () =>
     apply.mutate(chosen, {
@@ -289,6 +293,13 @@ function AwbReaderClaude({ onClose }: { onClose: () => void }) {
         finds the order among those shipped without an AWB. Clear matches are saved at once and the customer gets the tracking number on WhatsApp and email.
         Anything unsure waits for you below. Flat, sharp photos with the whole slip in view read best.
       </p>
+      <label className="awb-courier">
+        <span>Courier, if the photo doesn&apos;t say</span>
+        <select className="input" value={courier} onChange={(e) => chooseCourier(e.target.value)} disabled={busy}>
+          <option value="">Not known</option>
+          {COURIER_COMPANIES.map((c) => <option key={c.key} value={c.name}>{c.name}</option>)}
+        </select>
+      </label>
       <label className={`btn${busy ? ' disabled' : ' btn-primary'}`} style={{ marginTop: 8 }}>
         <ImagePlus aria-hidden /> {reading ? `Reading ${reading.done} of ${reading.of} photos…` : match.isPending ? 'Matching…' : result ? 'Add more photos' : 'Choose photos'}
         <input type="file" accept="image/*" multiple hidden disabled={busy} onChange={(e) => void pick(e.target.files)} />
@@ -347,7 +358,7 @@ function AwbReaderClaude({ onClose }: { onClose: () => void }) {
                           <option value={0}>Not one of these orders</option>
                           {options.map((o) => (
                             <option key={o.order_id} value={o.order_id} disabled={taken.has(o.order_id) && picks[k] !== o.order_id}>
-                              #{o.number} {o.customer_name}{o.city ? `, ${o.city}` : ''}{o.why.length ? ` (${o.why.join(', ')})` : ''}
+                              {optionLabel(o)}
                             </option>
                           ))}
                         </select>
@@ -367,3 +378,6 @@ function AwbReaderClaude({ onClose }: { onClose: () => void }) {
     </Modal>
   );
 }
+
+const optionLabel = (o: AwbOption) =>
+  `#${o.number} ${o.customer_name}${o.city ? `, ${o.city}` : ''}${o.unshipped ? ' · not shipped yet: moves to Shipped' : ''}${o.why.length ? ` (${o.why.join(', ')})` : ''}`;

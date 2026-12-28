@@ -84,7 +84,7 @@ describe('AWBs from receipt photos', () => {
     assert.match(by.D11111111.reason, /not enough to be sure/);
     assert.match(by.D22222222.reason, /hard to read/);
     assert.equal(by.D22222222.options[0].order_id, ravi, 'best guess offered first');
-    assert.match(by.D33333333.reason, /Two orders/);
+    assert.match(by.D33333333.reason, /same or a close name/);
     assert.equal(getOrder(db, ravi)!.awb, null);
   });
 
@@ -132,5 +132,39 @@ describe('AWB photo routes', () => {
       server.close();
       off.close();
     }
+  });
+});
+
+describe('AWBs from a booking list (names only)', () => {
+  test('full names save, a paid order still in New moves to Shipped, the courier is filled in', () => {
+    const db = openDb(':memory:');
+    ensureCatalogue(db);
+    const gagan = sell(db, { first: 'Gagan', last: 'Guptha', phone: '98200 10101', pin: '400022', city: 'Mumbai' });
+    const karan = sell(db, { first: 'Karan', last: 'Rao', phone: '98200 20202', pin: '400025', city: 'Mumbai' });
+    const denver = sell(db, { first: 'Denver', last: 'Misquitta', phone: '98200 30303', pin: '400056', city: 'Mumbai' });
+    markManualDispatch(db, [karan]);
+    const row = (awb: string, name: string, city: string) => slip({ awb, courier: null, name, city });
+    const out = matchSlips(db, [row('R1003925403', 'GAGAN GUPTA', 'SION EAST'), row('R1003925404', 'KARAN RAO', 'PRABHADEVI'), row('R1003925407', 'DENVER MISWUITTA', 'VILE PARLE WEST')], { courier: 'DTDC' });
+    const saved = Object.fromEntries(out.saved.map((s) => [s.awb, s.order_id]));
+    assert.equal(saved.R1003925403, gagan, 'one letter off in a long surname still counts as the full name');
+    assert.equal(saved.R1003925404, karan);
+    assert.equal(saved.R1003925407, denver);
+    const g = getOrder(db, gagan)!;
+    assert.equal(g.stage, 'shipped', 'moved from New to Shipped');
+    assert.equal(g.awb, 'R1003925403');
+    assert.equal(g.courier_name, 'DTDC');
+    const wa = db.prepare("SELECT COUNT(*) n FROM notifications WHERE event = 'order_shipped'").get() as { n: number };
+    assert.equal(wa.n, 3, 'each customer gets the shipping message');
+  });
+
+  test('a name alone that two open orders share waits for a pick', () => {
+    const db = openDb(':memory:');
+    ensureCatalogue(db);
+    const a = sell(db, { first: 'Anu', last: 'Sebastian', phone: '98470 10101', pin: '682001', city: 'Kochi' });
+    sell(db, { first: 'Anu', last: 'Sebastian', phone: '98470 20202', pin: '686001', city: 'Kottayam' });
+    const out = matchSlips(db, [slip({ awb: 'R1003925375', courier: null, name: 'Anu Sebastian' })], { courier: 'DTDC' });
+    assert.equal(out.saved.length, 0);
+    assert.match(out.check[0].reason, /same or a close name/);
+    assert.ok(out.check[0].options.some((o) => o.order_id === a && o.unshipped));
   });
 });

@@ -163,6 +163,11 @@ export function applyAwbs(db: Db, picks: { order_id: number; awb: string; courie
     if (o.awb) throw new HttpError(409, `#${o.number} already has AWB ${o.awb}`);
     const clash = db.prepare('SELECT number FROM orders WHERE UPPER(awb) = ? AND id != ?').get(p.awb.toUpperCase(), o.id) as { number: string } | undefined;
     if (clash) throw new HttpError(409, `AWB ${p.awb} is already on #${clash.number}`);
+    // A courier receipt means it has gone: an order still in New moves to Shipped first.
+    if (o.stage === 'new') {
+      const r = markManualDispatch(db, [o.id]);
+      if (!r.shipped.length) throw new HttpError(409, `#${o.number} couldn't move to Shipped: ${r.skipped[0]?.reason ?? 'unknown reason'}`);
+    }
     updateTracking(db, o.id, { awb: p.awb, ...(p.courier ? { courier: 'other' as const, courier_name: p.courier } : {}) }, 'app');
     done.push(o.number);
   }

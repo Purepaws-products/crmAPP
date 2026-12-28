@@ -1780,3 +1780,5 @@ tr.biz-open > td { background: rgb(23 23 23 / 2%); }
 .awb-failed { margin-top: 10px; color: var(--warn); }
 .awb-failed li { display: flex; gap: 6px; align-items: center; }
 .awb-failed svg { width: 14px; height: 14px; flex-shrink: 0; }
+.awb-courier { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap; }
+.awb-courier .input { width: auto; min-width: 180px; }

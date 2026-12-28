@@ -13,6 +13,7 @@ import { getOrderRow, logEvent, updateTracking, whatsappEnabled } from './orders
 import { orderEmailsOn } from './order-email.ts';
 import { emailConfigFromEnv } from './email.ts';
 import { saveTrackingPhoto } from './tracking.ts';
+import { markManualDispatch } from './manual-dispatch.ts';
 import { courierByName } from '../shared/shipping.ts';
 import type { AwbMatch, AwbOption, AwbSlip, AwbSlipResult } from '../shared/orders.ts';
 
@@ -107,17 +108,24 @@ interface Waiting {
   postcode: string | null;
   city: string | null;
   manual_dispatch: number;
+  stage: string;
 }
 
+/**
+ * Orders an AWB can go on: shipped in the last 30 days without one, and paid orders from the last 30
+ * days still in New (a courier receipt means the parcel has gone: they move to Shipped first).
+ */
 function waitingOrders(db: Db, now: Date): Waiting[] {
   const since = new Date(now.getTime() - 30 * 86_400_000).toISOString();
   return db
     .prepare(
-      `SELECT id, number, customer_name, phone, postcode, city, manual_dispatch FROM orders
-       WHERE stage IN ('shipped', 'delivered') AND (awb IS NULL OR awb = '') AND history_only = 0 AND shipped_at >= ?
-       ORDER BY shipped_at DESC`,
+      `SELECT id, number, customer_name, phone, postcode, city, manual_dispatch, stage FROM orders
+       WHERE (awb IS NULL OR awb = '') AND history_only = 0
+         AND ((stage IN ('shipped', 'delivered') AND shipped_at >= ?)
+           OR (stage = 'new' AND payment_status IN ('paid', 'cod', 'credit') AND placed_at >= ?))
+       ORDER BY COALESCE(shipped_at, placed_at) DESC`,
     )
-    .all(since) as unknown as Waiting[];
+    .all(since, since) as unknown as Waiting[];
 }
 
 const nameWords = (s: string) =>
@@ -166,22 +174,25 @@ export function nameMatch(slip: string, order: string): number {
   return hit / Math.max(a.length, Math.min(b.length, 2));
 }
 
-export function scoreSlip(s: Pick<AwbSlip, 'name' | 'phone' | 'pincode' | 'city' | 'order_ref'>, o: Waiting) {
+export function scoreSlip(s: Pick<AwbSlip, 'name' | 'phone' | 'pincode' | 'city' | 'order_ref'>, o: Pick<Waiting, 'number' | 'customer_name' | 'phone' | 'postcode' | 'city' | 'manual_dispatch'>) {
   let score = 0;
+  let fullName = false;
   const why: string[] = [];
   const phone = (o.phone ?? '').replace(/\D/g, '').slice(-10);
   if (s.phone && phone.length === 10 && s.phone === phone) (score += 4, why.push('phone'));
   const pin = (o.postcode ?? '').replace(/\D/g, '');
   if (s.pincode && pin.length === 6 && s.pincode === pin) (score += 3, why.push('pincode'));
   const nm = s.name ? nameMatch(s.name, o.customer_name) : 0;
-  if (nm >= 0.99) (score += 3, why.push('name'));
+  // The whole name (two words or more) is strong on its own: booking lists carry nothing else.
+  if (nm >= 0.99 && nameWords(s.name ?? '').length >= 2) (score += 4, why.push('full name'), (fullName = true));
+  else if (nm >= 0.99) (score += 3, why.push('name'));
   else if (nm >= 0.5) (score += 2, why.push('name (close)'));
   const num = o.number.replace(/^#/, '');
   if (s.order_ref && num.length >= 3 && s.order_ref.replace(/^#/, '') === num) (score += 4, why.push('order number'));
   const city = (o.city ?? '').toLowerCase().trim();
   if (s.city && city.length >= 3 && (s.city.toLowerCase().includes(city) || city.includes(s.city.toLowerCase()))) (score += 1, why.push('city'));
   if (o.manual_dispatch && score > 0) score += 0.5;
-  return { score, why };
+  return { score, why, fullName };
 }
 
 const SURE = 5;
@@ -223,11 +234,12 @@ export function attachInboxPhoto(db: Db, uploadsDir: string | null, orderId: num
   }
 }
 
-export function matchSlips(db: Db, slips: AwbSlip[], opts: { uploadsDir?: string | null; now?: Date } = {}): AwbSlipResult {
+export function matchSlips(db: Db, slips: AwbSlip[], opts: { uploadsDir?: string | null; now?: Date; courier?: string | null } = {}): AwbSlipResult {
   const now = opts.now ?? new Date();
   const orders = waitingOrders(db, now);
   const taken = new Map((db.prepare("SELECT UPPER(awb) awb, number FROM orders WHERE awb IS NOT NULL AND awb != ''").all() as { awb: string; number: string }[]).map((r) => [r.awb, r.number]));
-  const uniq = slips.filter((s, i) => slips.findIndex((x) => x.awb === s.awb) === i);
+  const fallback = opts.courier?.trim() || null;
+  const uniq = slips.filter((s, i) => slips.findIndex((x) => x.awb === s.awb) === i).map((s) => ({ ...s, courier: s.courier ?? fallback }));
   const already = uniq.filter((s) => taken.has(s.awb)).map((s) => ({ awb: s.awb, number: taken.get(s.awb)! }));
   const fresh = uniq.filter((s) => !taken.has(s.awb));
   const options = fresh.map((s) => ({
@@ -240,13 +252,21 @@ export function matchSlips(db: Db, slips: AwbSlip[], opts: { uploadsDir?: string
   const used = new Set<number>();
   const saved: (AwbMatch & { told: string | null })[] = [];
   const check: AwbSlipResult['check'] = [];
-  const pick = (x: { o: Waiting; score: number; why: string[] }): AwbOption => ({ order_id: x.o.id, number: x.o.number, customer_name: x.o.customer_name, city: x.o.city, score: x.score, why: x.why });
+  const pick = (x: { o: Waiting; score: number; why: string[] }): AwbOption => ({ order_id: x.o.id, number: x.o.number, customer_name: x.o.customer_name, city: x.o.city, score: x.score, why: x.why, unshipped: x.o.stage === 'new' });
   for (const { s, ranked } of [...options].sort((a, b) => (b.ranked[0]?.score ?? 0) - (a.ranked[0]?.score ?? 0))) {
     const left = ranked.filter((x) => !used.has(x.o.id));
     const [best, next] = left;
     const clear = s.awb_clear && s.format_ok;
-    const sure = best && best.score >= SURE && (!next || best.score - next.score >= 2) && best.why.some((w) => w.startsWith('name') || w === 'phone' || w === 'order number');
-    if (sure && clear) {
+    const sure =
+      !!best &&
+      ((best.score >= SURE && (!next || best.score - next.score >= 2) && best.why.some((w) => w.includes('name') || w === 'phone' || w === 'order number')) ||
+        (best.fullName && (!next || next.score < 2)));
+    let shipFail: string | null = null;
+    if (sure && clear && best.o.stage === 'new') {
+      const r = markManualDispatch(db, [best.o.id]);
+      if (!r.shipped.length) shipFail = `#${best.o.number} couldn't move to Shipped: ${r.skipped[0]?.reason ?? 'unknown reason'}`;
+    }
+    if (sure && clear && !shipFail) {
       used.add(best.o.id);
       // The photo first, so the shipping email can carry it.
       if (s.photo && opts.uploadsDir && inbox.has(s.photo) && slips.filter((x) => x.photo === s.photo).length === 1) {
@@ -260,19 +280,23 @@ export function matchSlips(db: Db, slips: AwbSlip[], opts: { uploadsDir?: string
       logEvent(db, best.o.id, 'awb_from_receipt', `AWB ${s.awb} read from a courier receipt photo (matched on ${best.why.join(', ')})`, 'app');
       saved.push({ awb: s.awb, courier: s.courier, ...pick(best), told: tellNote(db, best.o.id, now) });
     } else {
-      const reason = !s.awb_clear
+      const reason = shipFail
+        ? shipFail
+        : !s.awb_clear
         ? 'Some characters of the AWB were hard to read: check it against the slip'
         : !s.format_ok
           ? (s.format_note ?? "The AWB doesn't look right")
           : !best
-            ? 'No shipped order without an AWB matches the name, pincode or phone'
-            : best.score < SURE
-              ? `Only ${best.why.join(', ')} matched: not enough to be sure`
-              : 'Two orders match about as well';
+            ? 'No order without an AWB matches the name, pincode or phone'
+            : best.fullName && next && next.score >= 2
+              ? 'Another order has the same or a close name'
+              : best.score < SURE
+                ? `Only ${best.why.join(', ')} matched: not enough to be sure`
+                : 'Two orders match about as well';
       check.push({ slip: s, reason, options: left.slice(0, 4).map(pick) });
     }
   }
-  const waiting = orders.filter((o) => !used.has(o.id)).map((o) => ({ order_id: o.id, number: o.number, customer_name: o.customer_name, city: o.city, score: 0, why: [] }));
+  const waiting = orders.filter((o) => !used.has(o.id)).map((o) => ({ order_id: o.id, number: o.number, customer_name: o.customer_name, city: o.city, score: 0, why: [], unshipped: o.stage === 'new' }));
   return { saved, check, already, waiting };
 }
 

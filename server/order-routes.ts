@@ -177,8 +177,8 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
     photo: z.string().max(40).nullable(),
   });
   r.post('/awbs/match-slips', (req, res) => {
-    const { slips } = parse(z.object({ slips: z.array(slipSchema).min(1).max(200) }), req.body);
-    const out = matchSlips(db, slips, { uploadsDir: opts.uploadsDir });
+    const { slips, courier } = parse(z.object({ slips: z.array(slipSchema).min(1).max(200), courier: z.string().max(60).nullable().optional() }), req.body);
+    const out = matchSlips(db, slips, { uploadsDir: opts.uploadsDir, courier });
     if (out.saved.length) void runOrderJob(db, opts.woo);
     res.json(out);
   });

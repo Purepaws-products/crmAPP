@@ -135,6 +135,8 @@ export interface AwbOption {
   score: number;
   /** What matched: pincode, phone, name, order number, city. */
   why: string[];
+  /** Still in New: saving an AWB moves it to Shipped first. */
+  unshipped?: boolean;
 }
 
 export interface AwbMatch extends AwbOption {
