@@ -5,6 +5,7 @@
 // It goes to the people on the ads report list (Ads → Weekly report). Hostinger stops the app when
 // nobody uses it, so every check sends today's summary if it hasn't gone out yet. The same check
 // queues the B2B invoice reminders that are due.
+import { healthReport, jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { enqueue, rupees } from './whatsapp.ts';
 import { reportSettings } from './ads-report.ts';
@@ -127,23 +128,32 @@ export async function runSummary(db: Db, deps: SummaryDeps, now = new Date(), fo
       await deps.sender({
         to,
         subject: `Kochin Jerky this morning: ${sum.yesterday}`,
-        text: `${sum.text}${deps.crmUrl ? `\n\n${deps.crmUrl}/home` : ''}`,
-        html: `<p style="font-family:Arial,sans-serif;font-size:15px;line-height:22px">${sum.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`,
+        text: `${sum.text}${stoppedLine(db)}${deps.crmUrl ? `\n\n${deps.crmUrl}/home` : ''}`,
+        html: `<p style="font-family:Arial,sans-serif;font-size:15px;line-height:22px">${(sum.text + stoppedLine(db)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`,
         idempotencyKey: `summary:${key}:${to}`,
       });
   if (!force) setSetting(db, 'owner_summary_last', today);
   return sum;
 }
 
+/** A line for the morning email when something has stopped. */
+const stoppedLine = (db: Db) => {
+  const stopped = healthReport(db).problems.filter((p) => p.kind === 'stopped');
+  return stopped.length ? `\nNeeds attention: ${stopped.map((p) => p.title).join('; ')}` : '';
+};
+
 let running = false;
 export function scheduleSummary(db: Db, deps: SummaryDeps) {
+  jobScheduled(db, 'Morning summary', 15);
   const run = async () => {
     if (running) return;
     running = true;
     try {
       await runSummary(db, deps);
       runInvoiceReminders(db);
+      jobOk(db, 'Morning summary');
     } catch (err) {
+      jobFailed(db, 'Morning summary', err);
       console.error('Morning summary failed:', err instanceof Error ? err.message : err);
     } finally {
       running = false;

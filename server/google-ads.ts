@@ -13,6 +13,7 @@
 //   GOOGLE_ADS_LOGIN_CUSTOMER_ID  optional: the manager account it sits under
 //   GOOGLE_ADS_API_VERSION        optional, e.g. v26
 //   GOOGLE_ADS_HISTORY_DAYS       optional, how far back the first sync reads (default 730)
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import type { MetaAdsStatus } from '../shared/marketing.ts';
 import { syncGoogleInsights } from './google-insights.ts';
@@ -342,13 +343,15 @@ export function googleAdsStatus(db: Db, cfg: GoogleAdsConfig | null, missing: st
 
 /** Syncs every few hours (default 6). */
 export function scheduleGoogleAdsSync(db: Db, cfg: GoogleAdsConfig, hours: number) {
+  jobScheduled(db, 'Google ads sync', hours * 60);
   const search = httpGoogleSearch(cfg);
   const run = () =>
     syncGoogleAds(db, cfg, search)
       .then(() => syncGoogleInsights(db, search))
       .then(() => syncGoogleTests(db, search))
       .then(() => runGoogleAutopilot(db, cfg, httpGoogleMutate(cfg)))
-      .catch((err) => console.error('Google ads sync failed:', err instanceof Error ? err.message : err));
+      .then(() => jobOk(db, 'Google ads sync'))
+      .catch((err) => (jobFailed(db, 'Google ads sync', err), console.error('Google ads sync failed:', err instanceof Error ? err.message : err)));
   setTimeout(run, 90_000).unref?.();
   setInterval(run, hours * 3_600_000).unref?.();
 }

@@ -6,6 +6,7 @@
 //   META_AD_ACCOUNT_ID     the ad account number (with or without "act_")
 //   META_GRAPH_VERSION     optional, e.g. v23.0
 //   META_ADS_HISTORY_DAYS  optional, how far back the first sync reads (default 730)
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import type { MetaAdsStatus } from '../shared/marketing.ts';
 
@@ -290,10 +291,12 @@ export function metaAdsStatus(db: Db, cfg: MetaAdsConfig | null, missing: string
 
 /** Syncs every few hours (default 3). */
 export function scheduleMetaAdsSync(db: Db, cfg: MetaAdsConfig, hours: number, after?: () => Promise<unknown>) {
+  jobScheduled(db, 'Meta ads sync', hours * 60);
   const run = () =>
     syncMetaAds(db, cfg)
       .then(() => after?.())
-      .catch((err) => console.error('Meta ads sync failed:', err instanceof Error ? err.message : err));
+      .then(() => jobOk(db, 'Meta ads sync'))
+      .catch((err) => (jobFailed(db, 'Meta ads sync', err), console.error('Meta ads sync failed:', err instanceof Error ? err.message : err)));
   setTimeout(run, 60_000).unref?.();
   setInterval(run, hours * 3_600_000).unref?.();
 }

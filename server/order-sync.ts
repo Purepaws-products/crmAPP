@@ -3,6 +3,7 @@
 //    tracking added by the Shipment Tracker plugin) and moves them along when the store moves them.
 //  - processWooOutbox: sends the app's changes back (shipped / completed / processing / cancelled).
 //    Needs a Read/Write API key; with a read-only key the changes wait and the screen says so.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { saveAttribution, saveCoupons, saveShipping } from './attribution.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { getItemBySku } from './inventory.ts';
@@ -480,7 +481,9 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
       await awbsFromStoreNotes(db, fetcher ?? httpFetcher(cfg), now);
     }
     autoDeliver(db, now);
+    jobOk(db, 'Store orders and tracking');
   } catch (err) {
+    jobFailed(db, 'Store orders and tracking', err);
     console.error('Order job failed:', err instanceof Error ? err.message : err);
   } finally {
     jobRunning = false;
@@ -488,6 +491,7 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
 }
 
 export function scheduleOrderJob(db: Db, cfg: WooConfig | null, minutes = 10) {
+  jobScheduled(db, 'Store orders and tracking', minutes);
   setTimeout(() => void runOrderJob(db, cfg), 60_000).unref();
   // A WhatsApp payment runs the job within seconds, so the order reaches the store straight away.
   const soon = () => void setTimeout(() => (jobRunning ? soon() : void runOrderJob(db, cfg)), 5_000).unref();

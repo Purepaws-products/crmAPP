@@ -3,6 +3,7 @@
 // Hostinger stops the app when nobody has used it for a few minutes, so nothing can count on
 // running at 9:00 sharp: every check sends what is due and hasn't gone out yet (last week's report
 // once Monday 9:00 India time has passed; an alert once per ad per week).
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { enqueue } from './whatsapp.ts';
 import { adAlerts, marketingOverview, orderEconomics } from './marketing.ts';
@@ -200,12 +201,15 @@ export async function runAdsReport(db: Db, deps: ReportDeps, now = new Date()) {
 
 let running = false;
 export function scheduleAdsReport(db: Db, deps: ReportDeps) {
+  jobScheduled(db, 'Ads report', 15);
   const run = async () => {
     if (running) return;
     running = true;
     try {
       await runAdsReport(db, deps);
+      jobOk(db, 'Ads report');
     } catch (err) {
+      jobFailed(db, 'Ads report', err);
       console.error('Ads report failed:', err instanceof Error ? err.message : err);
     } finally {
       running = false;

@@ -71,6 +71,7 @@ export function clearResolved(db: Db) {
 /** What to do about the common ones, in plain words. */
 export function errorHint(area: string, message: string): string | null {
   const m = message;
+  if (area === 'Feeds & jobs') return 'Open the linked page. This marks itself fixed once the job or feed works again.';
   if (/per-day minimum|at least ₹\d+ a day for each campaign/i.test(m))
     return 'Open the test, press "Raise the budget and create again" (or Change the settings), then Create in Google again. Nothing was made, so nothing was spent.';
   if (/developer token/i.test(m)) return 'The Google Ads developer token is not approved yet or was copied wrong. Check it in Google Ads → Tools → API Center.';

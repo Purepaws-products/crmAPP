@@ -2,6 +2,7 @@
 // and a photo of the slip if there is one), out for delivery, and failed delivery. One per order
 // and event; prepared when the event happens and sent by a job every minute. The store already
 // emails order confirmations and completions, so those aren't repeated here.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getSetting, setSetting, type Db } from './db.ts';
@@ -213,7 +214,10 @@ export async function sendOrderEmails(db: Db, cfg: EmailConfig, send: Sender, up
 }
 
 export function scheduleOrderEmails(db: Db, cfg: EmailConfig, send: Sender, uploadsRoot: string) {
+  jobScheduled(db, 'Shipping emails', 1);
   setInterval(() => {
-    sendOrderEmails(db, cfg, send, uploadsRoot).catch((err) => console.error('Order emails failed:', err instanceof Error ? err.message : err));
+    sendOrderEmails(db, cfg, send, uploadsRoot)
+      .then(() => jobOk(db, 'Shipping emails'))
+      .catch((err) => (jobFailed(db, 'Shipping emails', err), console.error('Order emails failed:', err instanceof Error ? err.message : err)));
   }, 60_000).unref();
 }

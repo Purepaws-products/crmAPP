@@ -1,6 +1,7 @@
 // Database snapshots. Customer data never goes to GitHub, so the server keeps its own copies:
 // one at every start (before migrations touch the schema) and one a day, in a `backups` folder
 // next to the database (outside the website folder). The newest KEEP files are kept.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -43,10 +44,13 @@ export function snapshotBeforeStart(dbFile: string) {
 }
 
 export function scheduleDailyBackups(db: Db, dbFile: string) {
+  jobScheduled(db, 'Daily backup', 24 * 60);
   setInterval(() => {
     try {
       snapshot(db, dbFile, 'daily');
+      jobOk(db, 'Daily backup');
     } catch (err) {
+      jobFailed(db, 'Daily backup', err);
       console.error('Daily backup failed:', err instanceof Error ? err.message : err);
     }
   }, 24 * 60 * 60_000).unref();

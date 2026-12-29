@@ -7,6 +7,7 @@
 //                       pages_manage_posts, instagram_basic and instagram_content_publish.
 //                       Without it, META_ADS_TOKEN is used (it then needs those permissions too).
 //   PUBLIC_URL          the CRM's own address; Instagram and WhatsApp fetch the images from it.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { audienceOf, cachedTemplates, enqueue, firstName, waConfigFromEnv } from './whatsapp.ts';
@@ -287,9 +288,13 @@ export async function runDue(db: Db, deps: PublishDeps, now = new Date()) {
 }
 
 export function scheduleContent(db: Db, deps: PublishDeps) {
+  jobScheduled(db, 'Content posting', 1);
   // Posts stuck "posting" after a restart go back to failed, so they can be retried.
   db.prepare("UPDATE content_posts SET status = 'failed' WHERE status = 'publishing'").run();
-  const tick = () => runDue(db, deps).catch((err) => console.error('Content posting check failed:', err instanceof Error ? err.message : err));
+  const tick = () =>
+    runDue(db, deps)
+      .then(() => jobOk(db, 'Content posting'))
+      .catch((err) => (jobFailed(db, 'Content posting', err), console.error('Content posting check failed:', err instanceof Error ? err.message : err)));
   setTimeout(() => void tick(), 20_000).unref();
   setInterval(() => void tick(), 60_000).unref();
 }

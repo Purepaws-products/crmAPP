@@ -9,6 +9,7 @@
 //    enter the pipeline are read in full (line items, shipping address, phone). Zoho limits API calls per
 //    day, so each sync reads at most DETAIL_BUDGET invoices in full and the next sync carries on.
 //  - Nothing is written back to Zoho.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { getItemBySku } from './inventory.ts';
@@ -506,8 +507,11 @@ export function requireZoho(cfg: ZohoConfig | null, missing: string[], blocked: 
 }
 
 export function scheduleZohoSync(db: Db, cfg: ZohoConfig, minutes: number) {
+  jobScheduled(db, 'Zoho invoices', minutes);
   const run = () =>
     void runZohoSync(db, httpZohoSource(cfg), cfg).then((r) => {
+      if (r.error) jobFailed(db, 'Zoho invoices', r.error);
+      else jobOk(db, 'Zoho invoices');
       if (r.error) console.error('Zoho Books sync failed:', r.error);
       else if (r.more) setTimeout(run, 5 * 60_000).unref(); // backlog: carry on sooner
     });

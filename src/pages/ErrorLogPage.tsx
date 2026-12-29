@@ -1,10 +1,41 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, CheckCheck, Copy, Trash2 } from 'lucide-react';
-import { useClearResolvedErrors, useErrors, useResolveError } from '../api.ts';
+import { useClearResolvedErrors, useErrors, useHealth, useResolveError } from '../api.ts';
 import { fmtRelative } from '../format.ts';
 import { useToast } from '../components/Toast.tsx';
 import type { ErrorEntry } from '../../shared/error-log.ts';
+
+/** What has stopped or looks wrong right now, and when each background job last worked. */
+function FeedHealth() {
+  const { data } = useHealth();
+  if (!data) return null;
+  return (
+    <section className="card">
+      <div className="card-header">
+        <h2>Feeds and jobs</h2>
+        <span className="subtle">{data.problems.length ? `${data.problems.length} need a look` : 'All working'}</span>
+      </div>
+      <div className="card-body">
+        {data.problems.map((p) => (
+          <p key={p.id}>
+            <strong className={p.kind === 'stopped' ? 'warn' : undefined}>{p.title}.</strong> {p.detail} {p.link && p.link !== '/errors' && <Link to={p.link}>Open</Link>}
+          </p>
+        ))}
+        <details>
+          <summary className="subtle">When each job last worked ({data.jobs.length})</summary>
+          {data.jobs.map((j) => (
+            <p key={j.job} className={j.stopped ? 'warn' : 'subtle'}>
+              {j.job}: {j.last_ok_at ? fmtRelative(j.last_ok_at) : 'not yet'}
+              {j.fails > 0 && ` · ${j.fails} failures in a row: ${j.last_error}`}
+            </p>
+          ))}
+          {!data.jobs.length && <p className="subtle">No scheduled jobs are running on this server.</p>}
+        </details>
+      </div>
+    </section>
+  );
+}
 
 /** Problems the CRM ran into (Google and Meta refusals, failed syncs, background jobs), kept to read and fix. */
 export function ErrorLogPage() {
@@ -49,6 +80,7 @@ export function ErrorLogPage() {
           </select>
         )}
       </div>
+      <FeedHealth />
       {isLoading && <div className="loading">Loading…</div>}
       {data && !list.length && <div className="empty">{openOnly ? 'Nothing to fix. Problems show up here as they happen.' : 'No errors kept.'}</div>}
       <div className="error-list">

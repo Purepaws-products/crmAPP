@@ -6,6 +6,7 @@
 //  - Paid orders (processing / completed) set the lead's value (lifetime spend) and move an open
 //    lead to Won. Syncs never move a lead backwards and never overwrite owner, stage or notes
 //    that someone changed in the CRM.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { addActivity } from './repository.ts';
 import { CLOSED_STAGES, type Stage, type StoreSyncStatus } from '../shared/domain.ts';
@@ -270,11 +271,13 @@ export async function runSync(db: Db, cfg: WooConfig, fetcher: Fetcher = httpFet
     const r = await syncWooCommerce(db, fetcher, cfg.defaultOwner);
     const message = `Synced ${r.customers} customers and ${r.orders} orders.`;
     setSetting(db, 'woo_last_sync', JSON.stringify({ at, ok: true, message, ...r }));
+    jobOk(db, 'Store sync');
     // Discount codes for the Ads page. A key without coupon access shouldn't fail the store sync.
     await syncCoupons(db, fetcher).catch((err) => console.error('Store coupons sync failed:', err instanceof Error ? err.message : err));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('WooCommerce sync failed:', message);
+    jobFailed(db, 'Store sync', message);
     setSetting(
       db,
       'woo_last_sync',
@@ -296,6 +299,7 @@ export function syncDue(db: Db, minutes: number, now = new Date()) {
 }
 
 export function scheduleSync(db: Db, cfg: WooConfig, minutes: number) {
+  jobScheduled(db, 'Store sync', minutes);
   const tick = () => {
     if (syncDue(db, minutes)) void runSync(db, cfg);
   };

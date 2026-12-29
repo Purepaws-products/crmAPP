@@ -1,4 +1,5 @@
 import type { ErrorEntry } from '../shared/error-log.ts';
+import type { HealthReport } from '../shared/health.ts';
 import type { GoogleAdInput, GooglePlace, GoogleTest, GoogleTestInput, GoogleTestSuggestions } from '../shared/google-tests.ts';
 import type { PackingList } from '../shared/packing.ts';
 import type { GoogleInsights } from '../shared/google-insights.ts';
@@ -1425,6 +1426,8 @@ export const useCourierCost = () => {
     onSuccess: changed,
   });
 };
+
+export const useHealth = () => useQuery({ queryKey: ['business', 'health'], queryFn: () => request<HealthReport>('/business/health'), refetchInterval: 60_000 });
 
 export const useMaterials = () => useQuery({ queryKey: ['business', 'materials'], queryFn: () => request<MaterialForecast>('/business/materials') });
 export function useMaterialSettings() {

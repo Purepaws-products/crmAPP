@@ -5,6 +5,7 @@
 // Messages are written to the notifications table first (one per idem_key) and a sender picks up the
 // queued ones. Each automation has its own switch, off until someone turns it on. Customers who reply
 // STOP get no more automated messages; offers only go to customers who agreed to receive them.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import express from 'express';
@@ -1144,11 +1145,14 @@ export async function submitTemplates(db: Db, transport: WaTransport) {
 // ---------- schedule ----------
 
 export function scheduleWhatsApp(db: Db, transport: WaTransport) {
+  jobScheduled(db, 'WhatsApp sending', 1);
   const tick = async () => {
     try {
       scanReminders(db);
       await sendDue(db, transport);
+      jobOk(db, 'WhatsApp sending');
     } catch (err) {
+      jobFailed(db, 'WhatsApp sending', err);
       console.error('WhatsApp run failed:', err instanceof Error ? err.message : err);
     }
   };

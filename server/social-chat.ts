@@ -19,6 +19,7 @@
 //                       the same "CRM app"): registers the webhook and checks its signatures.
 //   PUBLIC_URL          where Meta sends the webhook.
 
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import crypto from 'node:crypto';
 import express from 'express';
 import Anthropic from '@anthropic-ai/sdk';
@@ -586,11 +587,14 @@ export async function trySocial(db: Db, caller: SocialCaller, message: string, c
 
 /** Runs every 10 seconds, and straight after a message arrives (the webhook nudges it). */
 export function scheduleSocial(db: Db, deps: SocialDeps) {
+  jobScheduled(db, 'Instagram and Facebook replies', 1);
   const tick = async () => {
     try {
       await runSocial(db, deps);
       await sendQueued(db, deps.send); // anything still queued
+      jobOk(db, 'Instagram and Facebook replies');
     } catch (err) {
+      jobFailed(db, 'Instagram and Facebook replies', err);
       console.error('Instagram/Facebook run failed:', err instanceof Error ? err.message : err);
     }
   };

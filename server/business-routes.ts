@@ -8,6 +8,7 @@ import { cachedTemplates } from './whatsapp.ts';
 import { buildSummary, runSummary, setSummaryOn, summaryOn, SUMMARY_TEMPLATE, type SummaryDeps } from './owner-summary.ts';
 import { profitReport } from './profit.ts';
 import { importCharges, setOrderCourierCost } from './courier-charges.ts';
+import { healthReport } from './health.ts';
 import { materialForecast, saveMaterialSettings } from './material-forecast.ts';
 import { b2bRemindersOn, INVOICE_REMINDER_TEMPLATE, invoiceFromPriceList, listShops, priceListText, remindNow, saveShop, setB2bRemindersOn } from './b2b.ts';
 import type { OwnerSummaryStatus } from '../shared/owner-summary.ts';
@@ -58,6 +59,8 @@ export function businessRouter(db: Db, deps: SummaryDeps) {
     setOrderCourierCost(db, parseId(req), b.amount);
     res.json({ ok: true });
   });
+
+  r.get('/health', (_req, res) => res.json(healthReport(db)));
 
   // ---------- raw materials ----------
   r.get('/materials', (_req, res) => res.json(materialForecast(db)));

@@ -6,6 +6,7 @@
 // Both APIs log in with an email and password (Shiprocket: a separate "API user" made under
 // Settings → API). Responses are read loosely: fields are looked up under the names both services
 // are known to use, and anything unexpected is skipped rather than failing the whole run.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { applyCourierUpdate, findShipmentOrder } from './orders.ts';
 import type { Courier } from '../shared/orders.ts';
@@ -334,7 +335,10 @@ export function shippingStatus(db: Db, providers: ShippingProvider[]): Pick<Ship
 export function scheduleShippingSync(db: Db, providers: ShippingProvider[], minutes = 15) {
   if (!providers.length) return;
   const tick = () => {
-    runShippingSync(db, providers).catch((err) => console.error('Shipping sync failed:', err instanceof Error ? err.message : err));
+  jobScheduled(db, 'Courier sync', minutes);
+    runShippingSync(db, providers)
+      .then(() => jobOk(db, 'Courier sync'))
+      .catch((err) => (jobFailed(db, 'Courier sync', err), console.error('Shipping sync failed:', err instanceof Error ? err.message : err)));
   };
   setTimeout(tick, 20_000).unref();
   setInterval(tick, minutes * 60_000).unref();

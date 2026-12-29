@@ -7,6 +7,7 @@
 //     Someone can re-enter the same workflow only after ordering again and going quiet again.
 //  3. Send the emails that are due, inside the sending hours and under the daily limit. Each email
 //     carries an idempotency key, so a retry after a crash can never send it twice.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
 import { addActivity } from './repository.ts';
 import {
@@ -495,8 +496,13 @@ export async function sendTest(
 }
 
 export function scheduleWorkflows(db: Db, cfg: EmailConfig, sender: Sender, secret: string, minutes: number) {
-  setTimeout(() => void runWorkflows(db, cfg, sender, secret), 30_000).unref();
-  setInterval(() => void runWorkflows(db, cfg, sender, secret), minutes * 60_000).unref();
+  jobScheduled(db, 'Workflow emails', minutes);
+  const run = () =>
+    void runWorkflows(db, cfg, sender, secret)
+      .then(() => jobOk(db, 'Workflow emails'))
+      .catch((err) => (jobFailed(db, 'Workflow emails', err), console.error('Workflow run failed:', err instanceof Error ? err.message : err)));
+  setTimeout(run, 30_000).unref();
+  setInterval(run, minutes * 60_000).unref();
 }
 
 // ---------- ready-made sequences ----------

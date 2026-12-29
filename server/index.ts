@@ -30,6 +30,7 @@ import { currentBalances } from './ad-balance.ts';
 import { refreshAudiences } from './meta-audiences.ts';
 import { runAutopilot } from './ad-tests.ts';
 import { syncAudience } from './audience.ts';
+import { resetJobs, scheduleHealthCheck } from './health.ts';
 import { httpGraph, scheduleContent, socialConfigFromEnv } from './content-publish.ts';
 
 const port = Number(process.env.PORT ?? 3001);
@@ -45,6 +46,7 @@ try {
 const db = openDb();
 // Every error the server prints also goes in the error log, for the owner to read.
 captureConsoleErrors(db);
+resetJobs(db); // each schedule below switches its own job on
 scheduleDailyBackups(db, DEFAULT_DB_PATH);
 
 // First run: load mock data so the app has something to show. Set SEED_ON_EMPTY=false to start blank.
@@ -151,6 +153,8 @@ if (auth.password) {
   const social = socialConfigFromEnv();
   scheduleContent(db, { reviewRequired: !!process.env.ANTHROPIC_API_KEY?.trim(), graph: social.token ? httpGraph(social.base, social.token) : null, publicUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
 }
+// Watches the jobs and feeds above, and tells the owner when one stops.
+scheduleHealthCheck(db, { sender: email && auth.password ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
 if (!auth.password) console.warn('APP_PASSWORD is not set: anyone who can reach this server can use the CRM.');
 
 const server = app.listen(port, () => {

@@ -10,3 +10,17 @@ CREATE TABLE IF NOT EXISTS courier_charges (
   created_at TEXT NOT NULL
 );
 `;
+
+export const SCHEMA_HEALTH = `
+-- One row per background job: when it last worked and how often it has failed since.
+CREATE TABLE IF NOT EXISTS job_runs (
+  job           TEXT PRIMARY KEY,
+  every_minutes REAL NOT NULL,
+  active        INTEGER NOT NULL DEFAULT 1,  -- scheduled since the last start
+  since         TEXT NOT NULL,               -- when it was last scheduled
+  last_ok_at    TEXT,
+  last_error_at TEXT,
+  last_error    TEXT,
+  fails         INTEGER NOT NULL DEFAULT 0   -- failures in a row
+);
+`;

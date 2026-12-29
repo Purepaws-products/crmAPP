@@ -1,4 +1,5 @@
 // /api/outreach: finding businesses, the email sequences, replies, meetings, and buyer insights.
+import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import express from 'express';
 import { z } from 'zod';
 import type { Db } from './db.ts';
@@ -189,10 +190,13 @@ let scheduled = false;
 export function scheduleOutreach(db: Db, caller: ContentCaller | null) {
   if (scheduled) return;
   scheduled = true;
+  jobScheduled(db, 'Outreach', 5);
   const tick = async () => {
     try {
       await runOutreach(db, httpGmail(db, gmailConfigFromEnv().cfg), caller);
+      jobOk(db, 'Outreach');
     } catch (err) {
+      jobFailed(db, 'Outreach', err);
       console.error('Outreach run failed:', err instanceof Error ? err.message : err);
     }
   };
