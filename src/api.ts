@@ -1,6 +1,7 @@
 import type { ErrorEntry } from '../shared/error-log.ts';
 import type { HealthReport } from '../shared/health.ts';
 import type { CustomerReport } from '../shared/customers.ts';
+import type { FunnelReport, RecoveryReport } from '../shared/funnel.ts';
 import type { GoogleAdInput, GooglePlace, GoogleTest, GoogleTestInput, GoogleTestSuggestions } from '../shared/google-tests.ts';
 import type { PackingList } from '../shared/packing.ts';
 import type { GoogleInsights } from '../shared/google-insights.ts';
@@ -1432,6 +1433,16 @@ export const useHealth = () => useQuery({ queryKey: ['business', 'health'], quer
 
 export const useCustomerReport = (shops: boolean) =>
   useQuery({ queryKey: ['insights', 'customers', shops], queryFn: () => request<CustomerReport>(`/insights/customers?shops=${shops ? 1 : 0}`) });
+
+export const useFunnel = (days: number) =>
+  useQuery({ queryKey: ['insights', 'funnel', days], queryFn: () => request<{ funnel: FunnelReport; recovery: RecoveryReport }>(`/insights/funnel?days=${days}`) });
+export const useRecoverySettings = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (s: { email_on?: boolean; cart_hours?: number }) => request<RecoveryReport>('/insights/recovery', { method: 'PUT', body: JSON.stringify(s) }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['insights', 'funnel'] }),
+  });
+};
 
 export const useMaterials = () => useQuery({ queryKey: ['business', 'materials'], queryFn: () => request<MaterialForecast>('/business/materials') });
 export function useMaterialSettings() {
