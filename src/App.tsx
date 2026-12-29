@@ -44,6 +44,7 @@ const ContentPage = lazy(() => import('./pages/ContentPage.tsx').then((m) => ({ 
 const ContentPostPage = lazy(() => import('./pages/ContentPost.tsx').then((m) => ({ default: m.ContentPostPage })));
 const ErrorLogPage = lazy(() => import('./pages/ErrorLogPage.tsx').then((m) => ({ default: m.ErrorLogPage })));
 const AccountsPage = lazy(() => import('./pages/AccountsPage.tsx').then((m) => ({ default: m.AccountsPage })));
+const InsightsPage = lazy(() => import('./pages/InsightsPage.tsx').then((m) => ({ default: m.InsightsPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage })));
 
 /** Phones start on the home screen; larger screens go straight to the sidebar sections. */
@@ -164,6 +165,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
                 </Suspense>
               }
             />
+            <Route path="/insights" element={<Suspense fallback={<div className="loading">Loading…</div>}><InsightsPage /></Suspense>} />
             <Route
               path="/marketing"
               element={

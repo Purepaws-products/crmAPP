@@ -1,0 +1,30 @@
+// Insights: customers, the website funnel, segments and competitors.
+import { useSearchParams } from 'react-router-dom';
+import { CustomersTab } from '../components/CustomersTab.tsx';
+
+const TABS = [['customers', 'Customers', CustomersTab]] as const;
+
+export function InsightsPage() {
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find(([k]) => k === params.get('tab')) ?? TABS[0];
+  const Body = tab[2];
+  return (
+    <>
+      <div className="page-header">
+        <div>
+          <h1>Insights</h1>
+        </div>
+      </div>
+      <div className="toolbar">
+        <div className="seg" role="group" aria-label="Section">
+          {TABS.map(([k, label]) => (
+            <button key={k} aria-pressed={tab[0] === k} onClick={() => setParams({ tab: k }, { replace: true })}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <Body />
+    </>
+  );
+}

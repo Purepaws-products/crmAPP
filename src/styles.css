@@ -1786,3 +1786,4 @@ tr.biz-open > td { background: rgb(23 23 23 / 2%); }
 /* A one-field form inside a table cell. */
 .inline-form { display: inline-flex; align-items: center; gap: 6px; }
 .inline-form input { width: 6.5em; }
+.cohort-table td, .cohort-table th { padding-left: 8px; padding-right: 8px; white-space: nowrap; }

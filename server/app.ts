@@ -146,6 +146,7 @@ const previewSchema = z.object({
 // ---------- app ----------
 
 import { businessRouter } from './business-routes.ts';
+import { insightsRouter } from './insights-routes.ts';
 import { outreachRouter } from './prospect-routes.ts';
 import { currentBalances } from './ad-balance.ts';
 
@@ -470,6 +471,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     crmUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     balances: () => currentBalances(db, { env: opts.metaEnv, metaGet: opts.metaGet, googleSearch: opts.googleSearch }),
   }));
+  api.use('/insights', insightsRouter(db));
   api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, googleSearch: opts.googleSearch, googleMutate: opts.googleMutate, googlePost: opts.googlePost, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
   // The error log: problems kept for the owner to read and fix.
