@@ -216,7 +216,7 @@ function CourierCost({ row }: { row: ProfitRow }) {
         save.mutate({ id: row.id, amount: value.trim() ? Number(value) : null }, { onSuccess: () => setValue(null) });
       }}
     >
-      <input aria-label={`Courier charge for order ${row.number}`} inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" size={6} autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
+      <input className="input" aria-label={`Courier charge for order ${row.number}`} inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" size={6} autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
       <button className="btn btn-sm" disabled={save.isPending}>Save</button>
     </form>
   );
@@ -238,7 +238,7 @@ function CourierBills() {
           Choose the CSV from Shiprocket or DTDC, or paste rows from a spreadsheet: a header row with AWB and total charge, or one "AWB, amount" per line. Charges printed on receipt photos (Orders → Read courier receipts) are picked up by themselves.
         </p>
         <input type="file" accept=".csv,.txt,text/csv" onChange={(e) => void e.target.files?.[0]?.text().then((t) => (setText(t), imp.reset()))} />
-        <textarea aria-label="Courier bill rows" rows={5} value={text} onChange={(e) => (setText(e.target.value), imp.reset())} />
+        <textarea className="textarea" aria-label="Courier bill rows" rows={5} value={text} onChange={(e) => (setText(e.target.value), imp.reset())} />
         <div className="btn-row">
           <button className="btn" disabled={!text.trim() || imp.isPending} onClick={() => run(false)}>Check</button>
           <button className="btn btn-primary" disabled={!r || r.saved || imp.isPending} onClick={() => run(true)}>Save charges</button>

@@ -1,5 +1,6 @@
 // Insights: customers, the website funnel, segments and competitors.
 import { useSearchParams } from 'react-router-dom';
+import { CompetitorsTab } from '../components/CompetitorsTab.tsx';
 import { CustomersTab } from '../components/CustomersTab.tsx';
 import { FunnelTab } from '../components/FunnelTab.tsx';
 import { SegmentsTab } from '../components/SegmentsTab.tsx';
@@ -8,6 +9,7 @@ const TABS = [
   ['customers', 'Customers', CustomersTab],
   ['segments', 'Segments', SegmentsTab],
   ['website', 'Website', FunnelTab],
+  ['competitors', 'Competitors', CompetitorsTab],
 ] as const;
 
 export function InsightsPage() {

@@ -158,11 +158,11 @@ function CampaignForm({ segment, onDone }: { segment: SegmentKey; onDone: () => 
       <div className="card-body">
         <label className="field">
           <span>Name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} required />
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
         </label>
         <label className="field">
           <span>Send by</span>
-          <select value={channel} onChange={(e) => setChannel(e.target.value as SegmentChannel)}>
+          <select className="select" value={channel} onChange={(e) => setChannel(e.target.value as SegmentChannel)}>
             {Object.entries(CHANNELS).map(([k, label]) => (
               <option key={k} value={k}>
                 {label}
@@ -172,17 +172,17 @@ function CampaignForm({ segment, onDone }: { segment: SegmentKey; onDone: () => 
         </label>
         <label className="field">
           <span>Leave out to compare (%)</span>
-          <input type="number" min={0} max={50} value={holdout} onChange={(e) => setHoldout(Number(e.target.value))} />
+          <input className="input" type="number" min={0} max={50} value={holdout} onChange={(e) => setHoldout(Number(e.target.value))} />
         </label>
         {channel === 'email' && (
           <>
             <label className="field">
               <span>Subject</span>
-              <input value={subject} onChange={(e) => setSubject(e.target.value)} required />
+              <input className="input" value={subject} onChange={(e) => setSubject(e.target.value)} required />
             </label>
             <label className="field">
               <span>Email</span>
-              <textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} required />
+              <textarea className="textarea" rows={6} value={body} onChange={(e) => setBody(e.target.value)} required />
             </label>
             <p className="subtle">Goes out in sending hours, about 40 a day, with an unsubscribe link.</p>
           </>
@@ -191,7 +191,7 @@ function CampaignForm({ segment, onDone }: { segment: SegmentKey; onDone: () => 
           <>
             <label className="field">
               <span>Template</span>
-              <select value={picked} onChange={(e) => (setPicked(e.target.value), setValues([]))} required>
+              <select className="select" value={picked} onChange={(e) => (setPicked(e.target.value), setValues([]))} required>
                 <option value="">{templates.length ? 'Choose…' : 'No approved marketing templates'}</option>
                 {templates.map((t) => (
                   <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`}>
@@ -204,7 +204,7 @@ function CampaignForm({ segment, onDone }: { segment: SegmentKey; onDone: () => 
             {Array.from({ length: template?.variables ?? 0 }, (_, i) => (
               <label key={i} className="field">
                 <span>{`{{${i + 1}}}`}</span>
-                <input value={values[i] ?? ''} placeholder={i === 0 ? 'First name' : ''} required={i > 0} onChange={(e) => setValues((v) => Object.assign([...v], { [i]: e.target.value }))} />
+                <input className="input" value={values[i] ?? ''} placeholder={i === 0 ? 'First name' : ''} required={i > 0} onChange={(e) => setValues((v) => Object.assign([...v], { [i]: e.target.value }))} />
               </label>
             ))}
           </>

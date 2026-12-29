@@ -4,7 +4,7 @@ import path from 'node:path';
 import { SCHEMA_CONTENT, migrateContent } from './content.ts';
 import { migrateVideoAuto } from './content-video-auto.ts';
 import { SCHEMA_VIDEO } from './content-video.ts';
-import { SCHEMA_HEALTH, SCHEMA_INSIGHTS, SCHEMA_RECOVERY, SCHEMA_SEGMENTS } from './insights-schema.ts';
+import { SCHEMA_HEALTH, SCHEMA_INSIGHTS, SCHEMA_RECOVERY, SCHEMA_SEGMENTS, SCHEMA_COMPETITORS } from './insights-schema.ts';
 import { SCHEMA_ACC, SCHEMA_ACC_BANK, SCHEMA_ACC_ASSETS, SCHEMA_ACC_AUTOPOST, SCHEMA_ACC_BUDGETS, SCHEMA_ACC_DOCS, SCHEMA_ACC_EXPENSES, SCHEMA_ACC_RECON, SCHEMA_ACC_RULES } from './acc-schema.ts';
 
 export type Db = DatabaseSync;
@@ -529,6 +529,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_HEALTH);
   db.exec(SCHEMA_RECOVERY);
   db.exec(SCHEMA_SEGMENTS);
+  db.exec(SCHEMA_COMPETITORS);
   // The chat menu bot: where each person is in the menu, and which button they tapped.
   db.exec(`CREATE TABLE IF NOT EXISTS bot_sessions (
     channel    TEXT NOT NULL,            -- whatsapp | instagram | facebook | try

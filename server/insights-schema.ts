@@ -92,3 +92,24 @@ CREATE TABLE IF NOT EXISTS segment_members (
 );
 CREATE INDEX IF NOT EXISTS idx_segment_members_due ON segment_members(status);
 `;
+
+export const SCHEMA_COMPETITORS = `
+CREATE TABLE IF NOT EXISTS competitor_products (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT    NOT NULL,
+  url         TEXT    NOT NULL,
+  our_item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+  grams       REAL,
+  created_at  TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS competitor_observations (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id INTEGER NOT NULL REFERENCES competitor_products(id) ON DELETE CASCADE,
+  price      REAL,
+  currency   TEXT,
+  in_stock   INTEGER,           -- 1, 0, or NULL when the page doesn't say
+  error      TEXT,
+  seen_at    TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_competitor_obs ON competitor_observations(product_id, id);
+`;

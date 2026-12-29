@@ -1,5 +1,6 @@
 import type { ErrorEntry } from '../shared/error-log.ts';
 import type { HealthReport } from '../shared/health.ts';
+import type { CompetitorInput, CompetitorReport } from '../shared/competitors.ts';
 import type { SegmentCampaignInput, SegmentReport } from '../shared/segments.ts';
 import type { CustomerReport } from '../shared/customers.ts';
 import type { FunnelReport, RecoveryReport } from '../shared/funnel.ts';
@@ -1590,3 +1591,17 @@ const privacy = <T>(action: string, body: object) => request<T>(`/insights/priva
 export const exportPerson = (lead_id: number) => privacy<object>('export', { lead_id });
 export const erasePreview = (lead_id: number) => privacy<{ names: string[]; emails: string[]; phones: string[]; orders: number }>('preview', { lead_id });
 export const erasePerson = (lead_id: number) => privacy<{ orders: number; customers: number }>('erase', { lead_id, confirm: 'ERASE' });
+
+export const useCompetitors = () => useQuery({ queryKey: ['insights', 'competitors'], queryFn: () => request<CompetitorReport>('/insights/competitors') });
+export const useCompetitorChange = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (c: { add: CompetitorInput } | { check: number } | { remove: number }) =>
+      'add' in c
+        ? request<CompetitorReport>('/insights/competitors', { method: 'POST', body: JSON.stringify(c.add) })
+        : 'check' in c
+          ? request<CompetitorReport>(`/insights/competitors/${c.check}/check`, { method: 'POST' })
+          : request<CompetitorReport>(`/insights/competitors/${c.remove}`, { method: 'DELETE' }),
+    onSuccess: (data) => qc.setQueryData(['insights', 'competitors'], data),
+  });
+};

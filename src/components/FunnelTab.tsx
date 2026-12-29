@@ -97,7 +97,7 @@ export function FunnelTab() {
           </label>
           <label className="bot-check">
             Count a checkout as unfinished after{' '}
-            <select value={r.settings.cart_hours} onChange={(e) => save.mutate({ cart_hours: Number(e.target.value) })}>
+            <select className="select" value={r.settings.cart_hours} onChange={(e) => save.mutate({ cart_hours: Number(e.target.value) })}>
               {[1, 2, 4, 8, 24].map((h) => <option key={h} value={h}>{h} {h === 1 ? 'hour' : 'hours'}</option>)}
             </select>
           </label>

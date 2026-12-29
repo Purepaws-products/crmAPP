@@ -8,6 +8,7 @@ import { funnelReport } from './funnel.ts';
 import { recoveryReport, saveRecoverySettings, shopToken } from './recovery.ts';
 import { segmentReport, startCampaign } from './segments.ts';
 import { erasePerson, exportPerson, previewErase } from './privacy.ts';
+import { addProduct, checkProduct, competitorReport, removeProduct } from './competitors.ts';
 import { SEGMENT_KEYS } from '../shared/segments.ts';
 
 export interface InsightsDeps {
@@ -59,6 +60,29 @@ export function insightsRouter(db: Db, deps: InsightsDeps) {
   });
   r.post('/privacy/erase', (req, res) => {
     res.json(erasePerson(db, parse(person.extend({ confirm: z.literal('ERASE') }), req.body), deps.uploadsDir));
+  });
+
+  r.get('/competitors', (_req, res) => {
+    res.json(competitorReport(db));
+  });
+  const watched = z.object({
+    name: z.string().trim().min(1).max(100),
+    url: z.string().trim().url().max(1000),
+    our_item_id: z.number().int().positive().nullable(),
+    grams: z.number().positive().max(100_000).nullable(),
+  });
+  r.post('/competitors', async (req, res) => {
+    await addProduct(db, parse(watched, req.body));
+    res.json(competitorReport(db));
+  });
+  const id = z.object({ id: z.coerce.number().int().positive() });
+  r.post('/competitors/:id/check', async (req, res) => {
+    await checkProduct(db, parse(id, req.params).id);
+    res.json(competitorReport(db));
+  });
+  r.delete('/competitors/:id', (req, res) => {
+    removeProduct(db, parse(id, req.params).id);
+    res.json(competitorReport(db));
   });
 
   r.get('/customers', (req, res) => {

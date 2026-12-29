@@ -6,6 +6,7 @@
 // nobody uses it, so every check sends today's summary if it hasn't gone out yet. The same check
 // queues the B2B invoice reminders that are due.
 import { healthReport, jobFailed, jobOk, jobScheduled } from './health.ts';
+import { competitorChanges } from './competitors.ts';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { enqueue, rupees } from './whatsapp.ts';
 import { reportSettings } from './ads-report.ts';
@@ -139,7 +140,8 @@ export async function runSummary(db: Db, deps: SummaryDeps, now = new Date(), fo
 /** A line for the morning email when something has stopped. */
 const stoppedLine = (db: Db) => {
   const stopped = healthReport(db).problems.filter((p) => p.kind === 'stopped');
-  return stopped.length ? `\nNeeds attention: ${stopped.map((p) => p.title).join('; ')}` : '';
+  const rivals = competitorChanges(db).slice(0, 5);
+  return (stopped.length ? `\nNeeds attention: ${stopped.map((p) => p.title).join('; ')}` : '') + (rivals.length ? `\nCompetitors: ${rivals.join('; ')}` : '');
 };
 
 let running = false;
