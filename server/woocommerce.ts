@@ -8,6 +8,8 @@
 //    that someone changed in the CRM.
 import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
+import { erasedSince } from './privacy.ts';
+import { addressHash } from './suppression.ts';
 import { addActivity } from './repository.ts';
 import { CLOSED_STAGES, type Stage, type StoreSyncStatus } from '../shared/domain.ts';
 import { importWooOrders, type WooOrderFull } from './order-sync.ts';
@@ -142,6 +144,12 @@ export async function syncWooCommerce(db: Db, fetcher: Fetcher, defaultOwner: st
   );
 
   const upsertLead = (email: string, a: WooAddress, first: string, last: string, createdAt: string): number => {
+    // Someone erased here: their older store records stay anonymous.
+    if (erasedSince(db, email, createdAt)) {
+      const blank = findLead.get(SOURCE, `erased:${addressHash(email)}`) as LeadRow | undefined;
+      if (blank) return blank.id;
+      return Number(insertLead.run('Erased', '', `${addressHash(email).slice(0, 16)}@erased.invalid`, null, 'Individual', defaultOwner, createdAt, now, createdAt, SOURCE, `erased:${addressHash(email)}`).lastInsertRowid);
+    }
     const existing = findLead.get(SOURCE, email) as LeadRow | undefined;
     const company = clean(a.company);
     const phone = clean(a.phone) || null;

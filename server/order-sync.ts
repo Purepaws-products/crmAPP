@@ -6,6 +6,7 @@
 import { jobFailed, jobOk, jobScheduled } from './health.ts';
 import { saveAttribution, saveCoupons, saveShipping } from './attribution.ts';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
+import { erasedSince } from './privacy.ts';
 import { getItemBySku } from './inventory.ts';
 import {
   applyCourierUpdate,
@@ -235,6 +236,8 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
           const placedMs = new Date(placedAt).getTime();
           const beforeLive = placedMs < live;
           const history = beforeLive && !(target === 'new' && placedMs >= live - HISTORY_DAYS * 86_400_000);
+          // Someone erased since this order was placed stays anonymous.
+          const erased = erasedSince(db, email, placedAt) || erasedSince(db, b.phone || s.phone, placedAt);
           const id = insertOrder(db, {
             channel: 'website',
             external_source: 'woocommerce',
@@ -274,6 +277,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
               return { item_id: item?.id ?? null, sku, name: clean(l.name) ?? sku, quantity: qty, unit_price: Number(l.price) || 0, line_total: Number(l.total) || 0 };
             }),
           });
+          if (erased) db.prepare("UPDATE orders SET customer_name = 'Erased', phone = NULL, phone_raw = NULL, email = NULL, address_1 = NULL, address_2 = NULL, payment_ref = NULL, lead_id = NULL WHERE id = ?").run(id);
           saveAttribution(db, id, o.meta_data);
           saveCoupons(db, id, o.coupon_lines);
           saveShipping(db, id, o.shipping_total);

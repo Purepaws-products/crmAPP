@@ -148,6 +148,7 @@ const previewSchema = z.object({
 import { businessRouter } from './business-routes.ts';
 import { insightsRouter } from './insights-routes.ts';
 import { shopWebhook, stopMailRouter } from './recovery.ts';
+import { resendWebhook } from './resend-hook.ts';
 import { guardSender } from './suppression.ts';
 import { outreachRouter } from './prospect-routes.ts';
 import { currentBalances } from './ad-balance.ts';
@@ -250,6 +251,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
   // What visitors do on the store, from the CRM's WordPress plugin.
   app.use('/hooks/shop', shopWebhook(db, auth.secret));
+  // Bounces and spam complaints from the email service.
+  app.use('/hooks/resend', resendWebhook(db, process.env.RESEND_WEBHOOK_SECRET?.trim() || null));
   app.use('/stop-mail', stopMailRouter(db, auth.secret));
   app.use(express.json({ limit: '200kb' }));
 
@@ -477,7 +480,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     crmUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     balances: () => currentBalances(db, { env: opts.metaEnv, metaGet: opts.metaGet, googleSearch: opts.googleSearch }),
   }));
-  api.use('/insights', insightsRouter(db, { secret: auth.secret, publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null }));
+  api.use('/insights', insightsRouter(db, { secret: auth.secret, publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null, uploadsDir }));
   api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, googleSearch: opts.googleSearch, googleMutate: opts.googleMutate, googlePost: opts.googlePost, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
   // The error log: problems kept for the owner to read and fix.

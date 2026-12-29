@@ -7,11 +7,13 @@ import { customerReport } from './customers.ts';
 import { funnelReport } from './funnel.ts';
 import { recoveryReport, saveRecoverySettings, shopToken } from './recovery.ts';
 import { segmentReport, startCampaign } from './segments.ts';
+import { erasePerson, exportPerson, previewErase } from './privacy.ts';
 import { SEGMENT_KEYS } from '../shared/segments.ts';
 
 export interface InsightsDeps {
   secret: string;
   publicUrl: string | null;
+  uploadsDir: string | null;
 }
 
 export function insightsRouter(db: Db, deps: InsightsDeps) {
@@ -45,6 +47,18 @@ export function insightsRouter(db: Db, deps: InsightsDeps) {
   r.post('/segments', (req, res) => {
     startCampaign(db, parse(campaign, req.body));
     res.json(segmentReport(db));
+  });
+
+  // A customer asking for their data, or asking to be forgotten.
+  const person = z.object({ lead_id: z.number().int().positive().optional(), email: z.string().max(200).optional(), phone: z.string().max(20).optional() });
+  r.post('/privacy/export', (req, res) => {
+    res.json(exportPerson(db, parse(person, req.body)));
+  });
+  r.post('/privacy/preview', (req, res) => {
+    res.json(previewErase(db, parse(person, req.body)));
+  });
+  r.post('/privacy/erase', (req, res) => {
+    res.json(erasePerson(db, parse(person.extend({ confirm: z.literal('ERASE') }), req.body), deps.uploadsDir));
   });
 
   r.get('/customers', (req, res) => {

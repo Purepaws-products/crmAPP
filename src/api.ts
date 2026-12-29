@@ -1585,3 +1585,8 @@ export const useAnalyseBuyers = () =>
     mutationFn: () =>
       request<{ headline: string; psychology: { pattern: string; why: string }[]; actions: { action: string; where: string; expected: string }[] }>('/outreach/buyers/analyse', { method: 'POST' }),
   });
+
+const privacy = <T>(action: string, body: object) => request<T>(`/insights/privacy/${action}`, { method: 'POST', body: JSON.stringify(body) });
+export const exportPerson = (lead_id: number) => privacy<object>('export', { lead_id });
+export const erasePreview = (lead_id: number) => privacy<{ names: string[]; emails: string[]; phones: string[]; orders: number }>('preview', { lead_id });
+export const erasePerson = (lead_id: number) => privacy<{ orders: number; customers: number }>('erase', { lead_id, confirm: 'ERASE' });

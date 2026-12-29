@@ -22,6 +22,7 @@ import {
   type ActivityType,
 } from '../../shared/domain.ts';
 import { useAddActivity, useDeleteLead, useLead, useUnsubscribeLead, useUpdateLead } from '../api.ts';
+import { CustomerData } from './CustomerData.tsx';
 import { WaConsentRow } from './WaConsent.tsx';
 import { fmtCurrency, fmtDate, fmtRelative } from '../format.ts';
 import { LeadForm, leadToInput } from './LeadForm.tsx';
@@ -265,6 +266,7 @@ function DrawerContent({ id, onClose }: { id: number; onClose: () => void }) {
             })}
           </ul>
         </section>
+        <CustomerData leadId={lead.id} onErased={() => (toast('Customer erased'), onClose())} />
       </div>
 
       <div className="drawer-footer">
