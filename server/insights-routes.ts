@@ -6,6 +6,8 @@ import { parse } from './http.ts';
 import { customerReport } from './customers.ts';
 import { funnelReport } from './funnel.ts';
 import { recoveryReport, saveRecoverySettings, shopToken } from './recovery.ts';
+import { segmentReport, startCampaign } from './segments.ts';
+import { SEGMENT_KEYS } from '../shared/segments.ts';
 
 export interface InsightsDeps {
   secret: string;
@@ -23,6 +25,26 @@ export function insightsRouter(db: Db, deps: InsightsDeps) {
   r.put('/recovery', (req, res) => {
     saveRecoverySettings(db, parse(z.object({ email_on: z.boolean().optional(), cart_hours: z.number().int().min(1).max(24).optional() }), req.body));
     res.json(recoveryReport(db));
+  });
+
+  r.get('/segments', (_req, res) => {
+    res.json(segmentReport(db));
+  });
+  const campaign = z.object({
+    name: z.string().trim().min(1).max(80),
+    segment: z.enum(SEGMENT_KEYS),
+    channel: z.enum(['whatsapp', 'email', 'ads']),
+    holdout_pct: z.number().int().min(0).max(50),
+    template: z.string().max(100).optional(),
+    language: z.string().max(20).optional(),
+    params: z.array(z.object({ type: z.enum(['first_name', 'text']), value: z.string().max(500) })).max(10).optional(),
+    subject: z.string().max(200).optional(),
+    body: z.string().max(5000).optional(),
+    button_label: z.string().max(40).nullish(),
+  });
+  r.post('/segments', (req, res) => {
+    startCampaign(db, parse(campaign, req.body));
+    res.json(segmentReport(db));
   });
 
   r.get('/customers', (req, res) => {

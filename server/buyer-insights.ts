@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { Db } from './db.ts';
 import { shippingRules } from './wa-shop.ts';
 import { sold } from './sold.ts';
+import { SEGMENT_INFO, SEGMENT_KEYS, segmentOf } from '../shared/segments.ts';
 import type { ContentCaller } from './content-ai.ts';
 import type { BuyerInsights } from '../shared/prospects.ts';
 
@@ -59,17 +60,9 @@ export function buyerInsights(db: Db, now = new Date()): BuyerInsights {
   for (const c of customers) {
     const since = (now.getTime() - Date.parse(c[c.length - 1].placed_at)) / DAY;
     const n = c.length;
-    put(n >= 3 && since <= 60 ? 'champions' : n >= 2 && since <= 90 ? 'loyal' : n === 1 && since <= 30 ? 'new' : n >= 2 && since <= 180 ? 'at_risk' : since <= 180 ? 'one_time' : 'lost', c);
+    put(segmentOf(n, since), c);
   }
-  const SEG: Record<string, [string, string]> = {
-    champions: ['Champions', '3+ orders, bought in the last 2 months. Ask them for reviews and referrals; early access to new flavours.'],
-    loyal: ['Loyal', 'Came back at least once lately. A reorder reminder just before their usual gap keeps the habit.'],
-    new: ['New this month', 'First order in the last 30 days. The second order is the hardest: a thank-you and a next-flavour suggestion.'],
-    at_risk: ['Slipping away', 'Repeat buyers quiet for 3–6 months. A personal "we miss you" with a small reason to come back.'],
-    one_time: ['Tried once', 'One order, 1–6 months ago. Usually a taste or price question: a sampler or a different flavour.'],
-    lost: ['Gone quiet', 'Nothing for 6+ months. Cheapest to reach with ads to a customer list, not discounts.'],
-  };
-  const segments = Object.entries(SEG).map(([key, [label, hint]]) => ({ key, label, hint, customers: seg.get(key)?.customers ?? 0, revenue: Math.round(seg.get(key)?.revenue ?? 0) }));
+  const segments = SEGMENT_KEYS.map((key) => ({ key, label: SEGMENT_INFO[key].label, hint: `${SEGMENT_INFO[key].rule}. ${SEGMENT_INFO[key].idea}`, customers: seg.get(key)?.customers ?? 0, revenue: Math.round(seg.get(key)?.revenue ?? 0) }));
 
   // When they order (India time).
   const wd = Array(7).fill(0);

@@ -33,6 +33,7 @@ import { syncAudience } from './audience.ts';
 import { resetJobs, scheduleHealthCheck } from './health.ts';
 import { scheduleRecovery } from './recovery.ts';
 import { guardSender } from './suppression.ts';
+import { scheduleSegments } from './segments.ts';
 import { httpGraph, scheduleContent, socialConfigFromEnv } from './content-publish.ts';
 
 const port = Number(process.env.PORT ?? 3001);
@@ -157,6 +158,8 @@ if (auth.password) {
 }
 // Failed payments and unfinished checkouts (WhatsApp and email switches), and old store events wiped.
 if (auth.password) scheduleRecovery(db, { email, sender: email ? resendSender(email) : null, secret: auth.secret });
+// Emails to customer segments, a few at a time.
+if (auth.password && email) scheduleSegments(db, { email, sender: resendSender(email), secret: auth.secret });
 // Watches the jobs and feeds above, and tells the owner when one stops.
 scheduleHealthCheck(db, { sender: email && auth.password ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
 if (!auth.password) console.warn('APP_PASSWORD is not set: anyone who can reach this server can use the CRM.');

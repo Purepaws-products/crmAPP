@@ -2,9 +2,11 @@
 import { useSearchParams } from 'react-router-dom';
 import { CustomersTab } from '../components/CustomersTab.tsx';
 import { FunnelTab } from '../components/FunnelTab.tsx';
+import { SegmentsTab } from '../components/SegmentsTab.tsx';
 
 const TABS = [
   ['customers', 'Customers', CustomersTab],
+  ['segments', 'Segments', SegmentsTab],
   ['website', 'Website', FunnelTab],
 ] as const;
 

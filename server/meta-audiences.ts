@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 import { getSetting, setSetting, type Db } from './db.ts';
 import type { MetaAdsConfig, MetaPost } from './meta-ads.ts';
 import { AUDIENCE_KEYS, AUDIENCE_LABELS, type AudienceKey, type AudienceStatus } from '../shared/marketing.ts';
+import { segmentPeople } from './segments.ts';
+import type { SegmentKey } from '../shared/segments.ts';
 
 /** Orders that count as sales (all channels). */
 const SOLD = "payment_status IN ('paid', 'cod', 'credit') AND stage != 'cancelled'";
@@ -17,6 +19,7 @@ interface Person {
 
 /** The people on one list, one per customer (matched by email, else phone). */
 export function audienceMembers(db: Db, key: AudienceKey, today = new Date().toISOString().slice(0, 10)): Person[] {
+  if (key.startsWith('seg_')) return segmentPeople(db, key.slice(4) as SegmentKey, new Date(`${today}T23:59:59Z`));
   const rows = db
     .prepare(
       `SELECT LOWER(TRIM(email)) email, phone, COUNT(*) n, MAX(date(placed_at, '+330 minutes')) last

@@ -65,3 +65,30 @@ CREATE TABLE IF NOT EXISTS email_suppressions (
   at         TEXT NOT NULL
 );
 `;
+
+export const SCHEMA_SEGMENTS = `
+-- A message to one segment, with some people deliberately left out to compare against.
+CREATE TABLE IF NOT EXISTS segment_campaigns (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT    NOT NULL,
+  segment      TEXT    NOT NULL,
+  channel      TEXT    NOT NULL,          -- whatsapp | email | ads
+  holdout_pct  INTEGER NOT NULL,
+  subject      TEXT,                      -- email, or the WhatsApp template
+  body         TEXT,
+  button_label TEXT,
+  created_at   TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS segment_members (
+  campaign_id INTEGER NOT NULL REFERENCES segment_campaigns(id) ON DELETE CASCADE,
+  person      TEXT    NOT NULL,           -- see server/customers.ts
+  name        TEXT,
+  phone       TEXT,
+  email       TEXT,
+  holdout     INTEGER NOT NULL,
+  status      TEXT    NOT NULL,           -- held | queued | sent | failed | listed
+  sent_at     TEXT,
+  PRIMARY KEY (campaign_id, person)
+);
+CREATE INDEX IF NOT EXISTS idx_segment_members_due ON segment_members(status);
+`;

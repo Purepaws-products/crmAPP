@@ -1,5 +1,6 @@
 import type { ErrorEntry } from '../shared/error-log.ts';
 import type { HealthReport } from '../shared/health.ts';
+import type { SegmentCampaignInput, SegmentReport } from '../shared/segments.ts';
 import type { CustomerReport } from '../shared/customers.ts';
 import type { FunnelReport, RecoveryReport } from '../shared/funnel.ts';
 import type { GoogleAdInput, GooglePlace, GoogleTest, GoogleTestInput, GoogleTestSuggestions } from '../shared/google-tests.ts';
@@ -1436,6 +1437,15 @@ export const useCustomerReport = (shops: boolean) =>
 
 export const useFunnel = (days: number) =>
   useQuery({ queryKey: ['insights', 'funnel', days], queryFn: () => request<{ funnel: FunnelReport; recovery: RecoveryReport }>(`/insights/funnel?days=${days}`) });
+export const useSegments = () => useQuery({ queryKey: ['insights', 'segments'], queryFn: () => request<SegmentReport>('/insights/segments') });
+export const useStartCampaign = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (c: SegmentCampaignInput) => request<SegmentReport>('/insights/segments', { method: 'POST', body: JSON.stringify(c) }),
+    onSuccess: (data) => qc.setQueryData(['insights', 'segments'], data),
+  });
+};
+
 export const useRecoverySettings = () => {
   const qc = useQueryClient();
   return useMutation({

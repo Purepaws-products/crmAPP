@@ -134,12 +134,28 @@ export interface StoreCoupon {
 }
 
 /** Customer lists sent to Meta as Custom Audiences. */
-export const AUDIENCE_KEYS = ['all_buyers', 'repeat_buyers', 'lapsed_buyers'] as const;
+export const AUDIENCE_KEYS = [
+  'all_buyers',
+  'repeat_buyers',
+  'lapsed_buyers',
+  'seg_champions',
+  'seg_loyal',
+  'seg_new',
+  'seg_at_risk',
+  'seg_one_time',
+  'seg_lost',
+] as const;
 export type AudienceKey = (typeof AUDIENCE_KEYS)[number];
 export const AUDIENCE_LABELS: Record<AudienceKey, string> = {
   all_buyers: 'All buyers',
   repeat_buyers: 'Repeat buyers (2+ orders)',
   lapsed_buyers: 'Lapsed buyers (no order in 90 days)',
+  seg_champions: 'Segment: champions',
+  seg_loyal: 'Segment: loyal',
+  seg_new: 'Segment: new this month',
+  seg_at_risk: 'Segment: slipping away',
+  seg_one_time: 'Segment: tried once',
+  seg_lost: 'Segment: gone quiet',
 };
 
 export interface AudienceStatus {
