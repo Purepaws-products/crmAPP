@@ -1,9 +1,12 @@
-// Insights → Competitors: whether you are dearer or cheaper per 100 g, what changed, and every page watched.
+// Insights → Competitors: where you sit on price, what they sell that you don't, what changed, and every
+// page watched. The figures are worked out in shared/competitor-analysis.ts.
 import { useState } from 'react';
 import { useCompetitorChange, useCompetitors } from '../api.ts';
 import { fmtCurrency } from '../format.ts';
-import { isMultiPack, meatOf, type CompetitorChange, type CompetitorProduct } from '../../shared/competitors.ts';
-import { RankBars, type Bar } from './Bars.tsx';
+import { isMultiPack, type CompetitorChange, type CompetitorProduct, type CompetitorReport } from '../../shared/competitors.ts';
+import { analyse, toCsv } from '../../shared/competitor-analysis.ts';
+import { RankBars } from './Bars.tsx';
+import { Kpi } from './Charts.tsx';
 
 const day = (at: string) => new Date(at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const money = (n: number) => fmtCurrency(Math.round(n));
@@ -11,11 +14,61 @@ const adLibrary = (name: string) => `https://www.facebook.com/ads/library/?activ
 
 const sentence = (c: CompetitorChange) =>
   c.kind === 'out' ? 'ran out of stock' : c.kind === 'back' ? 'is back in stock' : c.kind === 'new' ? `is new${c.to ? ` at ${money(c.to)}` : ''}` : `is ${c.kind}: ${money(c.from!)} → ${money(c.to!)}`;
+const MARK: Record<CompetitorChange['kind'], string> = { cheaper: '▼', dearer: '▲', out: '✕', back: '✓', new: '+' };
 
-const median = (n: number[]) => {
-  const s = [...n].sort((a, b) => a - b);
-  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
-};
+type Group = ReturnType<typeof analyse>['groups'][number];
+
+/** One line per seller, one dot per price, on a shared scale. Products at the same price share a dot. */
+function PriceMap({ group }: { group: Group }) {
+  const all = group.rows.flatMap((r) => r.points.map((p) => p.value));
+  const pad = (Math.max(...all) - Math.min(...all)) * 0.12 || all[0] * 0.2;
+  const [low, high] = [Math.min(...all) - pad, Math.max(...all) + pad];
+  const at = (v: number) => `${((v - low) / (high - low)) * 100}%`;
+  return (
+    <div className="price-map">
+      {group.rows.map((row) => {
+        const dots = [...new Set(row.points.map((p) => Math.round(p.value)))];
+        return (
+          <div key={row.seller} className={`price-row ${row.you ? 'you' : ''}`}>
+            <span className="price-seller">{row.seller}</span>
+            <span className="price-line">
+              {dots.map((v) => {
+                const here = row.points.filter((p) => Math.round(p.value) === v);
+                return (
+                  <span key={v} className="price-dot" style={{ left: at(v) }} tabIndex={0} title={here.map((p) => p.name).join('\n')}>
+                    <span className="num">
+                      {money(v)}
+                      {here.length > 1 && <span className="subtle"> ×{here.length}</span>}
+                    </span>
+                  </span>
+                );
+              })}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Stock({ stock }: { stock: CompetitorProduct['stock'] }) {
+  const out = stock.filter((s) => !s.in).length;
+  return (
+    <span className="stock-strip" role="img" aria-label={`Out of stock on ${out} of ${stock.length} days read`}>
+      {stock.map((s) => (
+        <span key={s.day} className={s.in ? '' : 'out'} title={`${day(s.day)}: ${s.in ? 'in stock' : 'out of stock'}`} />
+      ))}
+    </span>
+  );
+}
+
+function download(r: CompetitorReport) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff', toCsv(r)], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'competitor-prices.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 
 /** The price over time, drawn only once it has moved. */
 function Trend({ history }: { history: CompetitorProduct['history'] }) {
@@ -42,70 +95,136 @@ export function CompetitorsTab() {
   if (!r) return <div className="loading">Loading…</div>;
 
   const reading = r.products.filter((p) => !p.checked_at).length;
-  const meats = [...new Set([...r.products, ...r.ours].map((p) => meatOf(p.name)))].sort();
-  const shops = [...new Set(r.products.map((p) => p.shop))];
+  const a = analyse(r);
+  const main = a.groups.find((g) => g.gap != null);
+  const card = (title: React.ReactNode, children: React.ReactNode, action?: React.ReactNode) => (
+    <section className="card biz-card">
+      <div className="card-header">
+        <h2>{title}</h2>
+        {action}
+      </div>
+      <div className="card-body">{children}</div>
+    </section>
+  );
 
   return (
     <>
-      {r.changes.length > 0 && (
-        <section className="card biz-card">
-          <div className="card-header">
-            <h2>Changed in the last 14 days</h2>
+      {r.products.length > 0 && (
+        <>
+          <div className="kpis">
+            <Kpi label="Watching" value={String(r.products.length)} sub={`products from ${a.shops.length} seller${a.shops.length === 1 ? '' : 's'}`} />
+            <Kpi
+              label="Your price per 100 g"
+              value={main ? `${Math.abs(main.gap!)}% ${main.gap! > 0 ? 'dearer' : 'cheaper'}` : '–'}
+              sub={main ? `than their middle price, ${main.meat.toLowerCase()}` : 'needs pack sizes, theirs and yours'}
+            />
+            <Kpi label="Out of stock now" value={String(a.outNow.length)} sub="of theirs" />
+            <Kpi label="Changes" value={String(r.changes.length)} sub="in the last 14 days" />
           </div>
-          <div className="card-body">
-            <ul className="actions">
-              {r.changes.slice(0, 8).map((c, i) => (
-                <li key={i}>
-                  <span>
-                    <strong>{c.shop}</strong> {c.name} {sentence(c)}
-                  </span>
-                  <span className="subtle">{day(c.at)}</span>
-                </li>
-              ))}
-            </ul>
+
+          {a.takeaways.length > 0 &&
+            card(
+              'What this tells you',
+              <ul className="actions">
+                {a.takeaways.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>,
+            )}
+
+          {a.groups.length > 0 &&
+            card(
+              'Price per 100 g',
+              <>
+                {a.groups.map((g) => (
+                  <div key={g.meat}>
+                    <h3 className="price-title">{g.meat}</h3>
+                    <PriceMap group={g} />
+                  </div>
+                ))}
+                <p className="subtle">Cheaper is to the left. Point at a dot to see the products. Each kind has its own scale.</p>
+              </>,
+            )}
+
+          <div className="chart-pair">
+            {card(
+              'Cheapest way to try their jerky',
+              <>
+                <RankBars
+                  bars={[...a.sellers]
+                    .sort((x, y) => x.entry!.price - y.entry!.price)
+                    .map((s) => ({ key: s.name, label: s.name, you: s.you, sub: `${s.entry!.name}${s.entry!.grams ? `, ${s.entry!.grams} g` : ''}`, value: s.entry!.price, shown: money(s.entry!.price) }))}
+                />
+                <p className="subtle">The cheapest single pack of jerky from each.</p>
+              </>,
+            )}
+            {card(
+              'Their bundle discounts',
+              a.bundles.length ? (
+                <>
+                  <RankBars bars={a.bundles.map((b) => ({ key: b.shop + b.name, label: b.name, sub: `${money(b.each)} a pack, ${b.packs} packs`, value: Math.max(0, b.off), shown: `${b.off}%` }))} />
+                  <p className="subtle">Against their usual single pack of the same meat. "5 flavours" is counted as 5 packs.</p>
+                </>
+              ) : (
+                <p className="subtle">No bundles found whose pack count is in the name.</p>
+              ),
+            )}
           </div>
-        </section>
+
+          {a.flavours.length > 0 &&
+            card(
+              'Jerky flavours',
+              <>
+                <div className="table-wrap">
+                  <table className="table matrix">
+                    <thead>
+                      <tr>
+                        <th>Flavour</th>
+                        <th>You</th>
+                        {a.shops.map((s) => (
+                          <th key={s}>{s}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {a.flavours.map((f) => (
+                        <tr key={f.flavour}>
+                          <td>{f.flavour}</td>
+                          {[f.you, ...f.shops].map((n, i) => (
+                            <td key={i}>
+                              <span className={`has ${i === 0 ? 'you' : ''} ${n ? 'yes' : ''}`} title={`${n} product${n === 1 ? '' : 's'}`}>
+                                {n || ''}
+                              </span>
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="subtle">Read from product names, so an unusual name can be missed. Yours are products with a sale price and pack size.</p>
+              </>,
+            )}
+
+          {r.changes.length > 0 &&
+            card(
+              'Changed in the last 14 days',
+              <ul className="actions">
+                {r.changes.slice(0, 10).map((c, i) => (
+                  <li key={i}>
+                    <span>
+                      <span aria-hidden>{MARK[c.kind]} </span>
+                      <strong>{c.shop}</strong> {c.name} {sentence(c)}
+                    </span>
+                    <span className="subtle">{day(c.at)}</span>
+                  </li>
+                ))}
+              </ul>,
+            )}
+        </>
       )}
 
-      {meats.map((meat) => {
-        const theirs = r.products.filter((p) => meatOf(p.name) === meat && p.per_100g != null);
-        if (!theirs.length) return null;
-        const ours = r.ours.filter((o) => meatOf(o.name) === meat);
-        const mine = ours.length ? median(ours.map((o) => o.per_100g)) : null;
-        const middle = median(theirs.map((p) => p.per_100g!));
-        const gap = mine ? Math.round(((mine - middle) / middle) * 100) : null;
-        const bars: Bar[] = [
-          ...theirs.map((p) => ({
-            key: `p${p.id}`,
-            label: p.name,
-            sub: `${p.shop} · ${money(p.price!)} for ${p.grams} g${p.in_stock === false ? ' · out of stock' : ''}`,
-            value: p.per_100g!,
-            shown: money(p.per_100g!),
-            faded: p.in_stock === false,
-            href: p.url,
-          })),
-          ...ours.map((o) => ({ key: `o${o.id}`, label: `You: ${o.name}`, sub: `${money(o.price)} for ${o.grams} g`, value: o.per_100g, shown: money(o.per_100g), you: true })),
-        ].sort((a, b) => a.value - b.value);
-        return (
-          <section key={meat} className="card biz-card">
-            <div className="card-header">
-              <h2>{meat}: price per 100 g</h2>
-            </div>
-            <div className="card-body">
-              <p className="verdict">
-                {gap == null
-                  ? `Theirs: middle price ${money(middle)}. Add a sale price and pack size to your own products in Inventory to compare.`
-                  : gap === 0
-                    ? `You are at their middle price of ${money(middle)}.`
-                    : `You are ${Math.abs(gap)}% ${gap > 0 ? 'dearer' : 'cheaper'} than their middle price (you ${money(mine!)}, them ${money(middle)}).`}
-              </p>
-              <RankBars bars={bars} />
-            </div>
-          </section>
-        );
-      })}
-
-      {shops.map((name) => {
+      {a.shops.map((name) => {
         const list = r.products.filter((p) => p.shop === name);
         const site = r.shops.find((s) => s.id === list[0]?.shop_id);
         const unsized = list.filter((p) => p.checked_at && !p.grams && !isMultiPack(p.name)).length;
@@ -142,6 +261,8 @@ export function CompetitorsTab() {
                   <button className="btn btn-sm">Set them all</button>
                 </form>
               )}
+              <details open={list.length <= 8}>
+              <summary>Show every product</summary>
               <div className="table-wrap">
                 <table className="table">
                   <thead>
@@ -150,7 +271,7 @@ export function CompetitorsTab() {
                       <th className="right">Price</th>
                       <th className="right">Grams</th>
                       <th className="hide-sm">Price trend</th>
-                      <th>Stock</th>
+                      <th>Stock, last 30 days</th>
                       <th />
                     </tr>
                   </thead>
@@ -181,7 +302,10 @@ export function CompetitorsTab() {
                         <td className="hide-sm">
                           <Trend history={p.history} />
                         </td>
-                        <td>{p.in_stock == null ? '–' : p.in_stock ? 'In stock' : 'Out'}</td>
+                        <td>
+                          {p.in_stock == null ? '–' : p.in_stock ? 'In stock' : 'Out'}
+                          {p.stock.length > 1 && <Stock stock={p.stock} />}
+                        </td>
                         <td className="right">
                           <button className="btn btn-sm" disabled={change.isPending} onClick={() => window.confirm(`Stop watching ${p.name}?`) && change.mutate({ remove: p.id })}>
                             Hide
@@ -192,6 +316,7 @@ export function CompetitorsTab() {
                   </tbody>
                 </table>
               </div>
+              </details>
             </div>
           </section>
         );
@@ -227,6 +352,11 @@ export function CompetitorsTab() {
               Watch page
             </button>
           </form>
+          {r.products.length > 0 && (
+            <button type="button" className="btn btn-sm" onClick={() => download(r)}>
+              Download all as a spreadsheet
+            </button>
+          )}
           {change.error && <p className="form-error">{change.error.message}</p>}
           <p className="subtle">
             {reading > 0 && `Reading ${reading} page${reading === 1 ? '' : 's'}, a few seconds each. `}

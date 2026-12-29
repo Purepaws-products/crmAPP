@@ -15,6 +15,8 @@ export interface CompetitorProduct {
   per_100g: number | null;
   /** Oldest first: each time the price moved, and the latest reading. */
   history: { at: string; price: number }[];
+  /** Stock on each of the last 30 days it was read, oldest first. */
+  stock: { day: string; in: boolean }[];
 }
 
 export interface CompetitorChange {

@@ -337,6 +337,7 @@ export function competitorReport(db: Db, now = new Date()): CompetitorReport {
       checked_at: seen[0]?.seen_at ?? null,
       per_100g: per100(price, p.grams),
       // Only the readings where the price moved, and the latest.
+      stock: [...new Map(good.filter((s) => s.in_stock != null).reverse().map((s) => [s.seen_at.slice(0, 10), !!s.in_stock]))].slice(-30).map(([day, inStock]) => ({ day, in: inStock })),
       history: points.filter((x, i) => i === 0 || i === points.length - 1 || x.price !== points[i - 1].price),
     };
   });
