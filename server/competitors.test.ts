@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from './db.ts';
-import { addProduct, checkDue, competitorChanges, competitorReport, fetchPublic, privateAddress, readOffer, robotsAllows, type PageFetcher } from './competitors.ts';
+import { addProduct, addShop, readName, removeProduct, setShopGrams, checkDue, competitorChanges, competitorReport, fetchPublic, privateAddress, readOffer, robotsAllows, type PageFetcher } from './competitors.ts';
 
 const NOW = new Date('2026-12-10T08:00:00Z');
 const page = (price: number, stock = 'InStock') =>
@@ -26,17 +26,44 @@ describe('Competitor watch', () => {
 
   test('a price change is shown and reported once', async () => {
     const db = openDb(':memory:');
-    await addProduct(db, { name: 'Other jerky', url: 'https://other.example/shop/jerky', our_item_id: null, grams: 100 }, site(page(300)), NOW);
+    await addProduct(db, { name: 'Other jerky', url: 'https://other.example/shop/jerky', grams: 100 }, site(page(300)), NOW);
     assert.equal(await checkDue(db, site(page(300)), NOW), 0);
     const later = new Date(NOW.getTime() + 24 * 3_600_000);
     assert.equal(await checkDue(db, site(page(270, 'OutOfStock')), later), 1);
     const [p] = competitorReport(db).products;
-    assert.deepEqual([p.price, p.was, p.per_100g, p.in_stock], [270, 300, 270, false]);
+    assert.deepEqual([p.price, p.history.map((h) => h.price), p.per_100g, p.in_stock], [270, [300, 270], 270, false]);
     assert.deepEqual(competitorChanges(db, later), ['Other jerky: price 300 → 270', 'Other jerky: out of stock']);
 
     await checkDue(db, site('', 'User-agent: *\nDisallow: /'), new Date(later.getTime() + 24 * 3_600_000));
     const [q] = competitorReport(db).products;
     assert.equal(q.price, 270);
     assert.match(q.error!, /asks programs not/);
+  });
+
+  test('a whole shop is found from its sitemap, and backs off when asked', async () => {
+    const db = openDb(':memory:');
+    const asked: string[] = [];
+    const shop: PageFetcher = async (url) => {
+      asked.push(url);
+      if (url.endsWith('/robots.txt')) return { status: 200, text: 'User-agent: *\nDisallow: /cart' };
+      if (url.endsWith('/sitemap.xml')) return { status: 200, text: '<sitemapindex><loc>https://rival.example/sitemap_products_1.xml?a=1&amp;b=2</loc><loc>https://rival.example/sitemap_blogs.xml</loc></sitemapindex>' };
+      if (url.includes('sitemap_products')) return { status: 200, text: '<urlset><loc>https://rival.example/products/buffalo-jerky</loc><loc>https://rival.example/products/sampler</loc><loc>https://elsewhere.example/products/x</loc></urlset>' };
+      const name = url.endsWith('sampler') ? 'Variety Pack' : 'Buffalo Jerky';
+      return { status: 200, text: `<script type="application/ld+json">{"@type":"Product","name":"${name}","description":"a
+b","offers":{"price":200,"availability":"InStock"}}</script>` };
+    };
+    assert.equal(await addShop(db, { name: '', url: 'rival.example' }, shop, NOW), 2);
+    await checkDue(db, async (url) => (url.includes('/products/') ? { status: 429, text: '' } : shop(url)), NOW);
+    assert.equal(competitorReport(db, NOW).products.filter((p) => p.checked_at).length, 0);
+    assert.equal(await checkDue(db, shop, NOW), 2);
+    const [s1] = competitorReport(db, NOW).shops;
+    setShopGrams(db, s1.id, 50);
+    const products = competitorReport(db, NOW).products;
+    assert.deepEqual(products.map((p) => [p.name, p.per_100g]), [['Buffalo Jerky', 400], ['Variety Pack', null]]);
+    removeProduct(db, products[1].id);
+    await checkDue(db, shop, new Date(NOW.getTime() + 25 * 3_600_000));
+    assert.equal(competitorReport(db, NOW).products.length, 1);
+    assert.ok(!asked.some((u) => u.includes('elsewhere') || u.includes('blogs')));
+    assert.equal(readName('<meta property="og:title" content="Chips 45g, 16 g protein">').grams, 45);
   });
 });

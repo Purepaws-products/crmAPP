@@ -530,6 +530,9 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_RECOVERY);
   db.exec(SCHEMA_SEGMENTS);
   db.exec(SCHEMA_COMPETITORS);
+  const watched = new Set((db.prepare('PRAGMA table_info(competitor_products)').all() as { name: string }[]).map((c) => c.name));
+  if (!watched.has('shop_id')) db.exec('ALTER TABLE competitor_products ADD COLUMN shop_id INTEGER REFERENCES competitor_shops(id) ON DELETE CASCADE');
+  if (!watched.has('ignored')) db.exec('ALTER TABLE competitor_products ADD COLUMN ignored INTEGER NOT NULL DEFAULT 0');
   // The chat menu bot: where each person is in the menu, and which button they tapped.
   db.exec(`CREATE TABLE IF NOT EXISTS bot_sessions (
     channel    TEXT NOT NULL,            -- whatsapp | instagram | facebook | try

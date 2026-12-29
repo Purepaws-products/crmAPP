@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useFunnel, useRecoverySettings } from '../api.ts';
 import { fmtCurrency, fmtDate } from '../format.ts';
 import { useToast } from './Toast.tsx';
+import { Columns } from './Bars.tsx';
 
 const KIND = { failed_payment: 'Failed payments', cart: 'Unfinished checkouts' } as const;
 
@@ -42,6 +43,11 @@ export function FunnelTab() {
                   </li>
                 ))}
               </ul>
+              <div className="mini-charts">
+                {([['view', 'Visits'], ['cart', 'Added to cart'], ['checkout', 'Reached checkout'], ['purchase', 'Orders']] as const).map(([key, label]) => (
+                  <Columns key={key} label={label} data={f.daily.map((d) => ({ x: fmtDate(d.day), y: d[key] }))} />
+                ))}
+              </div>
               <p className="subtle">Counted per visitor, since {fmtDate(f.since.slice(0, 10))}. The percentage is of the step above. The team's own visits are left out.</p>
               {!!f.products.length && (
                 <div className="table-wrap">

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useSegments, useStartCampaign, useWaStatus } from '../api.ts';
 import { fmtCurrency } from '../format.ts';
+import { Share } from './Bars.tsx';
 import { SEGMENT_INFO, type SegmentCampaign, type SegmentChannel, type SegmentKey } from '../../shared/segments.ts';
 
 const money = (n: number) => fmtCurrency(Math.round(n));
@@ -47,8 +48,14 @@ export function SegmentsTab() {
                         {SEGMENT_INFO[s.key].rule}. {SEGMENT_INFO[s.key].idea}
                       </div>
                     </td>
-                    <td className="right num">{s.customers}</td>
-                    <td className="right num hide-sm">{money(s.revenue)}</td>
+                    <td className="right num">
+                      {s.customers}
+                      <Share value={s.customers} of={r.segments.reduce((a, x) => a + x.customers, 0)} />
+                    </td>
+                    <td className="right num hide-sm">
+                      {money(s.revenue)}
+                      <Share value={s.revenue} of={r.segments.reduce((a, x) => a + x.revenue, 0)} />
+                    </td>
                     <td className="right num hide-sm">{s.whatsapp}</td>
                     <td className="right num hide-sm">{s.email}</td>
                     <td className="right">

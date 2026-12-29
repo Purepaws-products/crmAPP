@@ -231,10 +231,11 @@ Plans, designs and posts social media for Instagram, Facebook and WhatsApp.
 
 - **Profit** (Business): a sale is an order that is not cancelled and is paid, on credit, or cash on delivery and delivered. Product cost comes from the lots shipped, else the average, else an estimate that is labelled as one. Courier cost is the figure from the Shiprocket or DTDC bill, receipt photo or what you type, else an estimate. Refunds and returned parcels are taken off.
 - **Alerts** (Error log → Feeds & jobs): a background job that stops running, a feed that goes quiet and data gaps that would skew figures. A stopped job or feed is emailed once and noted in the morning summary.
+- **Insights → Overview**: the last 30 days, what to do next, new against returning buyers and margin by month.
 - **Insights → Customers**: value per customer, repeat rate, acquisition cost and monthly cohorts. Figures are sales that happened, not forecasts.
 - **Insights → Segments**: message a segment by WhatsApp (approved marketing template) or email, or use it as a Meta or Google customer list. Part of the segment is left out, and both groups are compared over 30 days.
 - **Insights → Website**: the funnel from product view to order, and follow-up of failed payments and unfinished checkouts. Needs the plugin below. The follow-up switches are off until you turn them on.
-- **Insights → Competitors**: other sellers' public product pages, read once a day (robots.txt obeyed; sites may refuse).
+- **Insights → Competitors**: give a shop address (products are found from its sitemap) or single product pages. Read once a day, a few seconds apart, obeying robots.txt. Price per 100 g is compared with your own products by kind of meat; type a pack size where a page has none.
 - **A customer's data** (open a lead): download it, or erase who they are. Order amounts and accounting entries are kept. Erase them in WooCommerce too.
 
 ### Store plugin

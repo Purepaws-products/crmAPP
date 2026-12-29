@@ -112,4 +112,12 @@ CREATE TABLE IF NOT EXISTS competitor_observations (
   seen_at    TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_competitor_obs ON competitor_observations(product_id, id);
+-- A whole shop, whose products are found from its sitemap.
+CREATE TABLE IF NOT EXISTS competitor_shops (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT    NOT NULL,
+  url        TEXT    NOT NULL UNIQUE,
+  found_at   TEXT,
+  created_at TEXT    NOT NULL
+);
 `;

@@ -1,5 +1,6 @@
 import type { ErrorEntry } from '../shared/error-log.ts';
 import type { HealthReport } from '../shared/health.ts';
+import type { Overview } from '../shared/overview.ts';
 import type { CompetitorInput, CompetitorReport } from '../shared/competitors.ts';
 import type { SegmentCampaignInput, SegmentReport } from '../shared/segments.ts';
 import type { CustomerReport } from '../shared/customers.ts';
@@ -1592,16 +1593,36 @@ export const exportPerson = (lead_id: number) => privacy<object>('export', { lea
 export const erasePreview = (lead_id: number) => privacy<{ names: string[]; emails: string[]; phones: string[]; orders: number }>('preview', { lead_id });
 export const erasePerson = (lead_id: number) => privacy<{ orders: number; customers: number }>('erase', { lead_id, confirm: 'ERASE' });
 
-export const useCompetitors = () => useQuery({ queryKey: ['insights', 'competitors'], queryFn: () => request<CompetitorReport>('/insights/competitors') });
+export const useCompetitors = () =>
+  useQuery({
+    queryKey: ['insights', 'competitors'],
+    queryFn: () => request<CompetitorReport>('/insights/competitors'),
+    // Keeps refreshing while new pages are still being read.
+    refetchInterval: (q) => (q.state.data?.products.some((p) => !p.checked_at) ? 5000 : false),
+  });
+export type CompetitorAction =
+  | { add: CompetitorInput }
+  | { shop: { name: string; url: string } }
+  | { shopGrams: number; grams: number }
+  | { removeShop: number }
+  | { setGrams: number; grams: number | null }
+  | { check: number }
+  | { remove: number };
 export const useCompetitorChange = () => {
   const qc = useQueryClient();
+  const send = (method: string, path: string, body?: object) => request<CompetitorReport>(`/insights/competitors${path}`, { method, body: body && JSON.stringify(body) });
   return useMutation({
-    mutationFn: (c: { add: CompetitorInput } | { check: number } | { remove: number }) =>
-      'add' in c
-        ? request<CompetitorReport>('/insights/competitors', { method: 'POST', body: JSON.stringify(c.add) })
-        : 'check' in c
-          ? request<CompetitorReport>(`/insights/competitors/${c.check}/check`, { method: 'POST' })
-          : request<CompetitorReport>(`/insights/competitors/${c.remove}`, { method: 'DELETE' }),
+    mutationFn: (c: CompetitorAction) => {
+      if ('add' in c) return send('POST', '', c.add);
+      if ('shop' in c) return send('POST', '/shops', c.shop);
+      if ('shopGrams' in c) return send('PUT', `/shops/${c.shopGrams}`, { grams: c.grams });
+      if ('removeShop' in c) return send('DELETE', `/shops/${c.removeShop}`);
+      if ('setGrams' in c) return send('PUT', `/${c.setGrams}`, { grams: c.grams });
+      if ('check' in c) return send('POST', `/${c.check}/check`);
+      return send('DELETE', `/${c.remove}`);
+    },
     onSuccess: (data) => qc.setQueryData(['insights', 'competitors'], data),
   });
 };
+
+export const useOverview = () => useQuery({ queryKey: ['insights', 'overview'], queryFn: () => request<Overview>('/insights/overview') });
