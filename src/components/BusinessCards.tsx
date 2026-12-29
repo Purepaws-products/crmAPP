@@ -10,6 +10,8 @@ import {
   useOwnerSummary,
   useOwnerSummaryOn,
   useProfit,
+  useCourierCost,
+  useImportCharges,
   useRemindInvoice,
   useSaveShop,
   useSendSummary,
@@ -21,6 +23,7 @@ import {
 import { fmtCurrency, fmtDate } from '../format.ts';
 import { useToast } from './Toast.tsx';
 import type { B2bShop } from '../../shared/b2b.ts';
+import type { ProfitRow } from '../../shared/profit.ts';
 
 const money = (n: number) => fmtCurrency(Math.round(n));
 const istToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -107,6 +110,7 @@ export function ProfitView() {
   const r = q.data;
   const rows = useMemo(() => (r ? (losing ? r.rows.filter((x) => x.profit < 0) : r.rows) : []), [r, losing]);
   return (
+    <>
     <section className="card biz-card">
       <div className="card-header">
         <h2>Profit per order</h2>
@@ -123,8 +127,9 @@ export function ProfitView() {
         {r && (
           <>
             <div className="stat-group">
-              <div><span className="stat-value num">{money(r.totals.revenue)}</span><span className="stat-label">{r.totals.orders} paid orders</span></div>
-              <div><span className="stat-value num">{money(r.totals.profit)}</span><span className="stat-label">Profit on them ({r.totals.revenue ? Math.round((r.totals.profit / r.totals.revenue) * 100) : 0}%)</span></div>
+              <div><span className="stat-value num">{money(r.totals.revenue)}</span><span className="stat-label">{r.totals.orders} sales, after refunds</span></div>
+              <div><span className="stat-value num">{money(r.totals.gross)}</span><span className="stat-label">Gross profit (after product cost)</span></div>
+              <div><span className="stat-value num">{money(r.totals.profit)}</span><span className="stat-label">Contribution margin ({r.totals.revenue ? Math.round((r.totals.profit / r.totals.revenue) * 100) : 0}%)</span></div>
               <div><span className="stat-value num">{money(r.totals.ads)}</span><span className="stat-label">Ad spend matched to orders</span></div>
               <div>
                 <span className={`stat-value num${r.totals.profit_after_all_ads < 0 ? ' warn' : ''}`}>{money(r.totals.profit_after_all_ads)}</span>
@@ -132,9 +137,11 @@ export function ProfitView() {
               </div>
             </div>
             <p className="subtle">
-              Paid less product cost{r.estimated_cost_orders ? ` (${r.estimated_cost_orders} orders use the ${r.settings.product_cost_pct}% product cost, because a product has no cost from production yet)` : ''}, packing {money(r.settings.packing_cost)}, the courier
-              (what the customer paid for delivery, or {money(r.settings.free_ship_cost)} when free), {r.settings.payment_fee_pct}% payment fee, and that day's ad spend shared by the orders that came from the ads. Change these in{' '}
-              <Link to="/marketing">Ads → What an order is worth</Link>.
+              Product and packing at the cost of the stock that was shipped
+              {r.estimated_cost_orders ? ` (${r.estimated_cost_orders} orders use the ${r.settings.product_cost_pct}% product cost, because a cost is missing)` : ''}. Courier from your bills
+              {r.courier_estimated_orders ? ` (${r.courier_estimated_orders} orders have no charge yet: what the customer paid for delivery, or ${money(r.settings.free_ship_cost)} when free)` : ''}, {r.settings.payment_fee_pct}% payment fee, and that
+              day's ad spend shared by the orders that came from the ads. Change the estimates in <Link to="/marketing">Ads → What an order is worth</Link>.
+              {r.totals.returned > 0 && ` ${r.totals.returned} returned or refunded after shipping cost ${money(r.totals.lost_on_returns)}; ${money(r.totals.refunded)} was refunded in all.`}
             </p>
             <label className="bot-check subtle">
               <input type="checkbox" checked={losing} onChange={(e) => setLosing(e.target.checked)} /> Only orders that lost money ({r.totals.losing})
@@ -149,7 +156,7 @@ export function ProfitView() {
                     <th className="right hide-sm">Packing + courier</th>
                     <th className="right hide-sm">Fee</th>
                     <th className="right">Ads</th>
-                    <th className="right">Profit</th>
+                    <th className="right">Margin</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -160,11 +167,12 @@ export function ProfitView() {
                         <div className="cell-secondary">
                           {fmtDate(x.day)} · {x.customer}
                           {x.from_ads && ` · ${x.from_ads === 'meta' ? 'Meta' : 'Google'} ad`}
+                          {x.outcome !== 'sale' && ` · ${x.outcome === 'rto' ? 'came back (RTO)' : 'refunded'}`}
                         </div>
                       </td>
                       <td className="right num">{money(x.revenue)}</td>
-                      <td className="right num hide-sm">{money(x.product)}{x.product_estimated && <span className="subtle" title="From the product cost %"> *</span>}</td>
-                      <td className="right num hide-sm">{money(x.packing + x.courier)}</td>
+                      <td className="right num hide-sm">{money(x.product)}{x.product_basis !== 'actual' && <span className="subtle" title={x.product_basis === 'average' ? "Today's average cost: the shipped lots had none" : 'From the product cost %'}> *</span>}</td>
+                      <td className="right num hide-sm">{money(x.packing)} + <CourierCost row={x} /></td>
                       <td className="right num hide-sm">{money(x.fees)}</td>
                       <td className="right num">{x.ads ? money(x.ads) : '–'}</td>
                       <td className={`right num${x.profit < 0 ? ' biz-loss' : ''}`}>
@@ -181,6 +189,67 @@ export function ProfitView() {
               </table>
             </div>
           </>
+        )}
+      </div>
+    </section>
+    <CourierBills />
+    </>
+  );
+}
+
+/** The courier charge on one order: click to type what the bill says. */
+function CourierCost({ row }: { row: ProfitRow }) {
+  const save = useCourierCost();
+  const [value, setValue] = useState<string | null>(null);
+  if (value === null)
+    return (
+      <button type="button" className="link-btn num" title={row.courier_actual ? 'Charged by the courier. Click to change.' : 'An estimate. Click to type the real charge.'} onClick={() => setValue(row.courier_actual ? String(row.courier) : '')}>
+        {money(row.courier)}
+        {!row.courier_actual && <span className="subtle"> *</span>}
+      </button>
+    );
+  return (
+    <form
+      className="inline-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate({ id: row.id, amount: value.trim() ? Number(value) : null }, { onSuccess: () => setValue(null) });
+      }}
+    >
+      <input aria-label={`Courier charge for order ${row.number}`} inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" size={6} autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
+      <button className="btn btn-sm" disabled={save.isPending}>Save</button>
+    </form>
+  );
+}
+
+function CourierBills() {
+  const imp = useImportCharges();
+  const [text, setText] = useState('');
+  const toast = useToast();
+  const r = imp.data;
+  const run = (save: boolean) => imp.mutate({ text, save }, { onSuccess: (x) => x.saved && toast(`Saved ${x.count} courier charges`), onError: (e) => toast(e.message) });
+  return (
+    <section className="card biz-card">
+      <div className="card-header">
+        <h2>Courier bills</h2>
+      </div>
+      <div className="card-body">
+        <p className="subtle">
+          Choose the CSV from Shiprocket or DTDC, or paste rows from a spreadsheet: a header row with AWB and total charge, or one "AWB, amount" per line. Charges printed on receipt photos (Orders → Read courier receipts) are picked up by themselves.
+        </p>
+        <input type="file" accept=".csv,.txt,text/csv" onChange={(e) => void e.target.files?.[0]?.text().then((t) => (setText(t), imp.reset()))} />
+        <textarea aria-label="Courier bill rows" rows={5} value={text} onChange={(e) => (setText(e.target.value), imp.reset())} />
+        <div className="btn-row">
+          <button className="btn" disabled={!text.trim() || imp.isPending} onClick={() => run(false)}>Check</button>
+          <button className="btn btn-primary" disabled={!r || r.saved || imp.isPending} onClick={() => run(true)}>Save charges</button>
+        </div>
+        {imp.error && <p className="warn">{imp.error.message}</p>}
+        {r && (
+          <p className="subtle">
+            {r.saved ? 'Saved' : 'Found'} {r.count} AWBs totalling {money(r.total)}; {r.matched} are on orders here
+            {r.count > r.matched && ', the rest apply when their AWB reaches an order'}.{r.columns && ` Read the columns ${r.columns}.`}
+            {r.skipped > 0 && ` ${r.skipped} rows had no AWB or amount.`}
+          </p>
         )}
       </div>
     </section>

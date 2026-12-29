@@ -7,6 +7,7 @@ import { reportSettings } from './ads-report.ts';
 import { cachedTemplates } from './whatsapp.ts';
 import { buildSummary, runSummary, setSummaryOn, summaryOn, SUMMARY_TEMPLATE, type SummaryDeps } from './owner-summary.ts';
 import { profitReport } from './profit.ts';
+import { importCharges, setOrderCourierCost } from './courier-charges.ts';
 import { materialForecast, saveMaterialSettings } from './material-forecast.ts';
 import { b2bRemindersOn, INVOICE_REMINDER_TEMPLATE, invoiceFromPriceList, listShops, priceListText, remindNow, saveShop, setB2bRemindersOn } from './b2b.ts';
 import type { OwnerSummaryStatus } from '../shared/owner-summary.ts';
@@ -46,6 +47,16 @@ export function businessRouter(db: Db, deps: SummaryDeps) {
     const q = parse(z.object({ from: day, to: day }), req.query);
     if (q.from > q.to) throw new HttpError(400, 'The start date is after the end date');
     res.json(profitReport(db, q.from, q.to));
+  });
+
+  r.post('/courier-charges', (req, res) => {
+    const b = parse(z.object({ text: z.string().min(1).max(180_000), save: z.boolean() }), req.body);
+    res.json(importCharges(db, b.text, b.save));
+  });
+  r.put('/orders/:id/courier-cost', (req, res) => {
+    const b = parse(z.object({ amount: z.number().min(0).max(100_000).nullable() }), req.body);
+    setOrderCourierCost(db, parseId(req), b.amount);
+    res.json({ ok: true });
   });
 
   // ---------- raw materials ----------

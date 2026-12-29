@@ -14,6 +14,7 @@ import { orderEmailsOn } from './order-email.ts';
 import { emailConfigFromEnv } from './email.ts';
 import { saveTrackingPhoto } from './tracking.ts';
 import { markManualDispatch } from './manual-dispatch.ts';
+import { saveCharge } from './courier-charges.ts';
 import { courierByName } from '../shared/shipping.ts';
 import type { AwbMatch, AwbOption, AwbSlip, AwbSlipResult } from '../shared/orders.ts';
 
@@ -29,6 +30,8 @@ const SlipOut = z.object({
       receiver_pincode: z.string().nullable(),
       receiver_city: z.string().nullable(),
       order_ref: z.string().nullable(),
+      /** Total charged for this parcel, when the slip or bill prints it. */
+      amount: z.number().nullable(),
     }),
   ),
 });
@@ -41,6 +44,7 @@ For every parcel in the photo return one slip:
 - courier: the courier company's name, or null.
 - receiver_name, receiver_phone, receiver_pincode, receiver_city: the CONSIGNEE / receiver / "To" details only. The sender ("From", shipper, consignor) is Kochin Jerky Company or its owner: never return the sender's name, phone or pincode.
 - order_ref: an order or reference number written on the slip (like #1234 or Ref 1234), or null.
+- amount: the total charge in rupees for this one parcel, if printed (freight plus tax). Not the weight, not the declared value of goods, not a total for the whole list. null if it isn't printed.
 
 A booking list or screenshot with many rows gives one slip per row. Skip the sender's own copy of the same slip if it repeats the same AWB. If there is no parcel number in the photo, return an empty list.`;
 
@@ -65,6 +69,7 @@ export async function readSlipPhoto(caller: ContentCaller, jpeg: Buffer, mime = 
       pincode: s.receiver_pincode?.replace(/\D/g, '').slice(0, 6) || null,
       city: s.receiver_city?.trim() || null,
       order_ref: s.order_ref?.replace(/[^0-9A-Za-z-]/g, '') || null,
+      amount: s.amount && s.amount > 0 && s.amount < 100_000 ? s.amount : null,
       photo: null,
     });
   }
@@ -242,6 +247,8 @@ export function matchSlips(db: Db, slips: AwbSlip[], opts: { uploadsDir?: string
   const uniq = slips.filter((s, i) => slips.findIndex((x) => x.awb === s.awb) === i).map((s) => ({ ...s, courier: s.courier ?? fallback }));
   const already = uniq.filter((s) => taken.has(s.awb)).map((s) => ({ awb: s.awb, number: taken.get(s.awb)! }));
   const fresh = uniq.filter((s) => !taken.has(s.awb));
+  // What the courier charged, for profit: kept by AWB, so it applies whenever the AWB reaches an order.
+  for (const s of uniq) if (s.amount && s.awb_clear) saveCharge(db, s.awb, s.amount, 'receipt', now);
   const options = fresh.map((s) => ({
     s,
     ranked: orders

@@ -53,7 +53,7 @@ describe('profit per order', () => {
     // 500 - 200 product - 20 packing - 60 courier - 10 fee - 50 ads (100 shared by two orders)
     assert.deepEqual([ad.product, ad.packing, ad.courier, ad.fees, ad.ads, ad.profit], [200, 20, 60, 10, 50, 160]);
     const est = r.rows.find((x) => x.revenue === 300)!;
-    assert.equal(est.product_estimated, true);
+    assert.equal(est.product_basis, 'estimated');
     assert.equal(est.product, 120);
     assert.equal(r.totals.orders, 3);
     const wide = profitReport(db, '2026-12-21', '2026-12-22');

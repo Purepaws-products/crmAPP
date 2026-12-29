@@ -7,10 +7,11 @@
 import { z } from 'zod';
 import type { Db } from './db.ts';
 import { shippingRules } from './wa-shop.ts';
+import { sold } from './sold.ts';
 import type { ContentCaller } from './content-ai.ts';
 import type { BuyerInsights } from '../shared/prospects.ts';
 
-const SOLD = "payment_status IN ('paid', 'cod', 'credit') AND stage != 'cancelled'";
+const SOLD = sold();
 const DAY = 86_400_000;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);

@@ -58,6 +58,14 @@ export interface WooOrderFull {
   meta_data?: { key: string; value: unknown }[];
   coupon_lines?: { code?: string }[];
   shipping_total?: string;
+  refunds?: { total?: string }[];
+}
+
+/** Refunds made in the store (partial ones don't change the order's status). */
+function saveRefunds(db: Db, orderId: number, refunds: WooOrderFull['refunds']) {
+  if (!refunds) return;
+  const amount = refunds.reduce((s, r) => s + Math.abs(Number(r.total) || 0), 0);
+  db.prepare('UPDATE orders SET refund_amount = ? WHERE id = ?').run(amount || null, orderId);
 }
 
 const HISTORY_DAYS = 14;
@@ -268,6 +276,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
           saveAttribution(db, id, o.meta_data);
           saveCoupons(db, id, o.coupon_lines);
           saveShipping(db, id, o.shipping_total);
+          saveRefunds(db, id, o.refunds);
           changed++;
           if (history) {
             logEvent(db, id, 'imported', `Imported from the store as history (${o.status})`, 'woocommerce');
@@ -293,6 +302,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
         saveAttribution(db, cur.id, o.meta_data);
         saveCoupons(db, cur.id, o.coupon_lines);
         saveShipping(db, cur.id, o.shipping_total);
+        saveRefunds(db, cur.id, o.refunds);
         if (syncPayment(db, cur, pay, now)) changed++;
         if (cur.history_only) return;
         if (cur.stage === 'new' && (target === 'shipped' || target === 'delivered')) {

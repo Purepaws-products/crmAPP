@@ -4,6 +4,7 @@ import path from 'node:path';
 import { SCHEMA_CONTENT, migrateContent } from './content.ts';
 import { migrateVideoAuto } from './content-video-auto.ts';
 import { SCHEMA_VIDEO } from './content-video.ts';
+import { SCHEMA_INSIGHTS } from './insights-schema.ts';
 import { SCHEMA_ACC, SCHEMA_ACC_BANK, SCHEMA_ACC_ASSETS, SCHEMA_ACC_AUTOPOST, SCHEMA_ACC_BUDGETS, SCHEMA_ACC_DOCS, SCHEMA_ACC_EXPENSES, SCHEMA_ACC_RECON, SCHEMA_ACC_RULES } from './acc-schema.ts';
 
 export type Db = DatabaseSync;
@@ -524,6 +525,7 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_WA_CARTS);
   db.exec(SCHEMA_WA_AUTOMATION);
   db.exec(SCHEMA_SOCIAL_CHAT);
+  db.exec(SCHEMA_INSIGHTS);
   // The chat menu bot: where each person is in the menu, and which button they tapped.
   db.exec(`CREATE TABLE IF NOT EXISTS bot_sessions (
     channel    TEXT NOT NULL,            -- whatsapp | instagram | facebook | try
@@ -1024,6 +1026,8 @@ const ORDER_COLUMNS: [string, string][] = [
   ['packed_items', 'TEXT'], // what was in it then, to notice a change afterwards (server/packing.ts)
   ['shipping_total', 'REAL'], // shipping the customer paid (website orders)
   ['manual_dispatch', 'INTEGER NOT NULL DEFAULT 0'], // handed to a courier counter by hand; the AWB comes from the receipt
+  ['courier_cost', 'REAL'], // what the courier charged, typed on this order (bills and receipts: courier_charges)
+  ['refund_amount', 'REAL'], // refunded in the store, in full or in part
 ];
 
 /** Open (and migrate) a database. Pass ':memory:' for an ephemeral database in tests. */

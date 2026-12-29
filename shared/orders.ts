@@ -170,6 +170,8 @@ export interface AwbSlip {
   pincode: string | null;
   city: string | null;
   order_ref: string | null;
+  /** What the courier charged for this parcel, when printed. */
+  amount?: number | null;
   /** The photo it came from, held on the server for 30 minutes to attach to the order. */
   photo: string | null;
 }

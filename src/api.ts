@@ -81,7 +81,7 @@ import type {
 } from '../shared/whatsapp.ts';
 import type { SocialChannel, SocialChat, SocialSettings, SocialStatus, SocialThread, SocialTry } from '../shared/social.ts';
 import type { OwnerSummaryStatus } from '../shared/owner-summary.ts';
-import type { ProfitReport } from '../shared/profit.ts';
+import type { ProfitReport, ChargeImport } from '../shared/profit.ts';
 import type { MaterialForecast, MaterialSettings } from '../shared/material-forecast.ts';
 import type { B2bShop, B2bShopInput } from '../shared/b2b.ts';
 import type { BuyerInsights, OutreachCampaign, OutreachReply, OutreachSettings, OutreachStatus, OutreachStep, Prospect, ProspectSearchInput } from '../shared/prospects.ts';
@@ -1407,6 +1407,25 @@ export function useOwnerSummaryOn() {
 export const useSendSummary = () => useMutation({ mutationFn: () => request<{ ok: true; to: number }>('/business/summary/send', { method: 'POST' }) });
 export const useProfit = (from: string, to: string) =>
   useQuery({ queryKey: ['business', 'profit', from, to], queryFn: () => request<ProfitReport>(`/business/profit?from=${from}&to=${to}`) });
+const useProfitChange = () => {
+  const qc = useQueryClient();
+  return () => void qc.invalidateQueries({ queryKey: ['business'] });
+};
+export const useImportCharges = () => {
+  const changed = useProfitChange();
+  return useMutation({
+    mutationFn: (b: { text: string; save: boolean }) => request<ChargeImport>('/business/courier-charges', { method: 'POST', body: JSON.stringify(b) }),
+    onSuccess: (r) => r.saved && changed(),
+  });
+};
+export const useCourierCost = () => {
+  const changed = useProfitChange();
+  return useMutation({
+    mutationFn: (b: { id: number; amount: number | null }) => request<{ ok: true }>(`/business/orders/${b.id}/courier-cost`, { method: 'PUT', body: JSON.stringify({ amount: b.amount }) }),
+    onSuccess: changed,
+  });
+};
+
 export const useMaterials = () => useQuery({ queryKey: ['business', 'materials'], queryFn: () => request<MaterialForecast>('/business/materials') });
 export function useMaterialSettings() {
   const qc = useQueryClient();

@@ -174,6 +174,7 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
     pincode: z.string().max(10).nullable(),
     city: z.string().max(80).nullable(),
     order_ref: z.string().max(40).nullable(),
+    amount: z.number().min(0).max(100_000).nullable().optional(),
     photo: z.string().max(40).nullable(),
   });
   r.post('/awbs/match-slips', (req, res) => {
