@@ -38,7 +38,7 @@ export function CustomerData({ leadId, onErased }: { leadId: number; onErased: (
     });
   return (
     <section>
-      <h3>Customer's data</h3>
+      <div className="section-title">Customer's data</div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button className="btn btn-sm" onClick={download} disabled={busy}>
           Download

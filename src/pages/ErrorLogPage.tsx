@@ -14,7 +14,7 @@ function FeedHealth() {
     <section className="card">
       <div className="card-header">
         <h2>Feeds and jobs</h2>
-        <span className="subtle">{data.problems.length ? `${data.problems.length} need a look` : 'All working'}</span>
+        <span className="subtle">{data.problems.length ? `${data.problems.length} to look at` : 'All working'}</span>
       </div>
       <div className="card-body">
         {data.problems.map((p) => (

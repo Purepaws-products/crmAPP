@@ -81,7 +81,8 @@ export function startCampaign(db: Db, input: SegmentCampaignInput, now = new Dat
     );
     // Chosen by a hash, so it's random but the same every time it is worked out.
     const order = [...people].sort((a, b) => hash(id, a.key).localeCompare(hash(id, b.key)));
-    const hold = Math.round((people.length * input.holdout_pct) / 100);
+    // Asked to compare, at least one person is left out.
+    const hold = input.holdout_pct && people.length > 1 ? Math.max(1, Math.round((people.length * input.holdout_pct) / 100)) : 0;
     const add = db.prepare('INSERT INTO segment_members (campaign_id, person, name, phone, email, holdout, status) VALUES (?, ?, ?, ?, ?, ?, ?)');
     order.forEach((c, i) => {
       const holdout = i < hold;
