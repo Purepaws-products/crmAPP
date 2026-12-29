@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-**Status: awaiting approval. No application code has been changed.**
+**Status (29 December 2026): approved and built on branch `intelligence`, items 3 to 10. Users and roles (1) and off-site backups (2) are deferred by the owner. Not merged or deployed.**
 
 ## Executive summary
 

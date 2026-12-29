@@ -227,6 +227,24 @@ Plans, designs and posts social media for Instagram, Facebook and WhatsApp.
 - Post images are public at `/m/<token>.jpg` (Meta has to fetch them); library images stay private.
 - Finished posts can be picked as ad creatives in Marketing, Tests.
 
+## Profit, alerts and Insights
+
+- **Profit** (Business): a sale is an order that is not cancelled and is paid, on credit, or cash on delivery and delivered. Product cost comes from the lots shipped, else the average, else an estimate that is labelled as one. Courier cost is the figure from the Shiprocket or DTDC bill, receipt photo or what you type, else an estimate. Refunds and returned parcels are taken off.
+- **Alerts** (Error log → Feeds & jobs): a background job that stops running, a feed that goes quiet and data gaps that would skew figures. A stopped job or feed is emailed once and noted in the morning summary.
+- **Insights → Customers**: value per customer, repeat rate, acquisition cost and monthly cohorts. Figures are sales that happened, not forecasts.
+- **Insights → Segments**: message a segment by WhatsApp (approved marketing template) or email, or use it as a Meta or Google customer list. Part of the segment is left out, and both groups are compared over 30 days.
+- **Insights → Website**: the funnel from product view to order, and follow-up of failed payments and unfinished checkouts. Needs the plugin below. The follow-up switches are off until you turn them on.
+- **Insights → Competitors**: other sellers' public product pages, read once a day (robots.txt obeyed; sites may refuse).
+- **A customer's data** (open a lead): download it, or erase who they are. Order amounts and accounting entries are kept. Erase them in WooCommerce too.
+
+### Store plugin
+
+Zip `wordpress/kochin-crm-events`, upload it in WordPress → Plugins → Add new, activate it, then paste the address shown on Insights → Website into WooCommerce → CRM events. Checkout contact details are sent only when the shopper ticks the box.
+
+### Email bounces
+
+In Resend → Webhooks add `<PUBLIC_URL>/hooks/resend` for `email.bounced` and `email.complained`, and set its signing secret as `RESEND_WEBHOOK_SECRET`. Without it the address refuses every call.
+
 ## Deploying
 
 The app is a single Node process: `npm ci && npm run build && npm start`.
