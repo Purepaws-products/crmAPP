@@ -562,6 +562,11 @@ function staleReason(db: Db, m: QueuedRow, now: Date): string | null {
     if (!lead) return 'The lead was deleted';
     if (CLOSED_STAGES.includes(lead.stage)) return 'The lead is already won or lost';
   }
+  if (m.event === 'payment_failed' || m.event === 'cart_reminder') {
+    // Don't chase someone who has ordered since the reminder was prepared.
+    if (db.prepare("SELECT 1 FROM orders WHERE phone = ? AND stage != 'cancelled' AND payment_status NOT IN ('unpaid', 'refunded') AND placed_at >= ? LIMIT 1").get(m.phone, new Date(Date.parse(m.created_at) - 3 * HOUR).toISOString()))
+      return 'They have ordered since';
+  }
   if (m.event === 'payment_reminder') {
     const o = db.prepare('SELECT stage, payment_status FROM orders WHERE id = ?').get(m.order_id) as { stage: string; payment_status: string } | undefined;
     if (!o || o.stage !== 'new' || o.payment_status !== 'pending') return 'The order is no longer waiting for payment';

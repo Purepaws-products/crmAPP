@@ -31,6 +31,8 @@ import { refreshAudiences } from './meta-audiences.ts';
 import { runAutopilot } from './ad-tests.ts';
 import { syncAudience } from './audience.ts';
 import { resetJobs, scheduleHealthCheck } from './health.ts';
+import { scheduleRecovery } from './recovery.ts';
+import { guardSender } from './suppression.ts';
 import { httpGraph, scheduleContent, socialConfigFromEnv } from './content-publish.ts';
 
 const port = Number(process.env.PORT ?? 3001);
@@ -99,11 +101,11 @@ if (socialChat.token && auth.password) {
 // Workflow emails: enrol and send every 15 minutes once Resend is set up and the app is protected.
 const email = emailConfigFromEnv();
 if (email && auth.password) {
-  scheduleWorkflows(db, email, resendSender(email), auth.secret, Math.max(5, Number(process.env.WORKFLOW_RUN_MINUTES) || 15));
+  scheduleWorkflows(db, email, guardSender(db, resendSender(email)), auth.secret, Math.max(5, Number(process.env.WORKFLOW_RUN_MINUTES) || 15));
   console.log(`Workflow emails enabled (sending as ${email.from}).`);
 }
 // Shipping emails to customers (shipped with tracking, out for delivery, failed delivery), every minute.
-if (email && auth.password) scheduleOrderEmails(db, email, resendSender(email), path.join(path.dirname(DEFAULT_DB_PATH), 'uploads'));
+if (email && auth.password) scheduleOrderEmails(db, email, guardSender(db, resendSender(email)), path.join(path.dirname(DEFAULT_DB_PATH), 'uploads'));
 // Shiprocket / Nimbuspost: AWBs and courier status every 15 minutes once their logins are set.
 const shipping = shippingProvidersFromEnv();
 if (shipping.length && auth.password) {
@@ -153,6 +155,8 @@ if (auth.password) {
   const social = socialConfigFromEnv();
   scheduleContent(db, { reviewRequired: !!process.env.ANTHROPIC_API_KEY?.trim(), graph: social.token ? httpGraph(social.base, social.token) : null, publicUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
 }
+// Failed payments and unfinished checkouts (WhatsApp and email switches), and old store events wiped.
+if (auth.password) scheduleRecovery(db, { email, sender: email ? resendSender(email) : null, secret: auth.secret });
 // Watches the jobs and feeds above, and tells the owner when one stops.
 scheduleHealthCheck(db, { sender: email && auth.password ? resendSender(email) : null, crmUrl: process.env.PUBLIC_URL?.replace(/\/+$/, '') || null });
 if (!auth.password) console.warn('APP_PASSWORD is not set: anyone who can reach this server can use the CRM.');

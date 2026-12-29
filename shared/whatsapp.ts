@@ -2,7 +2,7 @@
 // Business-initiated WhatsApp messages must use a template approved by Meta. The texts below are what
 // to submit in the WhatsApp partner's dashboard; the {{n}} variables are filled in by the app.
 
-export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder', 'menu_bot', 'tracking_reply', 'ai_reply'] as const;
+export const WA_AUTOMATIONS = ['order_updates', 'payment_reminder', 'lead_followup', 'reorder_reminder', 'payment_failed', 'cart_reminder', 'menu_bot', 'tracking_reply', 'ai_reply'] as const;
 export type WaAutomation = (typeof WA_AUTOMATIONS)[number];
 
 export type WaCategory = 'utility' | 'marketing';
@@ -62,6 +62,20 @@ export const WA_TEMPLATES: WaTemplateSpec[] = [
     purpose: 'Payment reminder',
     body: "Hi {{1}}, your order {{2}} for {{3}} is still waiting for payment. Reply to this message if you need help completing it, and we'll ship as soon as it's paid.",
     sample: ['Asha', '#4821', '₹600'],
+  },
+  {
+    name: 'kj_payment_failed',
+    category: 'utility',
+    purpose: 'Failed payment follow-up',
+    body: "Hi {{1}}, the payment for your order {{2}} of {{3}} didn't go through, so we haven't shipped it. Reply here if you'd like help, or order again on our website.",
+    sample: ['Asha', '#4821', '₹600'],
+  },
+  {
+    name: 'kj_cart_reminder',
+    category: 'marketing',
+    purpose: 'Unfinished checkout reminder',
+    body: "Hi {{1}}, you started an order at Kochin Jerky Company and didn't finish it. You can complete it at kochinjerkycompany.com/checkout whenever you like. Reply STOP to get no more reminders.",
+    sample: ['Asha'],
   },
   {
     name: 'kj_lead_followup',
@@ -143,6 +157,16 @@ export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; descripti
     description: 'Once per order, when a new order is still waiting for payment',
     templates: ['kj_payment_reminder'],
   },
+  payment_failed: {
+    label: 'Failed payments',
+    description: 'Once, when a website payment fails and the buyer hasn’t ordered again: from 30 minutes to 3 days after, between 9 am and 9 pm',
+    templates: ['kj_payment_failed'],
+  },
+  cart_reminder: {
+    label: 'Unfinished checkouts',
+    description: 'Once, to buyers who ticked the reminder box at checkout and didn’t finish. Needs the Kochin Jerky plugin on the store. At most one a week per person',
+    templates: ['kj_cart_reminder'],
+  },
   lead_followup: {
     label: 'New lead follow-up',
     description: 'Once, after a lead with a mobile number is added in the app',
@@ -173,6 +197,8 @@ export const WA_EVENT_LABELS: Record<string, string> = {
   order_delivered: 'Order delivered',
   ndr_alert: 'Delivery failed alert',
   payment_reminder: 'Payment reminder',
+  payment_failed: 'Failed payment',
+  cart_reminder: 'Unfinished checkout',
   lead_followup: 'Lead follow-up',
   reorder_reminder: 'Reorder reminder',
   owner_summary: 'Morning summary',

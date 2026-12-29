@@ -147,6 +147,8 @@ const previewSchema = z.object({
 
 import { businessRouter } from './business-routes.ts';
 import { insightsRouter } from './insights-routes.ts';
+import { shopWebhook, stopMailRouter } from './recovery.ts';
+import { guardSender } from './suppression.ts';
 import { outreachRouter } from './prospect-routes.ts';
 import { currentBalances } from './ad-balance.ts';
 
@@ -212,7 +214,8 @@ export function createApp(db: Db, opts: AppOptions = {}) {
       : null;
 
   const email = opts.email === undefined ? emailConfigFromEnv() : opts.email;
-  const sender = opts.emailSender ?? (email ? resendSender(email) : null);
+  const rawSender = opts.emailSender ?? (email ? resendSender(email) : null);
+  const sender = rawSender && guardSender(db, rawSender); // never to bounced or erased addresses
   const emailBlocked = syncBlocked ? 'Set a team password (APP_PASSWORD) before emailing customers.' : null;
   const missingEmail = email ? [] : missingEmailSettings();
   const requireEmail = () => {
@@ -245,6 +248,9 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   // Instagram and Facebook Messenger messages. Before the JSON parser, like WhatsApp.
   app.use('/hooks/social', socialWebhook(db, auth.secret));
   app.use('/hooks/logistics', logisticsWebhook(db, auth.secret));
+  // What visitors do on the store, from the CRM's WordPress plugin.
+  app.use('/hooks/shop', shopWebhook(db, auth.secret));
+  app.use('/stop-mail', stopMailRouter(db, auth.secret));
   app.use(express.json({ limit: '200kb' }));
 
   // Public unsubscribe page, linked from every workflow email. GET only shows a confirmation so that
@@ -471,7 +477,7 @@ export function createApp(db: Db, opts: AppOptions = {}) {
     crmUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null,
     balances: () => currentBalances(db, { env: opts.metaEnv, metaGet: opts.metaGet, googleSearch: opts.googleSearch }),
   }));
-  api.use('/insights', insightsRouter(db));
+  api.use('/insights', insightsRouter(db, { secret: auth.secret, publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null }));
   api.use('/marketing', marketingRouter(db, { blocked: syncBlocked, metaGet: opts.metaGet, googleSearch: opts.googleSearch, googleMutate: opts.googleMutate, googlePost: opts.googlePost, env: opts.metaEnv, analysisCaller: opts.analysisCaller, metaPost: opts.metaPost, emailSender: opts.adsReportSender }));
 
   // The error log: problems kept for the owner to read and fix.
