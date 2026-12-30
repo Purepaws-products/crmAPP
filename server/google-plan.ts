@@ -96,10 +96,10 @@ export function googleBuyers(db: Db, today = indiaToday()): GoogleBuyers {
   const since = shift(today, -HISTORY_DAYS);
   const orders = db
     .prepare(
-      `SELECT o.id, o.total, o.state, o.city, o.postcode, CAST(strftime('%H', o.placed_at, '+330 minutes') AS INTEGER) hour, ${WHO} who
+      `SELECT o.id, o.total, o.state, o.city, o.postcode, o.attr_channel, CAST(strftime('%H', o.placed_at, '+330 minutes') AS INTEGER) hour, ${WHO} who
        FROM orders o WHERE ${SOLD} AND ${ONLINE} AND ${ORDER_DATE} BETWEEN ? AND ?`,
     )
-    .all(since, today) as { id: number; total: number; state: string | null; city: string | null; postcode: string | null; hour: number; who: string }[];
+    .all(since, today) as { id: number; total: number; state: string | null; city: string | null; postcode: string | null; attr_channel: string | null; hour: number; who: string }[];
   const perPerson = new Map<string, number>();
   for (const o of orders) perPerson.set(o.who, (perPerson.get(o.who) ?? 0) + 1);
 
@@ -142,7 +142,7 @@ export function googleBuyers(db: Db, today = indiaToday()): GoogleBuyers {
     if (!name || name.toLowerCase() === 'unknown') return null;
     const key = mapState(name);
     let x = onMap.get(key);
-    if (!x) onMap.set(key, (x = { name: key, orders: 0, customers: 0, repeat_customers: 0, revenue: 0, aov: 0, top_product: null, meta_spend: 0, who: new Set() }));
+    if (!x) onMap.set(key, (x = { name: key, orders: 0, customers: 0, repeat_customers: 0, revenue: 0, aov: 0, top_product: null, meta_spend: 0, meta_orders: 0, who: new Set() }));
     return x;
   };
   for (const o of orders) {
@@ -151,6 +151,7 @@ export function googleBuyers(db: Db, today = indiaToday()): GoogleBuyers {
     x.orders++;
     x.revenue += o.total;
     x.who.add(o.who);
+    if (o.attr_channel === 'meta_ads') x.meta_orders++;
   }
   // Best seller per state, by packs sold.
   const bestIn = new Map<string, number>();

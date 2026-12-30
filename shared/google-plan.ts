@@ -79,6 +79,8 @@ export interface PlanState {
   top_product: string | null;
   /** What Meta spent there, over its whole history. */
   meta_spend: number;
+  /** Orders the store traced to a Meta ad. */
+  meta_orders: number;
 }
 
 export interface PlanTier {

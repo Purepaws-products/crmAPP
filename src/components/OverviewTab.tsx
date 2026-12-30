@@ -1,7 +1,8 @@
 // Insights → Overview: the last 30 days, who is buying, and what is worth doing next.
 import { Link } from 'react-router-dom';
 import { Bar as ReBar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { useOverview } from '../api.ts';
+import { useGoogleAdsStatus, useGooglePlan, useOverview } from '../api.ts';
+import { BuyerMapCard } from '../pages/BuyerMap.tsx';
 import { fmtCurrency } from '../format.ts';
 import { ChartCard, Kpi } from './Charts.tsx';
 import { RankBars } from './Bars.tsx';
@@ -17,6 +18,8 @@ function change(now: number, before: number) {
 
 export function OverviewTab() {
   const { data: r, error } = useOverview();
+  const google = useGoogleAdsStatus();
+  const buyers = useGooglePlan(google.data?.last_sync_at ?? null).data?.buyers;
   if (error) return <div className="empty">{error.message}</div>;
   if (!r) return <div className="loading">Loading…</div>;
   const months = r.months.map((m) => ({ ...m, label: monthLabel(m.month) }));
@@ -83,6 +86,8 @@ export function OverviewTab() {
           </ChartCard>
         </div>
       )}
+
+      {!!buyers?.orders && <BuyerMapCard b={buyers} />}
 
       <section className="card biz-card">
         <div className="card-header">

@@ -1,4 +1,4 @@
-import { Radar, BarChart3, BookOpenCheck, Boxes, CookingPot, Images, KanbanSquare, Lightbulb, Megaphone, MessageCircle, MessagesSquare, Package, TriangleAlert, Truck, Users, Workflow, type LucideIcon } from 'lucide-react';
+import { Radar, BarChart3, BookOpenCheck, Boxes, CookingPot, Images, KanbanSquare, Lightbulb, Megaphone, MapPinned, MessageCircle, MessagesSquare, Package, TriangleAlert, Truck, Users, Workflow, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -21,6 +21,7 @@ export const NAV: NavItem[] = [
   { to: '/analytics', label: 'Analytics', icon: BarChart3, hint: 'Sales and trends' },
   { to: '/insights', label: 'Insights', icon: Lightbulb, hint: 'Customer value, website funnel, segments and competitors' },
   { to: '/marketing', label: 'Ads', icon: Megaphone, group: 'Marketing', hint: 'Ad spend and the sales it brings' },
+  { to: '/marketing/buyers-map', label: 'Buyers map', icon: MapPinned, hint: 'Where your orders come from, state by state' },
   { to: '/content', label: 'Content', icon: Images, hint: 'Posts for Instagram, Facebook and WhatsApp' },
   { to: '/inventory', label: 'Inventory', icon: Boxes, group: 'Production', hint: 'Stock, lots and expiry' },
   { to: '/production', label: 'Production', icon: CookingPot, hint: 'Batches and recipes' },

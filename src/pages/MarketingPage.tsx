@@ -3,13 +3,14 @@ import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, 
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ChartNoAxesCombined, ChevronDown, ChevronRight, Copy, FlaskConical, RefreshCw } from 'lucide-react';
 import { GOOGLE_URL_SUFFIX, META_URL_TAGS, type AdPlatform, ORDER_CHANNEL_LABELS, type AdMetrics, type AdRow, type MarketingOverview, type MetaAdsStatus } from '../../shared/marketing.ts';
-import { useGoogleAdsStatus, useMarketingOverview, useMarketingStatus, useSyncGoogleAds, useSyncMetaAds } from '../api.ts';
+import { useGoogleAdsStatus, useMarketingOverview, useMarketingStatus, useSyncGoogleAds, useSyncMetaAds, useGooglePlan } from '../api.ts';
 import { fmtCompactCurrency, fmtCurrency, fmtDate, fmtNumber, fmtRelative } from '../format.ts';
 import { ChartCard, Kpi } from '../components/Charts.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { WhoBuys } from './MarketingAudience.tsx';
 import { GoogleDetails } from './MarketingGoogle.tsx';
 import { GOOGLE_VIEWS, GoogleSmart, type GoogleView } from './GoogleSmart.tsx';
+import { BuyerMapCard } from './BuyerMap.tsx';
 import { AdBalances } from '../components/AdBalances.tsx';
 import { CustomerLists, GoogleCustomerLists, WeeklyReport } from './MarketingOutreach.tsx';
 import { AdAlerts, AdAnalysis, CampaignCode, DiscountCodes, OrderWorth, VerdictBadge } from './MarketingInsights.tsx';
@@ -39,6 +40,14 @@ const STATUS: Record<string, string> = {
   WITH_ISSUES: 'Has issues',
   IN_PROCESS: 'Updating',
 };
+
+/** Where the Meta money and the orders are, state by state. */
+function MetaMap() {
+  const status = useGoogleAdsStatus();
+  // The buyer figures come with the Google plan; they are from the store's orders and Meta's results.
+  const b = useGooglePlan(status.data?.last_sync_at ?? null).data?.buyers;
+  return b?.orders ? <BuyerMapCard b={b} meta /> : null;
+}
 
 export function MarketingPage() {
   const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
@@ -113,6 +122,7 @@ export function MarketingPage() {
         </div>
       )}
       <AdBalances />
+      {isMeta && <MetaMap />}
       {s && !s.connected && (isMeta ? <ConnectMeta status={s} /> : <ConnectGoogle status={s} />)}
       {s?.connected && s.last_sync_error && (
         <div className="card alert-card">

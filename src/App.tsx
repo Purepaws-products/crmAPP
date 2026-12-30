@@ -110,7 +110,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
           <nav className="nav">
             {NAV.map(({ to, label, icon: Icon, group }) => [
               group && <span key={group} className="nav-group hide-sm">{group}</span>,
-              <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+              <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive && !(to === '/marketing' && pathname === '/marketing/buyers-map') ? ' active' : ''}`}>
                 <Icon aria-hidden />
                 <span>{label}</span>
                 {to === '/errors' && !!errors.data?.open && <span className="nav-count" aria-label={`${errors.data.open} to fix`}>{errors.data.open}</span>}

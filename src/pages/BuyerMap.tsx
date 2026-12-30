@@ -2,7 +2,7 @@
 // Every order leaves the unit in Kakkanad, so lines run from there to each state that buys. The sentence
 // on the left says what the map shows; tapping a state zooms in and swaps the list for its details.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { AREA_TIERS, AREA_TIER_LABELS, type AreaTierOrUnset, type GoogleBuyers, type PlanPincode, type PlanState } from '../../shared/google-plan.ts';
 import { INDIA_H, INDIA_STATES, INDIA_W, indiaPoint, mapState, type IndiaShape } from '../../shared/india-map.ts';
@@ -10,8 +10,10 @@ import { mapPage, useMapTransition } from './map-transition.ts';
 import { useGoogleAdsStatus, useGooglePlan } from '../api.ts';
 import { fmtCurrency, fmtNumber } from '../format.ts';
 
-type Mode = 'orders' | 'revenue' | 'aov' | 'pincodes';
-const MODES: Record<Mode, string> = { orders: 'Orders', revenue: 'Sales', aov: 'Order size', pincodes: 'Pincodes' };
+type Mode = 'orders' | 'revenue' | 'aov' | 'pincodes' | 'meta_spend' | 'meta_orders';
+const MODES: Record<Mode, string> = { orders: 'Orders', revenue: 'Sales', aov: 'Order size', pincodes: 'Pincodes', meta_spend: 'Meta spend', meta_orders: 'Meta orders' };
+const counted = (mode: Mode) => mode === 'orders' || mode === 'meta_orders';
+const sum = (rows: PlanState[], k: 'meta_spend' | 'meta_orders') => rows.reduce((t, s) => t + s[k], 0);
 /** Embers: barely lit to white-hot, one hue. */
 const HEAT = ['#87292e', '#b02d34', '#d63d40', '#f46f66', '#ffb8a8'];
 const COLD = '#2a2a2d';
@@ -73,8 +75,8 @@ function useGlide(target: Box): Box {
 
 const middle = (s: IndiaShape): [number, number] => [(s.box[0] + s.box[2]) / 2, (s.box[1] + s.box[3]) / 2];
 
-function BuyerMap({ b }: { b: GoogleBuyers }) {
-  const [mode, setMode] = useState<Mode>('orders');
+function BuyerMap({ b, start }: { b: GoogleBuyers; start: Mode }) {
+  const [mode, setMode] = useState<Mode>(start);
   const [picked, setPicked] = useState<string | null>(null);
   /** A state or pincode being pointed at, in the list or on the map: both sides light up together. */
   const [hot, setHot] = useState<string | null>(null);
@@ -90,7 +92,7 @@ function BuyerMap({ b }: { b: GoogleBuyers }) {
 
   const pins = mode === 'pincodes';
   const metric = pins ? 'orders' : mode;
-  const ranked = b.map.filter((s) => s.orders >= (mode === 'aov' ? ENOUGH : 1)).sort((x, y) => y[metric] - x[metric]);
+  const ranked = b.map.filter((s) => (mode === 'aov' ? s.orders >= ENOUGH : s[metric] > 0)).sort((x, y) => y[metric] - x[metric]);
   const top = ranked[0]?.[metric] ?? 1;
   // Order sizes sit close together, so they run from the smallest to the largest; the rest from zero.
   const low = mode === 'aov' && ranked.length > 1 ? ranked.at(-1)![metric] : 0;
@@ -98,7 +100,7 @@ function BuyerMap({ b }: { b: GoogleBuyers }) {
     const s = ranked.find((x) => x.name === name);
     return s ? HEAT[Math.min(HEAT.length - 1, Math.floor(((s[metric] - low) / Math.max(top - low, 1e-9)) * HEAT.length))] : COLD;
   };
-  const show = (s: PlanState) => (metric === 'orders' ? fmtNumber(s.orders) : money(s[metric]));
+  const show = (s: PlanState) => (counted(mode) ? fmtNumber(s[metric]) : money(s[metric]));
 
   const placed = b.pincodes.filter((p) => p.lat != null && p.lng != null);
   const most = Math.max(...placed.map((p) => p.orders), 1);
@@ -256,19 +258,21 @@ export function BuyerMapPage() {
   const status = useGoogleAdsStatus();
   const q = useGooglePlan(status.data?.last_sync_at ?? null);
   const b = q.data?.buyers;
-  const back = useMapTransition('/marketing?platform=google&view=buyers');
+  const meta = useSearchParams()[0].get('view') === 'meta';
+  const backTo = meta ? '/marketing' : '/marketing?platform=google&view=buyers';
+  const back = useMapTransition(backTo);
   return (
     <>
       <div className="page-header">
         <div>
-          <Link to="/marketing?platform=google&view=buyers" className="back-link" onClick={back}><ArrowLeft aria-hidden /> Buyers</Link>
+          <Link to={backTo} className="back-link" onClick={back}><ArrowLeft aria-hidden /> {meta ? 'Meta ads' : 'Buyers'}</Link>
           <h1>Buyers map</h1>
           <p className="muted">Tap a state to see its sales, best seller and top pincodes.</p>
         </div>
       </div>
       {q.isError ? <div className="empty">The map couldn't be loaded: {q.error.message}</div>
         : !b ? <div className="loading">Loading…</div>
-        : b.orders ? <BuyerMap b={b} />
+        : b.orders ? <BuyerMap key={meta ? 'meta' : 'all'} b={b} start={meta ? 'meta_spend' : 'orders'} />
         : <div className="empty">No online orders in the last year yet. The map fills itself in from your orders</div>}
     </>
   );
@@ -278,21 +282,28 @@ mapPage.ready = BuyerMapPage;
 
 /** On the white Buyers screen: a small light map that opens the full one. Here more orders are darker, as in the charts around it. */
 const LIGHT = ['#f6d5d6', '#e79a9e', '#d55a60', '#b9121b', '#7d0b12'];
-export function BuyerMapCard({ b }: { b: GoogleBuyers }) {
-  const open = useMapTransition('/marketing/buyers-map');
-  const ranked = b.map.filter((s) => s.orders);
-  const top = ranked[0]?.orders ?? 1;
+export function BuyerMapCard({ b, meta }: { b: GoogleBuyers; meta?: boolean }) {
+  const to = `/marketing/buyers-map${meta ? '?view=meta' : ''}`;
+  const open = useMapTransition(to);
+  // On the Meta screen: where the ad money went, or orders while Meta has reported none.
+  const metric = meta && b.map.some((s) => s.meta_spend > 0) ? 'meta_spend' : 'orders';
+  const ranked = b.map.filter((s) => s[metric] > 0).sort((x, y) => y[metric] - x[metric]);
+  const top = ranked[0]?.[metric] ?? 1;
   const fill = (name: string) => {
-    const n = ranked.find((s) => s.name === name)?.orders;
+    const n = ranked.find((s) => s.name === name)?.[metric];
     return n ? LIGHT[Math.min(LIGHT.length - 1, Math.floor((n / top) * LIGHT.length))] : '#ececee';
   };
   return (
-    <Link to="/marketing/buyers-map" className="card bm-card" onClick={open}>
+    <Link to={to} className="card bm-card" onClick={open}>
       {/* Framed like the full map, so the two line up as one grows into the other. */}
       <svg viewBox={ALL.join(' ')} aria-hidden>{INDIA_STATES.map((s) => <path key={s.name} d={s.d} fill={fill(s.name)} stroke="#fff" strokeWidth={1.5} />)}</svg>
       <span>
-        <strong>{headline(b, 'orders', ranked, [])}</strong>
-        <span className="muted">{ranked.length} {ranked.length === 1 ? 'state' : 'states'} and {fmtNumber(b.pincodes.length)} pincodes have ordered in the last 12 months.</span>
+        <strong>{headline(b, metric, ranked, [])}</strong>
+        <span className="muted">
+          {metric === 'meta_spend'
+            ? `Meta has spent in ${ranked.length} ${ranked.length === 1 ? 'state' : 'states'}. ${fmtNumber(sum(b.map, 'meta_orders'))} orders in the last 12 months came from those ads.`
+            : `${ranked.length} ${ranked.length === 1 ? 'state' : 'states'} and ${fmtNumber(b.pincodes.length)} pincodes have ordered in the last 12 months.`}
+        </span>
         <span className="btn">Open the map <ArrowRight aria-hidden /></span>
       </span>
     </Link>
@@ -321,13 +332,15 @@ function Tip({ svg, at, point, children }: { svg: RefObject<SVGSVGElement | null
 function Scale({ mode, low, top, zoomed }: { mode: Mode; low: number; top: number; zoomed: boolean }) {
   if (mode === 'pincodes' || zoomed)
     return <span className="bm-key">{([...AREA_TIERS, 'unset'] as AreaTierOrUnset[]).map((t) => <span key={t}><i style={TIER[t] === 'none' ? { boxShadow: 'inset 0 0 0 1.5px #a1a1a6' } : { background: TIER[t] }} />{AREA_TIER_LABELS[t]}</span>)}</span>;
-  const f = (n: number) => (mode === 'orders' ? fmtNumber(n) : money(n));
-  return <span className="bm-key"><span>{f(mode === 'orders' ? 1 : low)}<b>{HEAT.map((c) => <i key={c} style={{ background: c }} />)}</b>{f(top)}</span><span>Lines start at your unit in {HOME.name}</span></span>;
+  const f = (n: number) => (counted(mode) ? fmtNumber(n) : money(n));
+  return <span className="bm-key"><span>{f(counted(mode) ? 1 : low)}<b>{HEAT.map((c) => <i key={c} style={{ background: c }} />)}</b>{f(top)}</span><span>Lines start at your unit in {HOME.name}</span></span>;
 }
 
 /** What the map shows, in one sentence. */
 function headline(b: GoogleBuyers, mode: Mode, ranked: PlanState[], placed: PlanPincode[]) {
   const [one, two] = ranked;
+  if (mode === 'meta_spend') return one ? `${one.name} gets ${share(one.meta_spend, sum(b.map, 'meta_spend'))} of your Meta money` : "Meta hasn't reported spend by state yet";
+  if (mode === 'meta_orders') return one ? `${one.name} places ${share(one.meta_orders, sum(b.map, 'meta_orders'))} of the orders from your Meta ads` : 'No orders have been traced to a Meta ad yet';
   if (mode === 'pincodes') return placed[0] ? `${place(placed[0])} leads with ${orders(placed[0].orders)}` : 'No pincodes to place yet';
   if (!one) return mode === 'aov' ? `No state has ${ENOUGH} orders yet` : 'Your orders have no state on them yet';
   if (mode === 'aov') return `${one.name} spends most, ${money(one.aov)} an order`;
@@ -370,8 +383,8 @@ function Overview({ b, mode, ranked, placed, show, hot, setHot, onPick }: { b: G
         {mode === 'aov' && `Only states with ${ENOUGH} orders or more. `}
         {mode === 'pincodes' && lost > 0 && `${fmtNumber(lost)} ${lost === 1 ? "pincode couldn't" : "pincodes couldn't"} be placed. `}
         {mode === 'pincodes' && 'Dots can be some km out. '}
-        {mode !== 'pincodes' && unplaced > 0 && `${orders(unplaced)} had no state. `}
-        Paid online orders, last 12 months. Borders: <a href="https://github.com/datameet/maps" target="_blank" rel="noreferrer">DataMeet</a>, CC BY 4.0, simplified.
+        {mode !== 'pincodes' && !mode.startsWith('meta') && unplaced > 0 && `${orders(unplaced)} had no state. `}
+        {mode === 'meta_spend' ? "Meta's spend by state, over all the history it reports." : mode === 'meta_orders' ? 'Paid online orders the store traced to a Meta ad, last 12 months.' : 'Paid online orders, last 12 months.'} Borders: <a href="https://github.com/datameet/maps" target="_blank" rel="noreferrer">DataMeet</a>, CC BY 4.0, simplified.
       </p>
     </>
   );
@@ -411,6 +424,7 @@ function StatePanel({ name, b, s, hot, setHot, onClose }: { name: string; b: Goo
       ) : null}
       {s?.top_product && <p className="bm-sub">Best seller here: {s.top_product}.</p>}
       {!!s?.meta_spend && <p className="bm-sub">{share(s.meta_spend, metaTotal)} of your Meta money went here, {money(s.meta_spend)} so far.</p>}
+      {!!s?.meta_orders && <p className="bm-sub">{orders(s.meta_orders)} here came from a Meta ad.</p>}
       {pins.length > 0 && <PinRows pins={pins} hot={hot} setHot={setHot} />}
     </>
   );
