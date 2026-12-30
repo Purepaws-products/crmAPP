@@ -45,7 +45,7 @@ describe('moving orders between stages', () => {
     const db = setup();
     const o = offline(db);
     assert.throws(() => moveOrder(db, o.id, 'shipped', 'app'), /Ship the order first/);
-    shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR1' });
+    shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR1000000' });
     assert.equal(onHand(db, id(db, 'OGB')), 11);
     assert.equal(onHand(db, id(db, 'COURIER-S')), 49);
 
@@ -58,7 +58,7 @@ describe('moving orders between stages', () => {
     assert.equal(onHand(db, id(db, 'COURIER-S')), 50, 'packing back');
     assert.ok(back.events.some((e) => e.kind === 'moved_back'));
 
-    const again = shipOrder(db, o.id, { source: 'app', courier: 'other', courier_name: 'DTDC', awb: 'D1' });
+    const again = shipOrder(db, o.id, { source: 'app', courier: 'other', courier_name: 'DTDC', awb: 'D1000000' });
     assert.equal(onHand(db, id(db, 'OGB')), 11);
     assert.deepEqual(again.batches, ['OGB001']);
     assert.equal(again.allocations.filter((a) => a.sku === 'OGB').reduce((s, a) => s + a.quantity, 0), 2);
@@ -67,7 +67,7 @@ describe('moving orders between stages', () => {
   test('Delivered back to Shipped switches off automatic delivery; Delivered to New returns stock', () => {
     const db = setup();
     const o = offline(db);
-    shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR2', at: '2026-11-20T06:00:00Z' });
+    shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR2000000', at: '2026-11-20T06:00:00Z' });
     deliverOrder(db, o.id, 'app');
     const s = moveOrder(db, o.id, 'shipped', 'app');
     assert.equal(s.stage, 'shipped');

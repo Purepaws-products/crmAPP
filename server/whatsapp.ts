@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import express from 'express';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { HttpError } from './http.ts';
-import { normalizeIndianPhone } from '../shared/orders.ts';
+import { isUnshipped, normalizeIndianPhone, validAwb } from '../shared/orders.ts';
 import { TRACKING_QUESTION, trackingReplyText } from './tracking.ts';
 import { botOn } from './bot-settings.ts';
 import { CLOSED_STAGES, type Stage } from '../shared/domain.ts';
@@ -566,6 +566,12 @@ function staleReason(db: Db, m: QueuedRow, now: Date): string | null {
     // Don't chase someone who has ordered since the reminder was prepared.
     if (db.prepare("SELECT 1 FROM orders WHERE phone = ? AND stage != 'cancelled' AND payment_status NOT IN ('unpaid', 'refunded') AND placed_at >= ? LIMIT 1").get(m.phone, new Date(Date.parse(m.created_at) - 3 * HOUR).toISOString()))
       return 'They have ordered since';
+  }
+  if (m.event === 'order_packing' || ['order_shipped', 'out_for_delivery', 'order_delivered', 'ndr_alert'].includes(m.event)) {
+    // Checked again here: the order may have moved since the message was prepared.
+    const o = db.prepare('SELECT stage, awb, phone FROM orders WHERE id = ?').get(m.order_id) as { stage: string; awb: string | null; phone: string | null } | undefined;
+    if (o && m.event === 'order_packing' && o.stage !== 'packing') return 'No longer being packed';
+    if (o && m.event !== 'order_packing' && (isUnshipped(o.stage) || !validAwb(o.awb, o.phone))) return 'Not shipped with a valid AWB';
   }
   if (m.event === 'payment_reminder') {
     const o = db.prepare('SELECT stage, payment_status FROM orders WHERE id = ?').get(m.order_id) as { stage: string; payment_status: string } | undefined;

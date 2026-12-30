@@ -13,7 +13,9 @@ import {
   PAYMENT_LABELS,
   SCOPE_LABELS,
   inScope,
+  isUnshipped,
   isZoho,
+  validAwb,
   type OrderScope,
   type OrderCard,
   type OrderChannel,
@@ -35,6 +37,9 @@ import {
   useOrders,
   useShippingStatus,
   useShippingSync,
+  useManualDispatch,
+  useSetPacked,
+  useStartPacking,
   useSyncOrders,
   useZohoSync,
 } from '../api.ts';
@@ -53,6 +58,7 @@ const awaitingPayment = (o: { payment_status: string }) => o.payment_status === 
 
 const STAGE_COLORS: Record<OrderStage, string> = {
   new: 'var(--red)',
+  packing: 'var(--warn)',
   shipped: 'var(--stage-negotiation)',
   delivered: 'var(--good)',
   cancelled: 'var(--stage-lost)',
@@ -102,6 +108,8 @@ export function OrdersPage() {
   const [overStage, setOverStage] = useState<OrderStage | null>(null);
   const [readingAwbs, setReadingAwbs] = useState(false);
   const move = useMoveOrder();
+  const packAll = useStartPacking();
+  const handOver = useManualDispatch();
   const raw = params.get('order');
   const openId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
 
@@ -123,13 +131,32 @@ export function OrdersPage() {
         const items = scoped.filter((o) => o.stage === stage);
         // New: oldest first, so the next to pack is on top. Others: most recent activity first.
         if (stage === 'new') items.sort((a, b) => a.placed_at.localeCompare(b.placed_at));
+        // Packing: what still has to be packed first, oldest on top.
+        if (stage === 'packing') items.sort((a, b) => Number(a.packed) - Number(b.packed) || a.placed_at.localeCompare(b.placed_at));
         if (stage === 'shipped') items.sort((a, b) => Number(!!b.exception) - Number(!!a.exception) || (a.shipped_at ?? '').localeCompare(b.shipped_at ?? ''));
         if (stage === 'delivered') items.sort((a, b) => (b.delivered_at ?? '').localeCompare(a.delivered_at ?? ''));
         return { stage, items, total: items.reduce((s, o) => s + o.total, 0) };
       }),
     [scoped],
   );
-  const [newCol, shippedCol] = columns;
+  const [newCol, packingCol, shippedCol] = columns;
+  const readyIds = newCol.items.filter((o) => !awaitingPayment(o) && !o.history_only).slice(0, 200).map((o) => o.id);
+  const bookedIds = packingCol.items.filter((o) => validAwb(o.awb, o.phone) && !awaitingPayment(o)).slice(0, 200).map((o) => o.id);
+  const labelIds = (items: OrderCard[]) => items.filter((o) => !awaitingPayment(o)).slice(0, 200).map((o) => o.id);
+  const startAll = () => {
+    if (!window.confirm(`Start packing ${readyIds.length === 1 ? 'this order' : `these ${readyIds.length} orders`}?\n\nEach customer is told their order is received and being packed.`)) return;
+    packAll.mutate(readyIds, {
+      onSuccess: (r) => toast(`${r.moved} moved to Packing${r.skipped ? `, ${r.skipped} left in New` : ''}`),
+      onError: (e) => toast(e.message),
+    });
+  };
+  const shipBooked = () => {
+    if (!window.confirm(`Has the courier collected ${bookedIds.length === 1 ? 'the order' : `the ${bookedIds.length} orders`} with an AWB?\n\nYes moves ${bookedIds.length === 1 ? 'it' : 'them'} to Shipped, takes the stock and sends the tracking details.`)) return;
+    handOver.mutate(bookedIds, {
+      onSuccess: (r) => toast(`${r.shipped.length} moved to Shipped${r.skipped.length ? `. Not moved: ${r.skipped.map((x) => `#${x.number} (${x.reason})`).join('; ')}` : ''}`),
+      onError: (e) => toast(e.message),
+    });
+  };
   const zoho = settings?.zoho;
   const channels = ORDER_CHANNELS.filter((c) => inScope(scope, c));
 
@@ -138,7 +165,7 @@ export function OrdersPage() {
     const o = data?.orders.find((x) => x.id === Number(e.dataTransfer.getData('text/plain')));
     setDragId(null);
     setOverStage(null);
-    if (o && (stage === 'new' || stage === 'shipped' || stage === 'delivered')) move.to(o, stage);
+    if (o && stage !== 'cancelled') move.to(o, stage);
   };
 
   const runZoho = () =>
@@ -161,7 +188,8 @@ export function OrdersPage() {
         <div>
           <h1>Orders</h1>
           <div className="stat-group num">
-            <div><span className="stat-value">{newCol.items.length}</span><span className="stat-label">To ship</span></div>
+            <div><span className="stat-value">{newCol.items.length}</span><span className="stat-label">New</span></div>
+            <div><span className="stat-value">{packingCol.items.length}</span><span className="stat-label">Packing</span></div>
             <div><span className="stat-value">{shippedCol.items.length}</span><span className="stat-label">On the way</span></div>
             <div><span className="stat-value">{pending}</span><span className="stat-label">Payment pending</span></div>
             {flagged > 0 && <div><span className="stat-value" style={{ color: 'var(--red)' }}>{flagged}</span><span className="stat-label">Delivery problems</span></div>}
@@ -279,14 +307,10 @@ export function OrdersPage() {
                       <span className="stage-swatch" aria-hidden />
                       <span>{ORDER_STAGE_LABELS[stage]}</span>
                       <span className="column-count num">{items.length}</span>
-                      {stage === 'new' && items.some((o) => !awaitingPayment(o)) && (
-                        <LabelButton
-                          className="btn btn-sm column-labels"
-                          ids={items.filter((o) => !awaitingPayment(o)).slice(0, 200).map((o) => o.id)}
-                          askManual={items.filter((o) => !awaitingPayment(o)).slice(0, 200).map((o) => o.id)}
-                          text="Labels"
-                          title="Download shipping labels for every order here that is ready to ship"
-                        />
+                      {stage === 'new' && readyIds.length > 0 && (
+                        <button className="btn btn-sm column-labels" disabled={packAll.isPending} onClick={startAll} title="Move every paid order here to Packing">
+                          <Package aria-hidden /> Pack all
+                        </button>
                       )}
                       {stage === 'shipped' && (
                         <button className="btn btn-sm column-labels" onClick={() => setReadingAwbs(true)} title="Read AWBs from photos of courier receipts or the booking list">
@@ -294,11 +318,26 @@ export function OrdersPage() {
                         </button>
                       )}
                     </div>
-                    <div className="column-value num">{fmtCurrency(total)}{stage === 'delivered' ? ' · last 30 days' : ''}</div>
+                    <div className="column-value num">{fmtCurrency(total)}{stage === 'delivered' ? ' · last 30 days' : ''}{stage === 'packing' && items.length > 0 ? ` · ${items.filter((o) => o.packed).length} of ${items.length} packed` : ''}</div>
+                    {stage === 'packing' && items.length > 0 && (
+                      <div className="column-tools">
+                        <button className="btn btn-sm" onClick={() => setParam('view', 'packing')}>
+                          <List aria-hidden /> Packing list
+                        </button>
+                        {labelIds(items).length > 0 && (
+                          <LabelButton className="btn btn-sm" ids={labelIds(items)} askManual={labelIds(items)} text="Labels" title="Download shipping labels for every paid order being packed" />
+                        )}
+                        {bookedIds.length > 0 && (
+                          <button className="btn btn-sm" disabled={handOver.isPending} onClick={shipBooked} title="Orders with an AWB that the courier has collected">
+                            <Truck aria-hidden /> Shipped ({bookedIds.length})
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </header>
                   <div className="column-cards">
                     {items.length === 0 && (
-                      <div className="column-empty">{stage === 'new' ? 'Nothing waiting to ship' : stage === 'shipped' ? 'Nothing on the way' : 'Nothing delivered in 30 days'}</div>
+                      <div className="column-empty">{stage === 'new' ? 'No new orders' : stage === 'packing' ? 'Nothing being packed' : stage === 'shipped' ? 'Nothing on the way' : 'Nothing delivered in 30 days'}</div>
                     )}
                     {items.map((o) => (
                       <OrderCardView
@@ -440,11 +479,11 @@ function OrderList({ scope, onOpen }: { scope: OrderScope; onOpen: (id: number) 
 
 // ---------- moving between stages ----------
 
-type BoardStage = 'new' | 'shipped' | 'delivered';
+type BoardStage = 'new' | 'packing' | 'shipped' | 'delivered';
 
 /**
- * Moving an order by hand. Forward from New needs the ship form (courier, stock), so it opens that;
- * Shipped → Delivered marks it delivered; moving back asks first, since it returns stock or stops auto-delivery.
+ * Moving an order by hand. New → Packing tells the customer; shipping needs the ship form (courier, stock), so it
+ * opens that; Shipped → Delivered marks it delivered; moving back asks first, since it returns stock or stops auto-delivery.
  */
 function useMoveOrder() {
   const act = useOrderAction();
@@ -452,18 +491,21 @@ function useMoveOrder() {
   const [ship, setShip] = useState<{ order: OrderCard; deliver: boolean } | null>(null);
   const to = (o: OrderCard, target: BoardStage) => {
     if (o.stage === target || o.stage === 'cancelled') return;
-    if (o.stage === 'new') {
+    if (isUnshipped(o.stage) && (target === 'shipped' || target === 'delivered')) {
       if (awaitingPayment(o)) return toast(`#${o.number}: confirm the payment before shipping`);
       return setShip({ order: o, deliver: target === 'delivered' });
     }
-    const back = target === 'new' || (o.stage === 'delivered' && target === 'shipped');
-    if (back) {
-      const question =
-        target === 'new'
-          ? `Move #${o.number} back to New?\n\nStock taken at shipping goes back to its lots, and the courier and AWB are cleared.`
-          : `Move #${o.number} back to Shipped?\n\nAutomatic delivery is switched off for this order; mark it delivered by hand later.`;
-      if (!window.confirm(question)) return;
-    }
+    if (o.stage === 'new' && awaitingPayment(o)) return toast(`#${o.number}: confirm the payment before packing`);
+    const question = isUnshipped(o.stage)
+      ? null
+      : target === 'new'
+        ? `Move #${o.number} back to New?\n\nStock taken at shipping goes back to its lots, and the courier and AWB are cleared.`
+        : target === 'packing'
+          ? `Move #${o.number} back to Packing?\n\nStock taken at shipping goes back to its lots. The customer isn’t messaged.`
+          : o.stage === 'delivered' && target === 'shipped'
+            ? `Move #${o.number} back to Shipped?\n\nAutomatic delivery is switched off for this order; mark it delivered by hand later.`
+            : null;
+    if (question && !window.confirm(question)) return;
     act.mutate(
       { id: o.id, action: 'move', body: { stage: target } },
       {
@@ -489,6 +531,7 @@ const EVENT_LABELS: Record<string, string> = {
   imported: 'Imported from the store',
   store_created: 'Added to the website',
   payment_confirmed: 'Payment confirmed',
+  packing: 'Packing started',
   shipped: 'Shipped',
   tracking: 'Tracking updated',
   out_for_delivery: 'Out for delivery',
@@ -618,7 +661,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                     <span className="num" style={{ fontWeight: 600 }}>{fmtCurrency(o.total)}</span>
                   </div>
                 </div>
-                {o.stage === 'new' && o.batches.length > 0 && (
+                {isUnshipped(o.stage) && o.batches.length > 0 && (
                   <p className="subtle" style={{ marginTop: 8 }}>
                     Pack from batch {o.batches.join(', ')} (earliest expiry first).{o.stock_ready === false ? ' Stock on record doesn’t cover this order yet.' : ''}
                   </p>
@@ -668,7 +711,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                       )}
                     </dd>
                   </div>
-                  {o.carrier_status && o.stage !== 'new' && (
+                  {o.carrier_status && !isUnshipped(o.stage) && (
                     <div style={{ gridColumn: '1 / -1' }}>
                       <dt>Courier says</dt>
                       <dd>{o.carrier_status}{o.carrier_status_at ? <span className="subtle"> · {fmtRelative(o.carrier_status_at)}</span> : null}</dd>
@@ -717,7 +760,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                 </dl>
                 {o.stage === 'shipped' && !o.awb && !o.history_only && (
                   <p className="note-line" style={{ marginTop: 14 }}>
-                    Waiting for the tracking number. The customer gets the courier, AWB and tracking link on WhatsApp and email once it’s added.{' '}
+                    Waiting for the tracking number. Nothing is sent about the parcel, and it isn’t marked delivered by itself, until a valid AWB is added.{' '}
                     <button className="link-btn" onClick={() => setEditingTracking(true)}>Add tracking</button>
                   </p>
                 )}
@@ -752,7 +795,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
               <section>
                 <div className="section-title">WhatsApp messages</div>
                 {o.notifications.length === 0 ? (
-                  <p className="subtle">None yet. A message is prepared when the order is confirmed, shipped, delivered, or a delivery fails.</p>
+                  <p className="subtle">None yet. A message is prepared when the order is confirmed, being packed, shipped, delivered, or a delivery fails.</p>
                 ) : (
                   <ul className="timeline">
                     {o.notifications.map((n) => (
@@ -778,7 +821,7 @@ function OrderDrawer({ id, onClose, move }: { id: number; onClose: () => void; m
                 <section>
                   <div className="section-title">Emails</div>
                   {o.emails.length === 0 ? (
-                    <p className="subtle">None yet. An email with the shipping details is prepared once the order has a tracking number.</p>
+                    <p className="subtle">None yet. Emails are prepared when packing starts and once the order has shipped with a tracking number.</p>
                   ) : (
                     <ul className="timeline">
                       {o.emails.map((e) => (
@@ -818,6 +861,14 @@ function OrderActions({
   onTracking: () => void;
   run: (action: 'deliver' | 'exception' | 'confirm-payment' | 'cancel', body: unknown, done: string) => void;
 }) {
+  const act = useOrderAction();
+  const packed = useSetPacked();
+  const toast = useToast();
+  const startPacking = () =>
+    act.mutate(
+      { id: o.id, action: 'move', body: { stage: 'packing' } },
+      { onSuccess: () => toast(`#${o.number} is in Packing`), onError: (e) => toast(e.message) },
+    );
   const cancel = () => {
     const note = window.prompt(
       o.stage === 'shipped'
@@ -829,7 +880,7 @@ function OrderActions({
 
   if (o.stage === 'cancelled') return <p className="subtle">{`Cancelled ${o.cancelled_at ? fmtRelative(o.cancelled_at) : ''}.`}</p>;
   const label = (
-    <LabelButton ids={[o.id]} askManual={o.stage === 'new' && !awaitingPayment(o) ? [o.id] : undefined} text="Shipping label" title="Download a 150 × 100 mm label (PDF)" />
+    <LabelButton ids={[o.id]} askManual={isUnshipped(o.stage) && !awaitingPayment(o) ? [o.id] : undefined} text="Shipping label" title="Download a 150 × 100 mm label (PDF)" />
   );
   if (o.stage === 'delivered')
     return (
@@ -847,9 +898,28 @@ function OrderActions({
         </button>
       )}
       {o.stage === 'new' && (
-        <button className="btn btn-primary" disabled={busy || awaitingPayment(o)} onClick={onShip} title={awaitingPayment(o) ? 'Confirm payment first' : undefined}>
-          <Truck aria-hidden /> Ship
+        <button className="btn btn-primary" disabled={busy || act.isPending || awaitingPayment(o)} onClick={startPacking} title={awaitingPayment(o) ? 'Confirm payment first' : 'The customer is told their order is being packed'}>
+          <Package aria-hidden /> Start packing
         </button>
+      )}
+      {o.stage === 'packing' && (
+        <button
+          className="btn"
+          disabled={busy || packed.isPending}
+          onClick={() => packed.mutate({ ids: [o.id], packed: !o.packed }, { onSuccess: () => toast(o.packed ? `#${o.number} is back on the packing list` : `#${o.number} packed`), onError: (e) => toast(e.message) })}
+        >
+          <CheckCircle2 aria-hidden /> {o.packed ? 'Not packed' : 'Mark packed'}
+        </button>
+      )}
+      {isUnshipped(o.stage) && (
+        <>
+          <button className={`btn${o.stage === 'packing' ? ' btn-primary' : ''}`} disabled={busy || awaitingPayment(o)} onClick={onShip} title={awaitingPayment(o) ? 'Confirm payment first' : undefined}>
+            <Truck aria-hidden /> Ship
+          </button>
+          <button className="btn" disabled={busy} onClick={onTracking}>
+            <Pencil aria-hidden /> {o.awb ? 'Edit AWB' : 'Add AWB'}
+          </button>
+        </>
       )}
       {o.stage === 'shipped' && (
         <>
@@ -873,7 +943,7 @@ function OrderActions({
       <button className="btn btn-danger" disabled={busy} onClick={cancel}>
         <Ban aria-hidden /> Cancel order
       </button>
-      {o.stage === 'new' && awaitingPayment(o) && <p className="subtle" style={{ flexBasis: '100%' }}>Confirm the payment before shipping.</p>}
+      {o.stage === 'new' && awaitingPayment(o) && <p className="subtle" style={{ flexBasis: '100%' }}>Confirm the payment before packing or shipping.</p>}
       {o.stage === 'shipped' && !o.exception && (
         <p className="subtle" style={{ flexBasis: '100%' }}>Flag NDR or RTO to stop the automatic delivery after {AUTO_DELIVER_HOURS} hours.</p>
       )}
@@ -882,6 +952,7 @@ function OrderActions({
 }
 
 const ORDER_EMAIL_TEXT: Record<OrderEmailRecord['event'], string> = {
+  order_packing: 'Being packed',
   order_shipped: 'Shipping details',
   out_for_delivery: 'Out for delivery',
   ndr_alert: 'Delivery failed',
@@ -909,7 +980,7 @@ function TrackingModal({ order, onClose }: { order: OrderCard; onClose: () => vo
         action: 'tracking',
         body: { courier: v.courier, courier_name: v.courierName.trim() || null, awb: v.awb.trim() || null, tracking_url: v.url.trim() || null },
       });
-      toast(!order.awb && v.awb.trim() ? 'Tracking saved. Sending it to the customer' : 'Tracking updated');
+      toast(!order.awb && v.awb.trim() && order.stage === 'shipped' ? 'Tracking saved. Sending it to the customer' : 'Tracking updated');
       onClose();
     } catch (err) {
       setError(err instanceof ApiError ? (err.fieldErrors.tracking_url?.[0] ?? err.message) : 'Something went wrong. Please try again.');
@@ -1006,7 +1077,8 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           <div>
             <div className="field-label">Automatic delivery</div>
             <p className="subtle">
-              Shipped orders count as delivered {s.auto_deliver_hours} hours after shipping unless the courier reports a delivery, or the order is flagged NDR or RTO.
+              Shipped orders with an AWB move to Delivered {s.auto_deliver_hours} hours after shipping, unless the courier is still reporting or the order is flagged NDR or RTO.
+              The customer isn’t told then: “delivered” is only sent when the courier reports it or you mark it.
             </p>
           </div>
           {s.go_live && (

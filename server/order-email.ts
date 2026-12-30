@@ -1,4 +1,4 @@
-// Order emails to customers: shipping details when an order ships (with the AWB, the tracking link
+// Order emails to customers: a note when packing starts, shipping details when an order ships (with the AWB, the tracking link
 // and a photo of the slip if there is one), out for delivery, and failed delivery. One per order
 // and event; prepared when the event happens and sent by a job every minute. The store already
 // emails order confirmations and completions, so those aren't repeated here.
@@ -8,12 +8,13 @@ import path from 'node:path';
 import { getSetting, setSetting, type Db } from './db.ts';
 import { DEFAULT_BRAND, SendError, type EmailConfig, type Sender } from './email.ts';
 import { awbDir, shippingInfo } from './tracking.ts';
-import type { Courier } from '../shared/orders.ts';
+import { isUnshipped, validAwb, type Courier } from '../shared/orders.ts';
 
-export const ORDER_EMAIL_EVENTS = ['order_shipped', 'out_for_delivery', 'ndr_alert'] as const;
+export const ORDER_EMAIL_EVENTS = ['order_packing', 'order_shipped', 'out_for_delivery', 'ndr_alert'] as const;
 export type OrderEmailEvent = (typeof ORDER_EMAIL_EVENTS)[number];
 
 export const ORDER_EMAIL_LABELS: Record<OrderEmailEvent, string> = {
+  order_packing: 'Being packed',
   order_shipped: 'Shipping details',
   out_for_delivery: 'Out for delivery',
   ndr_alert: 'Delivery failed',
@@ -73,6 +74,11 @@ export function renderOrderEmail(db: Db, o: EmailOrder, event: OrderEmailEvent, 
   const items = db.prepare('SELECT name, quantity FROM order_items WHERE order_id = ?').all(o.id) as { name: string; quantity: number }[];
   const via = info.courier ? ` with ${info.courier}` : '';
   const copy: Record<OrderEmailEvent, { subject: string; heading: string; lines: string[] }> = {
+    order_packing: {
+      subject: `We're packing your order ${o.number}`,
+      heading: "We've got your order and we're packing it",
+      lines: [`Hi ${first}, thank you for your order ${o.number}. We've received it and our team is packing it now.`, "We'll send you the tracking details as soon as it ships."],
+    },
     order_shipped: {
       subject: `Your order ${o.number} is on its way`,
       heading: 'Your order is on its way',
@@ -174,9 +180,13 @@ export async function sendOrderEmails(db: Db, cfg: EmailConfig, send: Sender, up
           ? 'Too old to send'
           : e.stage === 'cancelled'
             ? 'The order was cancelled'
-            : e.event !== 'order_shipped' && e.stage === 'delivered'
-              ? 'Already delivered'
-              : null;
+            : e.event === 'order_packing'
+              ? e.stage === 'packing' ? null : 'No longer being packed'
+              : isUnshipped(e.stage) || !validAwb(e.awb)
+                ? 'Not shipped with a valid AWB'
+                : e.event !== 'order_shipped' && e.stage === 'delivered'
+                  ? 'Already delivered'
+                  : null;
       if (stale) {
         db.prepare("UPDATE order_emails SET status = 'skipped', error = ? WHERE id = ?").run(stale, e.id);
         continue;

@@ -287,7 +287,7 @@ export async function runShippingSync(db: Db, providers: ShippingProvider[], now
     const byKey = new Map(providers.map((p) => [p.key, p]));
     const due = db
       .prepare(
-        `SELECT id, awb, courier FROM orders WHERE stage = 'shipped' AND awb IS NOT NULL AND history_only = 0
+        `SELECT id, awb, courier FROM orders WHERE stage IN ('packing', 'shipped') AND awb IS NOT NULL AND history_only = 0
            AND courier IN (${providers.map(() => '?').join(', ')}) AND (carrier_checked_at IS NULL OR carrier_checked_at < ?)
          ORDER BY carrier_checked_at IS NOT NULL, carrier_checked_at LIMIT 40`,
       )

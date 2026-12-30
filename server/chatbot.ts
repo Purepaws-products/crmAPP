@@ -20,7 +20,7 @@ import { TRACKING_QUESTION } from './tracking.ts';
 import { PERSON_QUESTION } from './wa-assistant.ts';
 import { botContent, botOn, hoursText, closeText, teamOpen } from './bot-settings.ts';
 import type { BotButton, BotChannel, BotMessage, BotTryResult } from '../shared/bot.ts';
-import type { Courier } from '../shared/orders.ts';
+import { isUnshipped, validAwb, type Courier } from '../shared/orders.ts';
 import { matchFaq } from './faq-match.ts';
 import {
   addressText, cartText, chatOrderReady, lastAddress, MAX_QTY, orderableProducts, parseAddress, placeChatOrder, priceCart,
@@ -206,13 +206,16 @@ const day = (s: string | null) => (s ? new Intl.DateTimeFormat('en-IN', { day: '
 
 function orderStatus(db: Db, o: OrderRow): { text: string; link: string | null } {
   const info = shippingInfo(db, o);
+  // Without an AWB nothing tells the customer it has left.
+  const stage = o.stage === 'shipped' && !o.exception && !validAwb(o.awb, o.phone) ? 'packing' : o.stage;
+  const unsent = isUnshipped(stage);
   const status =
-    o.stage === 'delivered'
+    stage === 'delivered'
       ? `Delivered on ${day(o.delivered_at)} ✅`
-      : o.stage === 'cancelled'
+      : stage === 'cancelled'
         ? 'Cancelled'
-        : o.stage === 'new'
-          ? `Received on ${day(o.placed_at)} and being packed. You'll get the tracking details as soon as it ships.`
+        : unsent
+          ? `Received on ${day(o.placed_at)}${stage === 'packing' ? ' and being packed' : ''}. You'll get the tracking details as soon as it ships.`
           : o.exception === 'ndr'
             ? "The courier couldn't deliver it. Reply here with a good time or the corrected address and we'll arrange it."
             : o.exception === 'rto'
@@ -220,12 +223,12 @@ function orderStatus(db: Db, o: OrderRow): { text: string; link: string | null }
               : `Shipped on ${day(o.shipped_at)} 🚚`;
   const text = [
     `Order ${o.number}: ${status}`,
-    o.stage !== 'new' && info.courier ? `Courier: ${info.courier}` : null,
-    o.stage !== 'new' && info.awb ? `Tracking number: ${info.awb}` : null,
+    !unsent && info.courier ? `Courier: ${info.courier}` : null,
+    !unsent && info.awb ? `Tracking number: ${info.awb}` : null,
   ]
     .filter(Boolean)
     .join('\n');
-  return { text, link: o.stage === 'shipped' ? info.link : null };
+  return { text, link: stage === 'shipped' ? info.link : null };
 }
 
 function ordersForPhone(db: Db, phone: string, now: Date) {
@@ -304,7 +307,7 @@ function showOrders(t: Turn, orders: OrderRow[], lead?: string) {
   const parts = orders.map((o) => orderStatus(t.db, o));
   const link = parts.find((p) => p.link)?.link ?? null;
   const text = [lead, ...parts.map((p) => p.text)].filter(Boolean).join('\n\n');
-  const anyOpen = orders.some((o) => o.stage === 'shipped' || o.stage === 'new');
+  const anyOpen = orders.some((o) => o.stage === 'shipped' || isUnshipped(o.stage));
   const buttons = [...(anyOpen ? [{ ...PROBLEMS.late.button }] : []), B.problem, B.menu];
   say(t, link ? { text, link: { title: 'Track parcel', url: link }, buttons } : { text, buttons });
 }

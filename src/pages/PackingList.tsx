@@ -121,7 +121,7 @@ export function PackingListView({ scope, onOpen }: { scope: OrderScope; onOpen: 
           <div className="card-header">
             <h2>Order by order</h2>
             {s.todo.length > 1 && (
-              <button className="btn btn-sm" disabled={set.isPending} onClick={() => window.confirm(`Mark all ${s.todo.length} orders as packed?\n\nThey stay in New until you ship them. Customers aren't told anything yet.`) && mark(s.todo, true)}>Mark all packed</button>
+              <button className="btn btn-sm" disabled={set.isPending} onClick={() => window.confirm(`Mark all ${s.todo.length} orders as packed?\n\nPaid ones still in New move to Packing, and those customers are told their order is being packed.`) && mark(s.todo, true)}>Mark all packed</button>
             )}
           </div>
           <ul>{s.todo.map((o) => <Order key={o.id} o={o} names={names} busy={set.isPending} onOpen={onOpen} onPack={() => mark([o], true)} />)}</ul>

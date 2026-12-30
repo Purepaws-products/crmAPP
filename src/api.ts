@@ -718,13 +718,23 @@ export function useApplyAwbs() {
 }
 
 export const usePacking = () => useQuery({ queryKey: ['orders', 'packing'], queryFn: () => request<PackingList>('/orders/packing'), refetchInterval: 60_000 });
+/** New → Packing for several orders at once; each customer is told their order is being packed. */
+export function useStartPacking() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (ids: number[]) => request<{ moved: number; skipped: number }>('/orders/start-packing', { method: 'POST', body: JSON.stringify({ ids }) }),
+    onSettled: invalidate,
+  });
+}
+
 export function useSetPacked() {
   const qc = useQueryClient();
+  const invalidate = useInvalidateOrders();
   return useMutation({
     mutationFn: (v: { ids: number[]; packed: boolean }) => request<PackingList>('/orders/packed', { method: 'POST', body: JSON.stringify(v) }),
     onSuccess: (list) => {
       qc.setQueryData(['orders', 'packing'], list);
-      qc.invalidateQueries({ queryKey: ['orders', 'one'] });
+      invalidate();
     },
     onError: () => qc.invalidateQueries({ queryKey: ['orders', 'packing'] }),
   });

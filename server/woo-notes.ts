@@ -3,7 +3,8 @@
 // When an order is booked in Shiprocket (or another shipping tool connected to the store), the tool
 // writes the shipment back to the website order, usually as an order note with the AWB, courier and
 // a tracking link. This reads those notes for paid orders still waiting for their AWB, so booking a
-// shipment is enough: the order moves to Shipped with its AWB and the customer is told.
+// shipment is enough: the order gets its AWB and moves to Packing. It ships (and the customer gets the
+// tracking details) once the courier has it or the team marks it shipped.
 //
 // It needs no Shiprocket login, which matters because Shiprocket's API refuses the CRM's server.
 // The courier webhook and the Shiprocket/Nimbuspost sync still work alongside it; whichever
@@ -58,7 +59,7 @@ function waiting(db: Db, now: Date) {
     .prepare(
       `SELECT id, external_id, placed_at FROM orders
        WHERE external_source = 'woocommerce' AND external_id IS NOT NULL AND history_only = 0 AND awb IS NULL
-         AND payment_status IN ('paid', 'cod') AND stage IN ('new', 'shipped') AND placed_at >= ?
+         AND payment_status IN ('paid', 'cod') AND stage IN ('new', 'packing', 'shipped') AND placed_at >= ?
        ORDER BY placed_at DESC LIMIT 60`,
     )
     .all(iso(new Date(now.getTime() - 21 * 86_400_000))) as { id: number; external_id: number; placed_at: string }[];

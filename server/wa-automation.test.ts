@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, setSetting, type Db } from './db.ts';
 import { ensureCatalogue } from './inventory.ts';
-import { getOrderRow, handleLogisticsWebhook } from './orders.ts';
+import { getOrderRow, handleLogisticsWebhook, shipOrder } from './orders.ts';
 import { awbsFromStoreNotes, shipmentFromNote } from './woo-notes.ts';
 import { getThread, handleWebhook, listChats, queueReply, saveWaSettings } from './whatsapp.ts';
 import { handleShopWebhook, refreshShipping, rememberStoreIds, saveShopSettings, shopDailyDue } from './wa-shop.ts';
@@ -286,7 +286,7 @@ describe('Shipping: AWB when the order is booked in Shiprocket', () => {
     assert.equal(shipmentFromNote('Order status changed from Pending payment to Processing.'), null);
   });
 
-  test('a booked order moves to Shipped with its AWB, and the customer is told once', async () => {
+  test('a booked order gets its AWB and waits in Packing; marking it shipped tells the customer once', async () => {
     const { db, id } = await storeOrder();
     setSetting(db, 'wa_auto_order_updates', '1');
     const paths: string[] = [];
@@ -303,10 +303,13 @@ describe('Shipping: AWB when the order is booked in Shiprocket', () => {
     assert.equal(await awbsFromStoreNotes(db, fetcher, LATER), 1);
     assert.deepEqual(paths, ['orders/5501/notes']);
     const o = getOrderRow(db, id)!;
-    assert.equal(o.stage, 'shipped');
+    assert.equal(o.stage, 'packing');
     assert.equal(o.awb, '1234567890123');
     assert.equal(o.courier, 'shiprocket');
     assert.equal(o.courier_name, 'Xpressbees');
+    assert.equal(events(db, 'order_packing').length, 1);
+    assert.equal(events(db, 'order_shipped').length, 0);
+    shipOrder(db, id, { source: 'app' });
     assert.equal(events(db, 'order_shipped').length, 1);
 
     // Done: not read again.
@@ -368,7 +371,7 @@ describe('Shipping: AWB when the order is booked in Shiprocket', () => {
     handleLogisticsWebhook(db, { awb: '99887766554', courier_name: 'Delhivery', current_status: 'PICKUP SCHEDULED', order_id: 'KJ-5501', sr_order_id: 1, shipment_status_id: 1 });
     const o = getOrderRow(db, id)!;
     assert.equal(o.awb, '99887766554');
-    assert.equal(o.stage, 'shipped');
+    assert.equal(o.stage, 'packing', 'booked, not collected yet');
   });
 });
 

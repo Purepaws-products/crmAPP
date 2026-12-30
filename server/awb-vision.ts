@@ -16,7 +16,7 @@ import { saveTrackingPhoto } from './tracking.ts';
 import { markManualDispatch } from './manual-dispatch.ts';
 import { saveCharge } from './courier-charges.ts';
 import { courierByName } from '../shared/shipping.ts';
-import type { AwbMatch, AwbOption, AwbSlip, AwbSlipResult } from '../shared/orders.ts';
+import { isUnshipped, validAwb, type AwbMatch, type AwbOption, type AwbSlip, type AwbSlipResult } from '../shared/orders.ts';
 
 const SlipOut = z.object({
   slips: z.array(
@@ -127,7 +127,7 @@ function waitingOrders(db: Db, now: Date): Waiting[] {
       `SELECT id, number, customer_name, phone, postcode, city, manual_dispatch, stage FROM orders
        WHERE (awb IS NULL OR awb = '') AND history_only = 0
          AND ((stage IN ('shipped', 'delivered') AND shipped_at >= ?)
-           OR (stage = 'new' AND payment_status IN ('paid', 'cod', 'credit') AND placed_at >= ?))
+           OR (stage IN ('new', 'packing') AND payment_status IN ('paid', 'cod', 'credit') AND placed_at >= ?))
        ORDER BY COALESCE(shipped_at, placed_at) DESC`,
     )
     .all(since, since) as unknown as Waiting[];
@@ -259,17 +259,17 @@ export function matchSlips(db: Db, slips: AwbSlip[], opts: { uploadsDir?: string
   const used = new Set<number>();
   const saved: (AwbMatch & { told: string | null })[] = [];
   const check: AwbSlipResult['check'] = [];
-  const pick = (x: { o: Waiting; score: number; why: string[] }): AwbOption => ({ order_id: x.o.id, number: x.o.number, customer_name: x.o.customer_name, city: x.o.city, score: x.score, why: x.why, unshipped: x.o.stage === 'new' });
+  const pick = (x: { o: Waiting; score: number; why: string[] }): AwbOption => ({ order_id: x.o.id, number: x.o.number, customer_name: x.o.customer_name, city: x.o.city, score: x.score, why: x.why, unshipped: isUnshipped(x.o.stage) });
   for (const { s, ranked } of [...options].sort((a, b) => (b.ranked[0]?.score ?? 0) - (a.ranked[0]?.score ?? 0))) {
     const left = ranked.filter((x) => !used.has(x.o.id));
     const [best, next] = left;
-    const clear = s.awb_clear && s.format_ok;
+    const clear = s.awb_clear && s.format_ok && validAwb(s.awb);
     const sure =
       !!best &&
       ((best.score >= SURE && (!next || best.score - next.score >= 2) && best.why.some((w) => w.includes('name') || w === 'phone' || w === 'order number')) ||
         (best.fullName && (!next || next.score < 2)));
     let shipFail: string | null = null;
-    if (sure && clear && best.o.stage === 'new') {
+    if (sure && clear && isUnshipped(best.o.stage)) {
       const r = markManualDispatch(db, [best.o.id]);
       if (!r.shipped.length) shipFail = `#${best.o.number} couldn't move to Shipped: ${r.skipped[0]?.reason ?? 'unknown reason'}`;
     }
@@ -303,8 +303,18 @@ export function matchSlips(db: Db, slips: AwbSlip[], opts: { uploadsDir?: string
       check.push({ slip: s, reason, options: left.slice(0, 4).map(pick) });
     }
   }
-  const waiting = orders.filter((o) => !used.has(o.id)).map((o) => ({ order_id: o.id, number: o.number, customer_name: o.customer_name, city: o.city, score: 0, why: [], unshipped: o.stage === 'new' }));
-  return { saved, check, already, waiting };
+  const waiting = orders.filter((o) => !used.has(o.id)).map((o) => ({ order_id: o.id, number: o.number, customer_name: o.customer_name, city: o.city, score: 0, why: [], unshipped: isUnshipped(o.stage) }));
+  // A booked order (AWB saved, still being packed) whose receipt has arrived has gone: ship it.
+  const known: typeof already = [];
+  for (const a of already) {
+    const o = db.prepare("SELECT id, customer_name, city, courier_name FROM orders WHERE UPPER(awb) = ? AND stage IN ('new', 'packing') AND history_only = 0").get(a.awb) as
+      | { id: number; customer_name: string; city: string | null; courier_name: string | null }
+      | undefined;
+    if (o && markManualDispatch(db, [o.id]).shipped.length)
+      saved.push({ awb: a.awb, courier: o.courier_name, order_id: o.id, number: a.number, customer_name: o.customer_name, city: o.city, score: 0, why: ['AWB'], told: tellNote(db, o.id, now) });
+    else known.push(a);
+  }
+  return { saved, check, already: known, waiting };
 }
 
 export function requireReader(caller: ContentCaller | null | undefined): ContentCaller {

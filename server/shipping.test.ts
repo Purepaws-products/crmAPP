@@ -8,7 +8,9 @@ import type { AddressInfo } from 'node:net';
 import { openDb, setSetting, type Db } from './db.ts';
 import { createApp } from './app.ts';
 import { adjustStock, ensureCatalogue, getItemBySku } from './inventory.ts';
-import { autoDeliver, createOfflineOrder, getOrder, shipOrder, updateTracking, webhookToken } from './orders.ts';
+import { applyCourierUpdate, autoDeliver, createOfflineOrder, deliverOrder, getOrder, moveOrder, outForDelivery, setException, shipOrder, updateTracking, webhookToken } from './orders.ts';
+import { wooStage } from './order-sync.ts';
+import { validAwb } from '../shared/orders.ts';
 import { runShippingSync, readDate, type ShippingProvider, type Shipment } from './shipping-sync.ts';
 import { renderOrderEmail, sendOrderEmails, setOrderEmails } from './order-email.ts';
 import { trackingPageUrl, trackingReplyText } from './tracking.ts';
@@ -103,7 +105,7 @@ describe('shipping details to the customer', () => {
   test('no email address: skipped, and the WhatsApp still goes', () => {
     const db = setup();
     const o = newOrder(db, { email: null });
-    shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR1' });
+    shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR1000000' });
     assert.deepEqual(emailEvents(db, o.id), ['order_shipped:skipped']);
     assert.ok(waEvents(db, o.id).includes('order_shipped'));
   });
@@ -154,7 +156,7 @@ const shipment = (over: Partial<Shipment>): Shipment => ({
   order_ref: null,
   phone: null,
   courier_name: 'Delhivery Surface',
-  status: 'PICKUP SCHEDULED',
+  status: 'PICKED UP',
   status_at: null,
   tracking_url: null,
   ...over,
@@ -168,9 +170,9 @@ describe('Shiprocket / Nimbuspost sync', () => {
     const c = newOrder(db, { phone: '9000000002' });
     newOrder(db, { phone: '9000000002' }); // same number twice: not guessed
     const { p } = fakeProvider('shiprocket', [
-      shipment({ awb: 'SRA1', order_ref: `#${a.number}` }),
-      shipment({ awb: 'SRB1', phone: '+91 90000 00001' }),
-      shipment({ awb: 'SRC1', phone: '9000000002' }),
+      shipment({ awb: 'SRA1000000', order_ref: `#${a.number}` }),
+      shipment({ awb: 'SRB1000000', phone: '+91 90000 00001' }),
+      shipment({ awb: 'SRC1000000', phone: '9000000002' }),
       shipment({ awb: 'NOPE', order_ref: '99999' }),
     ]);
     const r = await runShippingSync(db, [p]);
@@ -179,25 +181,25 @@ describe('Shiprocket / Nimbuspost sync', () => {
     assert.equal(oa.stage, 'shipped');
     assert.equal(oa.courier, 'shiprocket');
     assert.equal(oa.courier_name, 'Delhivery Surface');
-    assert.equal(oa.awb, 'SRA1');
-    assert.equal(oa.carrier_status, 'PICKUP SCHEDULED');
+    assert.equal(oa.awb, 'SRA1000000');
+    assert.equal(oa.carrier_status, 'PICKED UP');
     assert.ok(waEvents(db, a.id).includes('order_shipped'));
-    assert.equal(getOrder(db, b.id)!.awb, 'SRB1');
+    assert.equal(getOrder(db, b.id)!.awb, 'SRB1000000');
     assert.equal(getOrder(db, c.id)!.stage, 'new');
   });
 
   test('keeps tracking shipped orders until delivered, without overwriting typed details', async () => {
     const db = setup();
     const o = newOrder(db);
-    shipOrder(db, o.id, { source: 'app', courier: 'nimbuspost', courier_name: 'Blue Dart', awb: 'NP77' });
+    shipOrder(db, o.id, { source: 'app', courier: 'nimbuspost', courier_name: 'Blue Dart', awb: 'NP77000000' });
     const { p, tracked } = fakeProvider('nimbuspost', null, {
-      NP77: { status: 'Out For Delivery', courier_name: 'Xpressbees', tracking_url: 'https://track.example.com/NP77' },
+      NP77000000: { status: 'Out For Delivery', courier_name: 'Xpressbees', tracking_url: 'https://track.example.com/NP77000000' },
     });
     await runShippingSync(db, [p]);
     let d = getOrder(db, o.id)!;
-    assert.deepEqual(tracked, ['NP77']);
+    assert.deepEqual(tracked, ['NP77000000']);
     assert.equal(d.courier_name, 'Blue Dart', 'typed by the team: kept');
-    assert.equal(d.tracking_url, 'https://track.example.com/NP77', 'missing: filled in');
+    assert.equal(d.tracking_url, 'https://track.example.com/NP77000000', 'missing: filled in');
     assert.ok(d.events.some((e) => e.kind === 'out_for_delivery'));
     assert.ok(waEvents(db, o.id).includes('out_for_delivery'));
 
@@ -205,7 +207,7 @@ describe('Shiprocket / Nimbuspost sync', () => {
     assert.equal(tracked.length, 1, 'checked again only after a few hours');
 
     db.prepare('UPDATE orders SET carrier_checked_at = NULL').run();
-    const later = fakeProvider('nimbuspost', null, { NP77: { status: 'Delivered' } });
+    const later = fakeProvider('nimbuspost', null, { NP77000000: { status: 'Delivered' } });
     await runShippingSync(db, [later.p]);
     d = getOrder(db, o.id)!;
     assert.equal(d.stage, 'delivered');
@@ -215,7 +217,7 @@ describe('Shiprocket / Nimbuspost sync', () => {
   test('an order first heard of as delivered gets no "on its way" message', async () => {
     const db = setup();
     const o = newOrder(db);
-    const { p } = fakeProvider('shiprocket', [shipment({ awb: 'SRD1', order_ref: o.number, status: 'DELIVERED' })]);
+    const { p } = fakeProvider('shiprocket', [shipment({ awb: 'SRD1000000', order_ref: o.number, status: 'DELIVERED' })]);
     await runShippingSync(db, [p]);
     assert.equal(getOrder(db, o.id)!.stage, 'delivered');
     assert.ok(!waEvents(db, o.id).includes('order_shipped'));
@@ -226,12 +228,77 @@ describe('Shiprocket / Nimbuspost sync', () => {
     const db = setup();
     const x = newOrder(db);
     const y = newOrder(db);
-    shipOrder(db, x.id, { source: 'app', courier: 'shiprocket', awb: 'X1', at: '2026-12-01T06:00:00.000Z' });
-    shipOrder(db, y.id, { source: 'app', courier: 'shiprocket', awb: 'Y1', at: '2026-12-01T06:00:00.000Z' });
+    shipOrder(db, x.id, { source: 'app', courier: 'shiprocket', awb: 'X1000000', at: '2026-12-01T06:00:00.000Z' });
+    shipOrder(db, y.id, { source: 'app', courier: 'shiprocket', awb: 'Y1000000', at: '2026-12-01T06:00:00.000Z' });
     db.prepare("UPDATE orders SET carrier_status = 'IN TRANSIT', carrier_status_at = '2026-12-04T20:00:00.000Z' WHERE id = ?").run(y.id);
     assert.equal(autoDeliver(db, new Date('2026-12-05T07:00:00Z')), 1);
     assert.equal(getOrder(db, x.id)!.stage, 'delivered');
     assert.equal(getOrder(db, y.id)!.stage, 'shipped');
+  });
+});
+
+describe('packing, and nothing about the parcel without an AWB', () => {
+  const after = new Date('2026-12-20T00:00:00Z');
+
+  test('Packing tells the customer once; a booking stays in Packing until the parcel is collected', () => {
+    const db = setup();
+    setOrderEmails(db, true);
+    const o = newOrder(db);
+    moveOrder(db, o.id, 'packing', 'app');
+    assert.deepEqual(waEvents(db, o.id), ['order_confirmed', 'order_packing']);
+    assert.deepEqual(emailEvents(db, o.id), ['order_packing:logged']);
+
+    for (const status of ['AWB ASSIGNED', 'PICKUP SCHEDULED', 'OUT FOR PICKUP', 'Manifest generated']) applyCourierUpdate(db, o.id, { awb: 'D123456789', status });
+    let d = getOrder(db, o.id)!;
+    assert.deepEqual([d.stage, d.awb], ['packing', 'D123456789']);
+    assert.ok(!waEvents(db, o.id).includes('order_shipped'));
+    assert.equal(d.tracking_page, null);
+    assert.doesNotMatch(trackingReplyText(db, d.phone!)!, /Shipped|D123456789/);
+
+    applyCourierUpdate(db, o.id, { status: 'IN TRANSIT' });
+    d = getOrder(db, o.id)!;
+    assert.equal(d.stage, 'shipped');
+    assert.deepEqual(waEvents(db, o.id), ['order_confirmed', 'order_packing', 'order_shipped']);
+  });
+
+  test('shipped without an AWB: no parcel messages and never delivered by itself', () => {
+    const db = setup();
+    const o = newOrder(db);
+    shipOrder(db, o.id, { source: 'app', courier: 'other', courier_name: 'DTDC', at: '2026-12-01T06:00:00.000Z' });
+    assert.equal(autoDeliver(db, after), 0);
+    setException(db, o.id, 'ndr', null, 'app');
+    outForDelivery(db, o.id, 'courier');
+    deliverOrder(db, o.id, 'app');
+    assert.deepEqual(waEvents(db, o.id), ['order_confirmed']);
+    assert.deepEqual(getOrder(db, o.id)!.emails, []);
+  });
+
+  test('the 96-hour rule moves the board but does not claim the parcel arrived', () => {
+    const db = setup();
+    const o = newOrder(db);
+    shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR12345678', at: '2026-12-01T06:00:00.000Z' });
+    assert.equal(autoDeliver(db, after), 1);
+    assert.equal(getOrder(db, o.id)!.stage, 'delivered');
+    assert.ok(!waEvents(db, o.id).includes('order_delivered'));
+  });
+
+  test('"Out for delivery" and "Undelivered" are not deliveries, and junk is not an AWB', () => {
+    const t = { courier: null, courier_name: null, awb: 'D123456789', tracking_url: null };
+    for (const status of ['Out for delivery', 'Undelivered', 'Delivery scheduled'])
+      assert.notEqual(wooStage({ status: 'processing' } as never, { ...t, status }), 'delivered', status);
+    for (const bad of ['', 'NA', 'PENDING', 'packed', '00000000', '12345', '9847012345']) assert.equal(validAwb(bad, '+919847012345'), false, bad);
+    for (const good of ['D123456789', 'EK123456789IN', '1234 5678 9012']) assert.equal(validAwb(good), true, good);
+    const db = setup();
+    const o = newOrder(db);
+    assert.throws(() => shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'na' }), /doesn't look like an AWB/);
+  });
+
+  test('a shipped order goes back to Packing with its stock returned and its AWB kept', () => {
+    const db = setup();
+    const o = newOrder(db);
+    shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR12345678' });
+    const d = moveOrder(db, o.id, 'packing', 'app');
+    assert.deepEqual([d.stage, d.awb, d.shipped_at, d.allocations.length], ['packing', 'SR12345678', null, 0]);
   });
 });
 
@@ -248,7 +315,7 @@ describe('courier webhook and tracking page', () => {
       const res = await fetch(`${base}/hooks/logistics/${webhookToken(secret)}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ awb: 'SRW1', order_id: o.number, sr_order_id: 1, courier_name: 'Ekart', current_status: 'PICKED UP' }),
+        body: JSON.stringify({ awb: 'SRW1000000', order_id: o.number, sr_order_id: 1, courier_name: 'Ekart', current_status: 'PICKED UP' }),
       });
       assert.deepEqual(await res.json(), { ok: true, matched: true, result: 'shipped' });
       const d = getOrder(db, o.id)!;
@@ -257,7 +324,7 @@ describe('courier webhook and tracking page', () => {
       const page = await fetch(base + new URL(d.tracking_page!).pathname);
       assert.equal(page.status, 200);
       const html = await page.text();
-      assert.match(html, /SRW1/);
+      assert.match(html, /SRW1000000/);
       assert.match(html, /Ekart/);
       assert.match(html, /On its way/);
       assert.ok(!html.includes('Test Lane') && !html.includes('98470') && !html.includes('meera@'), 'no address, phone or email');
@@ -308,7 +375,7 @@ describe('WhatsApp tracking replies', () => {
   test('a New order says it is being packed', () => {
     const db = setup();
     newOrder(db, { phone: '9847066666' });
-    assert.match(trackingReplyText(db, '+919847066666')!, /Being packed/);
+    assert.match(trackingReplyText(db, '+919847066666')!, /Received\. We'll send the tracking details/);
   });
 });
 
@@ -382,7 +449,7 @@ describe('tracking from the store (Shipment Tracker plugin)', async () => {
     const db = setup();
     const id = wooId++;
     importWooOrders(db, [{ ...wooOrder('processing', null), id, number: String(id) }] as any);
-    importWooOrders(db, [{ ...wooOrder('shipped', { awb: 'NP1000', current_status: 'ndr' }), id, number: String(id) }] as any);
+    importWooOrders(db, [{ ...wooOrder('shipped', { awb: 'NP1000000000', current_status: 'ndr' }), id, number: String(id) }] as any);
     const orderId = (db.prepare('SELECT id FROM orders WHERE external_id = ?').get(id) as { id: number }).id;
     const d = getOrder(db, orderId)!;
     assert.equal(d.stage, 'shipped');
@@ -402,7 +469,7 @@ describe('courier webhook log', () => {
       await fetch(`${base}/hooks/logistics/${webhookToken(secret)}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-np-signature': 'abc123', cookie: 'session=zzz' },
-        body: JSON.stringify({ awb_number: 'NPW1', order_number: o.number, status: 'in transit', customer: { phone: '9847012345' } }),
+        body: JSON.stringify({ awb_number: 'NPW1000000', order_number: o.number, status: 'in transit', customer: { phone: '9847012345' } }),
       });
       const { recentWebhooks } = await import('./orders.ts');
       const [w] = recentWebhooks(db);
@@ -412,7 +479,7 @@ describe('courier webhook log', () => {
       assert.deepEqual(w.fields, ['awb_number', 'order_number', 'status', 'customer', 'customer.phone']);
       assert.ok(!JSON.stringify(w).includes('9847012345'));
       assert.equal(getOrder(db, o.id)!.courier, 'nimbuspost');
-      assert.equal(getOrder(db, o.id)!.awb, 'NPW1');
+      assert.equal(getOrder(db, o.id)!.awb, 'NPW1000000');
     } finally {
       server.close();
     }
@@ -442,7 +509,7 @@ describe('unsafe tracking links', () => {
   test('a javascript: link from a courier never reaches the order or the tracking page', async () => {
     const db = setup();
     const o = newOrder(db);
-    shipOrder(db, o.id, { source: 'app', courier: 'other', courier_name: 'DTDC', awb: 'D123', tracking_url: 'javascript:alert(document.cookie)' });
+    shipOrder(db, o.id, { source: 'app', courier: 'other', courier_name: 'DTDC', awb: 'D123000000', tracking_url: 'javascript:alert(document.cookie)' });
     assert.equal(getOrder(db, o.id)!.tracking_url, null);
     updateTracking(db, o.id, { tracking_url: 'javascript:alert(1)' }, 'app');
     assert.equal(getOrder(db, o.id)!.tracking_url, null);

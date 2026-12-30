@@ -13,6 +13,7 @@ import {
   autoDeliver,
   cancelOrder,
   confirmPayment,
+  courierStatus,
   deliverOrder,
   getOrderRow,
   goLive,
@@ -20,13 +21,14 @@ import {
   logEvent,
   queueNotification,
   shipOrder,
+  startPacking,
   type OrderRow,
 } from './orders.ts';
 import { fetchAll, httpFetcher, type Fetcher, type WooConfig } from './woocommerce.ts';
 import { linkStoreOrder, pushWhatsAppOrders, setStorePushHook } from './wa-woo.ts';
 import { sendPayLinks } from './chat-order.ts';
 import { awbsFromStoreNotes } from './woo-notes.ts';
-import type { Courier, OrderStage, PaymentStatus } from '../shared/orders.ts';
+import { isUnshipped, type Courier, type OrderStage, type PaymentStatus } from '../shared/orders.ts';
 
 interface WooAddr {
   first_name?: string;
@@ -79,9 +81,18 @@ const clean = (s?: string | null) => (s ?? '').trim() || null;
 export function wooStage(o: WooOrderFull, tracking: Tracking): OrderStage {
   const s = o.status;
   if (s === 'cancelled' || s === 'failed' || s === 'refunded') return 'cancelled';
-  if (s === 'completed' || s === 'delivered' || /deliver/i.test(tracking.status ?? '')) return 'delivered';
-  if (s === 'shipped' || s === 'out-for-delivery' || s === 'in-transit' || tracking.awb) return 'shipped';
+  // Read with the courier rules: "Out for delivery" and "Undelivered" are not deliveries.
+  const carrier = courierStatus(tracking.status);
+  if (s === 'completed' || s === 'delivered' || carrier === 'delivered') return 'delivered';
+  if (s === 'shipped' || s === 'out-for-delivery' || s === 'in-transit' || carrier) return 'shipped';
+  // Booked or being packed: still with us.
+  if (tracking.awb || s === 'packed' || s === 'awaitingpickup' || s === 'pending-pickup') return 'packing';
   return 'new';
+}
+
+/** The store says delivered. The customer is told only when the courier's own status says so too. */
+function deliveredInStore(db: Db, id: number, tracking: Tracking) {
+  deliverOrder(db, id, 'woocommerce', new Date().toISOString(), courierStatus(tracking.status) === 'delivered');
 }
 
 export interface WooPayment {
@@ -235,7 +246,8 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
           // Before go-live, only recent unshipped orders enter the pipeline; the rest is history.
           const placedMs = new Date(placedAt).getTime();
           const beforeLive = placedMs < live;
-          const history = beforeLive && !(target === 'new' && placedMs >= live - HISTORY_DAYS * 86_400_000);
+          const unshipped = isUnshipped(target);
+          const history = beforeLive && !(unshipped && placedMs >= live - HISTORY_DAYS * 86_400_000);
           // Someone erased since this order was placed stays anonymous.
           const erased = erasedSince(db, email, placedAt) || erasedSince(db, b.phone || s.phone, placedAt);
           const id = insertOrder(db, {
@@ -252,7 +264,7 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
             city: clean(addr.city),
             state: clean(addr.state),
             postcode: clean(addr.postcode),
-            stage: history ? (target === 'new' ? 'delivered' : target) : 'new',
+            stage: history ? (unshipped ? 'delivered' : target) : 'new',
             payment_status: pay.status,
             payment_method: clean(o.payment_method_title) ?? clean(o.payment_method),
             payment_ref: pay.ref,
@@ -263,8 +275,8 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
             notes: null,
             placed_at: placedAt,
             shipped_at: history && target !== 'cancelled' ? placedAt : null,
-            delivered_at: history && (target === 'delivered' || target === 'new') ? (gmt(o.date_completed_gmt) ?? placedAt) : null,
-            delivered_by: history && (target === 'delivered' || target === 'new') ? 'woocommerce' : null,
+            delivered_at: history && (target === 'delivered' || unshipped) ? (gmt(o.date_completed_gmt) ?? placedAt) : null,
+            delivered_by: history && (target === 'delivered' || unshipped) ? 'woocommerce' : null,
             cancelled_at: history && target === 'cancelled' ? (gmt(o.date_modified_gmt) ?? placedAt) : null,
             courier: tracking.courier,
             courier_name: tracking.courier_name,
@@ -290,9 +302,10 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
           logEvent(db, id, 'placed', `Website order (${o.status})`, 'woocommerce', placedAt);
           if (pay.status !== 'pending' && pay.status !== 'unpaid') queueNotification(db, id, 'order_confirmed');
           // An order that is already further along in the store follows it.
-          if (target === 'shipped' || target === 'delivered') shipOrder(db, id, { source: 'woocommerce', ...tracking });
+          if (target === 'shipped' || target === 'delivered') shipOrder(db, id, { source: 'woocommerce', ...tracking, quiet: target === 'delivered' });
+          if (target === 'packing' && pay.status !== 'pending' && pay.status !== 'unpaid') startPacking(db, id, 'woocommerce');
           if (tracking.status && target !== 'delivered' && target !== 'cancelled') applyCourierUpdate(db, id, { ...tracking, at: gmt(o.date_modified_gmt) }, now, 'woocommerce');
-          if (target === 'delivered') deliverOrder(db, id, 'woocommerce');
+          if (target === 'delivered') deliveredInStore(db, id, tracking);
           if (target === 'cancelled') cancelOrder(db, id, `Store status: ${o.status}`, 'woocommerce');
           return;
         }
@@ -310,8 +323,16 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
         saveRefunds(db, cur.id, o.refunds);
         if (syncPayment(db, cur, pay, now)) changed++;
         if (cur.history_only) return;
-        if (cur.stage === 'new' && (target === 'shipped' || target === 'delivered')) {
-          shipOrder(db, cur.id, { source: 'woocommerce', ...tracking });
+        // A bare "completed" with no AWB on an order the team is still packing proves nothing: it stays in Packing.
+        const stillPacking = cur.stage === 'packing' && o.status === 'completed' && !cur.awb && !tracking.awb && courierStatus(tracking.status) !== 'delivered';
+        if (isUnshipped(cur.stage) && (target === 'shipped' || target === 'delivered') && !stillPacking) {
+          shipOrder(db, cur.id, { source: 'woocommerce', ...tracking, quiet: target === 'delivered' });
+          changed++;
+        }
+        // Only when the store has just moved it, so an order the team sent back to New stays there.
+        const paid = getOrderRow(db, cur.id)!.payment_status;
+        if (cur.stage === 'new' && target === 'packing' && cur.woo_status !== o.status && paid !== 'pending' && paid !== 'unpaid') {
+          startPacking(db, cur.id, 'woocommerce');
           changed++;
         }
         // The Shipment Tracker plugin's AWB and courier status: fills in tracking (which tells the
@@ -322,10 +343,10 @@ export function importWooOrders(db: Db, orders: WooOrderFull[], now = new Date()
         }
         const after = getOrderRow(db, cur.id)!;
         if (after.stage === 'shipped' && target === 'delivered') {
-          deliverOrder(db, cur.id, 'woocommerce');
+          deliveredInStore(db, cur.id, tracking);
           changed++;
         }
-        if ((after.stage === 'new' || after.stage === 'shipped') && target === 'cancelled') {
+        if ((isUnshipped(after.stage) || after.stage === 'shipped') && target === 'cancelled') {
           cancelOrder(db, cur.id, `Store status: ${o.status}`, 'woocommerce');
           changed++;
         }
@@ -463,7 +484,7 @@ export async function runOrderJob(db: Db, cfg: WooConfig | null, fetcher?: Fetch
           db
             .prepare(
               `SELECT external_id FROM orders WHERE external_source = 'woocommerce' AND history_only = 0 AND external_id IS NOT NULL
-               AND ((stage = 'shipped' AND shipped_at >= ?) OR (stage = 'new' AND payment_status = 'pending'))
+               AND ((stage = 'shipped' AND shipped_at >= ?) OR stage = 'packing' OR (stage = 'new' AND payment_status = 'pending'))
                ORDER BY placed_at DESC LIMIT 100`,
             )
             .all(new Date(now.getTime() - 21 * 86_400_000).toISOString()) as { external_id: number }[]

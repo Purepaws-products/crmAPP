@@ -1,4 +1,4 @@
-// Orders: one pipeline (New → Shipped → Delivered) for website and offline orders.
+// Orders: one pipeline (New → Packing → Shipped → Delivered) for website and offline orders.
 
 export const ORDER_CHANNELS = ['website', 'whatsapp', 'offline_retail', 'direct'] as const;
 export type OrderChannel = (typeof ORDER_CHANNELS)[number];
@@ -11,11 +11,26 @@ export const CHANNEL_LABELS: Record<OrderChannel, string> = {
   direct: 'Direct',
 };
 
-export const ORDER_STAGES = ['new', 'shipped', 'delivered', 'cancelled'] as const;
+export const ORDER_STAGES = ['new', 'packing', 'shipped', 'delivered', 'cancelled'] as const;
 export type OrderStage = (typeof ORDER_STAGES)[number];
-export const BOARD_STAGES: OrderStage[] = ['new', 'shipped', 'delivered'];
+export const BOARD_STAGES: OrderStage[] = ['new', 'packing', 'shipped', 'delivered'];
+/** Still with us: waiting (New) or being packed. */
+export const isUnshipped = (stage: string) => stage === 'new' || stage === 'packing';
+
+/**
+ * A usable AWB or courier reference number: 8–25 letters and digits (spaces and hyphens ignored) with at
+ * least 6 digits, not one character repeated, and not the customer's own mobile number. No message that
+ * says a parcel has moved goes to a customer without one.
+ */
+export function validAwb(awb: string | null | undefined, phone?: string | null) {
+  const s = (awb ?? '').replace(/[\s-]/g, '');
+  if (!/^[A-Za-z0-9]{8,25}$/.test(s) || (s.match(/\d/g)?.length ?? 0) < 6 || /^(.)\1+$/.test(s)) return false;
+  const mobile = (phone ?? '').replace(/\D/g, '').slice(-10);
+  return mobile.length !== 10 || (s !== mobile && s !== `91${mobile}`);
+}
 export const ORDER_STAGE_LABELS: Record<OrderStage, string> = {
   new: 'New',
+  packing: 'Packing',
   shipped: 'Shipped',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
@@ -49,7 +64,7 @@ export const EXCEPTION_LABELS: Record<OrderException, string> = {
   rto: 'RTO: returning to us',
 };
 
-export const NOTIFICATION_EVENTS = ['order_confirmed', 'order_shipped', 'out_for_delivery', 'order_delivered', 'ndr_alert'] as const;
+export const NOTIFICATION_EVENTS = ['order_confirmed', 'order_packing', 'order_shipped', 'out_for_delivery', 'order_delivered', 'ndr_alert'] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
 /** Hours after shipping when an order counts as delivered if nothing else says so. */
@@ -111,7 +126,7 @@ export interface OrderCard {
   items: OrderItem[];
   /** Batch codes: planned (first-expiry-first-out) while New, actually used once shipped. */
   batches: string[];
-  /** New orders: whether stock on record covers this order after older New orders. */
+  /** Unshipped orders: whether stock on record covers this order after the ones ahead of it. */
   stock_ready: boolean | null;
   /** Where the order came from outside the app: woocommerce | zoho_invoice. */
   external_source: string | null;
@@ -119,6 +134,8 @@ export interface OrderCard {
   external_ref: string | null;
   /** Moved back from Delivered: no automatic delivery for this order. */
   auto_deliver_off: boolean;
+  /** Ticked off on the packing list, and not changed since. */
+  packed: boolean;
 }
 
 export interface ManualDispatchResult {
@@ -135,7 +152,7 @@ export interface AwbOption {
   score: number;
   /** What matched: pincode, phone, name, order number, city. */
   why: string[];
-  /** Still in New: saving an AWB moves it to Shipped first. */
+  /** Still in New or Packing: saving an AWB moves it to Shipped first. */
   unshipped?: boolean;
 }
 
@@ -252,7 +269,7 @@ export interface OrderLabel {
 
 export interface OrderEmailRecord {
   id: number;
-  event: 'order_shipped' | 'out_for_delivery' | 'ndr_alert';
+  event: 'order_packing' | 'order_shipped' | 'out_for_delivery' | 'ndr_alert';
   to_email: string | null;
   status: 'logged' | 'queued' | 'skipped' | 'sent' | 'failed';
   error: string | null;

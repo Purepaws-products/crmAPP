@@ -1,13 +1,17 @@
-// The order pipeline: New → Shipped → Delivered (or Cancelled), for website and offline orders.
+// The order pipeline: New → Packing → Shipped → Delivered (or Cancelled), for website and offline orders.
 //
-//  - New: paid/confirmed orders waiting to ship. Stock is not taken yet, but each New order is
-//    matched (oldest first) against stock on record, first-expiry-first-out, so the screen shows
-//    which batches it will ship from and whether stock covers it.
-//  - Shipped: set from the app, from WooCommerce (shipped status or tracking added) or from a
-//    courier webhook. Shipping takes the pouches (combos split into their pouches) and packing
-//    supplies out of stock. If stock on record is short the order still ships and is flagged.
+//  - New: paid/confirmed orders waiting to be packed. Stock is not taken yet, but each unshipped
+//    order is matched (packing first, then oldest first) against stock on record,
+//    first-expiry-first-out, so the screen shows which batches it will ship from.
+//  - Packing: being packed; the customer is told the order is received and being packed. Set from
+//    the app, the store's "packed" statuses, or a shipment booked but not yet collected.
+//  - Shipped: set from the app, from WooCommerce (shipped status) or from the courier. Shipping
+//    takes the pouches (combos split into their pouches) and packing supplies out of stock. If
+//    stock on record is short the order still ships and is flagged.
 //  - Delivered: from WooCommerce, a courier webhook, the app, or automatically 96 hours after
-//    shipping unless the order is flagged NDR / RTO.
+//    shipping for orders with an AWB that aren't flagged NDR / RTO.
+// No customer message says a parcel has moved unless the order has a valid AWB, and "delivered" is
+// sent only when the courier reports it or someone on the team marks it.
 // Orders imported from before go-live are history only: no stock, no messages.
 import crypto from 'node:crypto';
 import { getSetting, setSetting, transaction, type Db } from './db.ts';
@@ -23,7 +27,9 @@ import {
   AUTO_DELIVER_HOURS,
   CHANNEL_LABELS,
   COURIER_LABELS,
+  isUnshipped,
   normalizeIndianPhone,
+  validAwb,
   type Courier,
   type NotificationEvent,
   type OfflineOrderInput,
@@ -157,7 +163,7 @@ const openLots = (db: Db, itemId: number) =>
     .all(itemId) as Pick<StockLot, 'id' | 'lot_code' | 'quantity_remaining'>[];
 
 /**
- * Soft reservation: walk New orders oldest first, allocating stock on record first-expiry-first-out,
+ * Soft reservation: walk orders being packed, then New ones, oldest first, allocating stock on record first-expiry-first-out,
  * so each order knows the batches it would ship from and whether it is covered.
  */
 function reserveForNewOrders(db: Db, orders: OrderCard[]) {
@@ -166,7 +172,8 @@ function reserveForNewOrders(db: Db, orders: OrderCard[]) {
     if (!remaining.has(itemId)) remaining.set(itemId, openLots(db, itemId).map((l) => ({ lot_code: l.lot_code, left: l.quantity_remaining })));
     return remaining.get(itemId)!;
   };
-  for (const o of [...orders].filter((x) => x.stage === 'new' && !x.history_only).sort((a, b) => a.placed_at.localeCompare(b.placed_at))) {
+  const queue = orders.filter((x) => isUnshipped(x.stage) && !x.history_only);
+  for (const o of queue.sort((a, b) => Number(b.stage === 'packing') - Number(a.stage === 'packing') || a.placed_at.localeCompare(b.placed_at))) {
     const { needs, untracked } = stockNeeds(db, o.items);
     let ok = untracked.length === 0 && needs.size > 0;
     const codes = new Set<string>();
@@ -187,10 +194,20 @@ function reserveForNewOrders(db: Db, orders: OrderCard[]) {
   }
 }
 
+/** What was in the order when it was packed; a different answer later means it has to be packed again. */
+export const packedSignature = (lines: Pick<OrderItem, 'sku' | 'name' | 'quantity'>[]) => {
+  const sums = new Map<string, number>();
+  for (const l of lines) {
+    const k = (l.sku || l.name).trim().toLowerCase();
+    sums.set(k, (sums.get(k) ?? 0) + l.quantity);
+  }
+  return JSON.stringify([...sums].sort(([a], [b]) => (a < b ? -1 : 1)));
+};
+
 function toCard(db: Db, r: OrderRow): OrderCard {
   const items = itemsOf(db, r.id);
   const shippedCodes =
-    r.stage === 'new'
+    isUnshipped(r.stage)
       ? []
       : (
           db
@@ -237,12 +254,13 @@ function toCard(db: Db, r: OrderRow): OrderCard {
     external_source: r.external_source,
     external_ref: r.external_ref,
     auto_deliver_off: !!r.auto_deliver_off,
+    packed: r.packed_at != null && r.packed_items === packedSignature(items),
   };
 }
 
 export function listOrders(db: Db, opts: { channel?: OrderChannel; search?: string; deliveredDays?: number; now?: Date } = {}): OrderBoard {
   const now = opts.now ?? new Date();
-  const where = ["(stage IN ('new', 'shipped') OR (stage = 'delivered' AND delivered_at >= ?))"];
+  const where = ["(stage IN ('new', 'packing', 'shipped') OR (stage = 'delivered' AND delivered_at >= ?))"];
   const params: (string | number)[] = [iso(new Date(now.getTime() - (opts.deliveredDays ?? 30) * 86_400_000))];
   if (opts.channel) {
     where.push('channel = ?');
@@ -269,9 +287,9 @@ export function getOrder(db: Db, id: number): OrderDetail | null {
   const r = getOrderRow(db, id);
   if (!r) return null;
   const card = toCard(db, r);
-  if (r.stage === 'new') {
-    // Reserve against all New orders so the plan matches the board.
-    const all = (db.prepare("SELECT * FROM orders WHERE stage = 'new' AND history_only = 0").all() as unknown as OrderRow[]).map((x) =>
+  if (isUnshipped(r.stage)) {
+    // Reserve against all unshipped orders so the plan matches the board.
+    const all = (db.prepare("SELECT * FROM orders WHERE stage IN ('new', 'packing') AND history_only = 0").all() as unknown as OrderRow[]).map((x) =>
       x.id === r.id ? card : toCard(db, x),
     );
     reserveForNewOrders(db, all);
@@ -303,7 +321,7 @@ export function getOrder(db: Db, id: number): OrderDetail | null {
     notifications,
     allocations,
     woo_pending: (db.prepare('SELECT COUNT(*) AS n FROM woo_outbox WHERE order_id = ? AND done_at IS NULL').get(id) as { n: number }).n,
-    tracking_page: r.history_only || r.stage === 'new' || r.stage === 'cancelled' ? null : trackingPageUrl(db, id),
+    tracking_page: r.history_only || isUnshipped(r.stage) || r.stage === 'cancelled' ? null : trackingPageUrl(db, id),
     emails: db
       .prepare('SELECT id, event, to_email, status, error, created_at, sent_at FROM order_emails WHERE order_id = ? ORDER BY id')
       .all(id) as unknown as OrderEmailRecord[],
@@ -348,6 +366,7 @@ export function notificationPayload(o: OrderRow, items: OrderItem[], event: Noti
   const name = waFirstName(o.customer_name);
   const params: Record<NotificationEvent, string[]> = {
     order_confirmed: [name, o.number, summary, rupees(o.total)],
+    order_packing: [name, o.number, summary],
     order_shipped: [name, o.number, courier ?? 'our courier', o.awb ?? '-', trackingLink ?? '-'],
     out_for_delivery: [name, o.number],
     order_delivered: [name, o.number],
@@ -356,10 +375,14 @@ export function notificationPayload(o: OrderRow, items: OrderItem[], event: Noti
   return templatePayload(o.phone, ORDER_EVENT_TEMPLATES[event], params[event]);
 }
 
+/** Messages that say the parcel has moved: never sent for an order without a valid AWB. */
+export const PARCEL_EVENTS: readonly string[] = ['order_shipped', 'out_for_delivery', 'order_delivered', 'ndr_alert'];
+export const hasAwb = (o: { awb: string | null; phone: string | null }) => validAwb(o.awb, o.phone);
+
 /** Records a WhatsApp message for an order event, once per order and event. */
 export function queueNotification(db: Db, orderId: number, event: NotificationEvent) {
   const o = getOrderRow(db, orderId);
-  if (!o || o.history_only) return;
+  if (!o || o.history_only || (PARCEL_EVENTS.includes(event) && !hasAwb(o))) return;
   enqueue(db, {
     event,
     phone: o.phone,
@@ -373,19 +396,21 @@ export function queueNotification(db: Db, orderId: number, event: NotificationEv
 
 /** WhatsApp and email to the customer for an order event. */
 function notifyCustomer(db: Db, orderId: number, event: NotificationEvent & OrderEmailEvent) {
+  const o = getOrderRow(db, orderId);
+  if (!o || (PARCEL_EVENTS.includes(event) && !hasAwb(o))) return;
   queueNotification(db, orderId, event);
   queueOrderEmail(db, orderId, event, !!emailConfigFromEnv());
 }
 
 /**
- * Shipping details go to the customer once the order is shipped AND has an AWB: straight away when
+ * Shipping details go to the customer once the order is shipped AND has a valid AWB: straight away when
  * shipped with one, or as soon as the AWB is added later (from the app, the courier, Shiprocket or Nimbuspost).
  */
 let quietShipping = false;
 
 export function announceShipping(db: Db, orderId: number, now = new Date()) {
   const o = getOrderRow(db, orderId);
-  if (quietShipping || !o || o.history_only || o.stage !== 'shipped' || !o.awb) return;
+  if (quietShipping || !o || o.history_only || o.stage !== 'shipped' || !hasAwb(o)) return;
   // An AWB found days after shipping (say, by the first sync) is old news to the customer.
   if (o.shipped_at && now.getTime() - new Date(o.shipped_at).getTime() > AUTO_DELIVER_HOURS * 3_600_000) return;
   notifyCustomer(db, orderId, 'order_shipped');
@@ -411,14 +436,35 @@ export interface ShipOptions extends TrackingPatch {
   source: EventSource;
   at?: string;
   packing?: ShipInput['packing'];
+  /** Already delivered by the time we hear of it: no "on its way" message. */
+  quiet?: boolean;
+}
+
+const badAwb = () => new HttpError(400, "That doesn't look like an AWB or reference number: 8 to 25 letters and digits. Leave it empty if you don't have it yet.");
+
+/** New → Packing: the customer is told the order is received and being packed. */
+export function startPacking(db: Db, id: number, source: EventSource) {
+  const o = getOrderRow(db, id);
+  if (!o) throw new HttpError(404, 'Order not found');
+  if (o.stage === 'packing') return getOrder(db, id)!;
+  if (o.stage !== 'new') throw new HttpError(409, `This order is already ${o.stage}`);
+  if (source === 'app' && (o.payment_status === 'pending' || o.payment_status === 'unpaid'))
+    throw new HttpError(409, 'Payment is still pending. Confirm the payment before packing.');
+  transaction(db, () => {
+    db.prepare("UPDATE orders SET stage = 'packing', updated_at = ? WHERE id = ?").run(iso(), id);
+    logEvent(db, id, 'packing', null, source);
+    notifyCustomer(db, id, 'order_packing');
+  });
+  return getOrder(db, id)!;
 }
 
 export function shipOrder(db: Db, id: number, opts: ShipOptions) {
   const o = getOrderRow(db, id);
   if (!o) throw new HttpError(404, 'Order not found');
-  if (o.stage !== 'new') throw new HttpError(409, `This order is already ${o.stage}`);
+  if (!isUnshipped(o.stage)) throw new HttpError(409, `This order is already ${o.stage}`);
   if (opts.source === 'app' && (o.payment_status === 'pending' || o.payment_status === 'unpaid'))
     throw new HttpError(409, 'Payment is still pending. Confirm the payment before shipping.');
+  if (opts.source === 'app' && opts.awb?.trim() && !validAwb(opts.awb, o.phone)) throw badAwb();
   if (opts.source === 'app' && opts.courier === 'other' && !opts.courier_name?.trim())
     throw new HttpError(400, 'Enter the courier name');
   const at = opts.at ?? iso();
@@ -461,17 +507,22 @@ export function shipOrder(db: Db, id: number, opts: ShipOptions) {
     const after = getOrderRow(db, id)!;
     const via = after.courier === 'other' ? after.courier_name : after.courier ? COURIER_LABELS[after.courier] : null;
     logEvent(db, id, 'shipped', [via, after.awb && `AWB ${after.awb}`, ...notes].filter(Boolean).join(' · ') || null, opts.source, at);
-    announceShipping(db, id, new Date(at));
-    if (opts.source !== 'woocommerce') queueWoo(db, after, 'shipped', [via, after.awb && `AWB ${after.awb}`, after.tracking_url].filter(Boolean).join(' · ') || null);
+    if (!opts.quiet) announceShipping(db, id, new Date(at));
+    // The store emails its customer on "shipped", so it hears of it only once there is an AWB.
+    if (opts.source !== 'woocommerce' && hasAwb(after)) queueWoo(db, after, 'shipped', [via, after.awb && `AWB ${after.awb}`, after.tracking_url].filter(Boolean).join(' · ') || null);
   });
   return getOrder(db, id)!;
 }
 
-export function deliverOrder(db: Db, id: number, source: EventSource, at = iso()) {
+/**
+ * Shipped → Delivered. `tell` sends the "delivered" message (which also needs a valid AWB): only when
+ * the courier reports the delivery or someone marks it, never on the 96-hour guess or a store status.
+ */
+export function deliverOrder(db: Db, id: number, source: EventSource, at = iso(), tell = source === 'app' || source === 'courier') {
   const o = getOrderRow(db, id);
   if (!o) throw new HttpError(404, 'Order not found');
   if (o.stage === 'delivered') return getOrder(db, id)!;
-  if (o.stage !== 'shipped') throw new HttpError(409, o.stage === 'new' ? 'Ship the order first' : 'This order was cancelled');
+  if (o.stage !== 'shipped') throw new HttpError(409, isUnshipped(o.stage) ? 'Ship the order first' : 'This order was cancelled');
   transaction(db, () => {
     db.prepare("UPDATE orders SET stage = 'delivered', delivered_at = ?, delivered_by = ?, exception = NULL, updated_at = ? WHERE id = ?").run(
       at,
@@ -480,7 +531,7 @@ export function deliverOrder(db: Db, id: number, source: EventSource, at = iso()
       id,
     );
     logEvent(db, id, 'delivered', source === 'auto' ? `No update ${AUTO_DELIVER_HOURS} hours after shipping` : null, source, at);
-    queueNotification(db, id, 'order_delivered');
+    if (tell) queueNotification(db, id, 'order_delivered');
     if (source !== 'woocommerce') queueWoo(db, o, 'completed');
   });
   return getOrder(db, id)!;
@@ -538,33 +589,36 @@ export function cancelOrder(db: Db, id: number, note: string | null, source: Eve
 export function updateTracking(db: Db, id: number, t: TrackingPatch, source: EventSource) {
   const o = getOrderRow(db, id);
   if (!o) throw new HttpError(404, 'Order not found');
+  if (source === 'app' && t.awb?.trim() && !validAwb(t.awb, o.phone)) throw badAwb();
   db.prepare(
     `UPDATE orders SET courier = COALESCE(?, courier), courier_name = COALESCE(?, courier_name), awb = COALESCE(?, awb),
        tracking_url = COALESCE(?, tracking_url), updated_at = ? WHERE id = ?`,
   ).run(t.courier ?? null, t.courier_name?.trim() || null, t.awb?.trim() || null, safeLink(t.tracking_url), iso(), id);
   logEvent(db, id, 'tracking', [t.awb && `AWB ${t.awb}`, t.tracking_url].filter(Boolean).join(' · ') || null, source);
   const after = getOrderRow(db, id)!;
-  if (after.awb && !o.awb) {
+  if (hasAwb(after) && !hasAwb(o)) {
     announceShipping(db, id);
-    if (source !== 'woocommerce')
-      queueWoo(db, after, 'note', ['Tracking added', courierLabel(after), `AWB ${after.awb}`, after.tracking_url].filter(Boolean).join(' · '));
+    // Not shipped yet: the store gets it with the "shipped" status.
+    if (source !== 'woocommerce' && !isUnshipped(after.stage))
+      queueWoo(db, after, after.stage === 'shipped' ? 'shipped' : 'note', ['Tracking added', courierLabel(after), `AWB ${after.awb}`, after.tracking_url].filter(Boolean).join(' · '));
   }
   return getOrder(db, id)!;
 }
 
 /**
- * Shipped orders with no exception count as delivered 96 hours after shipping, unless the courier
- * has reported on them in the last 48 hours: those wait for the courier to say delivered.
+ * Shipped orders with a valid AWB and no exception count as delivered 96 hours after shipping, unless
+ * the courier has reported on them in the last 48 hours: those wait for the courier to say delivered.
+ * The customer isn't told: nobody has seen the parcel arrive. Without an AWB an order stays in Shipped.
  */
 export function autoDeliver(db: Db, now = new Date()) {
   const cutoff = iso(new Date(now.getTime() - AUTO_DELIVER_HOURS * 3_600_000));
   const live = iso(new Date(now.getTime() - 48 * 3_600_000));
-  const due = db
+  const due = (db
     .prepare(
-      `SELECT id, shipped_at FROM orders WHERE stage = 'shipped' AND exception IS NULL AND auto_deliver_off = 0 AND shipped_at <= ?
+      `SELECT id, shipped_at, awb, phone FROM orders WHERE stage = 'shipped' AND exception IS NULL AND auto_deliver_off = 0 AND shipped_at <= ?
          AND (carrier_status_at IS NULL OR carrier_status_at < ?)`,
     )
-    .all(cutoff, live) as { id: number; shipped_at: string }[];
+    .all(cutoff, live) as { id: number; shipped_at: string; awb: string | null; phone: string | null }[]).filter(hasAwb);
   for (const o of due) deliverOrder(db, o.id, 'auto', iso(new Date(new Date(o.shipped_at).getTime() + AUTO_DELIVER_HOURS * 3_600_000)));
   return due.length;
 }
@@ -593,16 +647,25 @@ function returnOrderStock(db: Db, o: OrderRow) {
 
 /**
  * Moves an order to another board stage by hand.
- *  - Shipped → Delivered marks it delivered. New → Shipped / Delivered needs the ship form (courier, stock), so it is refused here.
- *  - Back to New returns the stock taken at shipping to its lots and clears the courier details.
+ *  - New → Packing tells the customer it is being packed. Shipped → Delivered marks it delivered.
+ *    New or Packing → Shipped / Delivered needs the ship form (courier, stock), so it is refused here.
+ *  - Back to New or Packing returns the stock taken at shipping to its lots. New clears the courier details; Packing keeps them.
  *  - Delivered → Shipped turns off automatic delivery for the order, or it would be re-delivered at once.
  */
-export function moveOrder(db: Db, id: number, target: 'new' | 'shipped' | 'delivered', source: EventSource) {
+export function moveOrder(db: Db, id: number, target: 'new' | 'packing' | 'shipped' | 'delivered', source: EventSource) {
   const o = getOrderRow(db, id);
   if (!o) throw new HttpError(404, 'Order not found');
   if (o.stage === 'cancelled') throw new HttpError(409, 'This order was cancelled');
   if (o.stage === target) return getOrder(db, id)!;
-  if (o.stage === 'new') throw new HttpError(409, 'Ship the order first: choose the courier in the ship form.');
+  if (o.stage === 'new' && target === 'packing') return startPacking(db, id, source);
+  if (o.stage === 'packing' && target === 'new') {
+    transaction(db, () => {
+      db.prepare("UPDATE orders SET stage = 'new', packed_at = NULL, packed_items = NULL, updated_at = ? WHERE id = ?").run(iso(), id);
+      logEvent(db, id, 'moved_back', 'Back to New.', source);
+    });
+    return getOrder(db, id)!;
+  }
+  if (isUnshipped(o.stage)) throw new HttpError(409, 'Ship the order first: choose the courier in the ship form.');
   if (target === 'delivered') return deliverOrder(db, id, source);
   transaction(db, () => {
     if (o.stage === 'delivered') {
@@ -616,13 +679,15 @@ export function moveOrder(db: Db, id: number, target: 'new' | 'shipped' | 'deliv
         queueWoo(db, o, 'shipped');
       }
     }
-    if (target === 'new') {
+    if (target === 'new' || target === 'packing') {
       const lines = o.history_only ? 0 : returnOrderStock(db, o);
+      const clear = target === 'new' ? 'courier = NULL, courier_name = NULL, awb = NULL, tracking_url = NULL, packed_at = NULL, packed_items = NULL,' : '';
       db.prepare(
-        `UPDATE orders SET stage = 'new', shipped_at = NULL, delivered_at = NULL, delivered_by = NULL, courier = NULL, courier_name = NULL,
-           awb = NULL, tracking_url = NULL, stock_status = NULL, exception = NULL, auto_deliver_off = 0, packed_at = NULL, packed_items = NULL, updated_at = ? WHERE id = ?`,
-      ).run(iso(), id);
-      logEvent(db, id, 'moved_back', lines ? 'Back to New. Stock taken at shipping was returned to its lots.' : 'Back to New.', source);
+        `UPDATE orders SET stage = ?, shipped_at = NULL, delivered_at = NULL, delivered_by = NULL, ${clear}
+           stock_status = NULL, exception = NULL, auto_deliver_off = 0, manual_dispatch = 0, updated_at = ? WHERE id = ?`,
+      ).run(target, iso(), id);
+      const label = target === 'new' ? 'Back to New.' : 'Back to Packing.';
+      logEvent(db, id, 'moved_back', lines ? `${label} Stock taken at shipping was returned to its lots.` : label, source);
       queueWoo(db, o, 'processing');
     }
   });
@@ -779,8 +844,11 @@ export function courierStatus(text: string | null): 'shipped' | 'out_for_deliver
   if (/\bRTO\b|RETURN(ED)? TO ORIGIN/.test(s)) return 'rto';
   if (/UNDELIVERED|\bNDR\b|DELIVERY FAILED|FAILED DELIVERY|NOT DELIVERED/.test(s)) return 'ndr';
   if (/OUT FOR DELIVERY/.test(s)) return 'out_for_delivery';
+  // Booked, not yet collected: the parcel is still with us.
+  if (/OUT FOR PICK ?UP|PICK ?UP (SCHEDULED|GENERATED|PENDING|QUEUED|ERROR|EXCEPTION|RESCHEDULED|REQUESTED|BOOKED)|NOT (YET )?(PICKED|SHIPPED|DISPATCHED)|TO BE |YET TO |PENDING|SCHEDULED|READY TO |AWB ASSIGNED|MANIFEST|BOOKED|LABEL/.test(s))
+    return null;
   if (/DELIVERED/.test(s)) return 'delivered';
-  if (/PICK(ED)? ?UP|IN TRANSIT|SHIPPED|MANIFEST|DISPATCH|REACHED|ARRIVED/.test(s)) return 'shipped';
+  if (/PICKED ?UP|PICK ?UP (DONE|COMPLETE)|IN TRANSIT|SHIPPED|DISPATCH|REACHED|ARRIVED/.test(s)) return 'shipped';
   return null;
 }
 
@@ -799,8 +867,9 @@ export interface CourierUpdate {
 }
 
 /**
- * Applies what a courier, Shiprocket or Nimbuspost reports for an order: ships a New order once it has
- * an AWB, fills in missing tracking details (never overwriting what the team typed), and moves it
+ * Applies what a courier, Shiprocket or Nimbuspost reports for an order: a booking (an AWB but no news of
+ * the parcel moving) goes to Packing, a collected parcel ships; it fills in missing tracking details (never
+ * overwriting what the team typed), and moves it
  * on for out-for-delivery, delivered, failed delivery and return. Returns what happened.
  */
 export function applyCourierUpdate(db: Db, orderId: number, u: CourierUpdate, now = new Date(), source: EventSource = 'courier'): string {
@@ -827,11 +896,22 @@ export function applyCourierUpdate(db: Db, orderId: number, u: CourierUpdate, no
     tracking_url: o.tracking_url ? undefined : safeLink(u.tracking_url) || undefined,
   };
   const done: string[] = [];
-  if (o.stage === 'new' && (meaning === 'rto' || (!awb && !meaning))) return `not shipped yet: ${status ?? 'no status'}`;
+  if (isUnshipped(o.stage) && (meaning === 'rto' || (!awb && !meaning))) return `not shipped yet: ${status ?? 'no status'}`;
+  if (isUnshipped(o.stage) && !meaning) {
+    if (Object.values(patch).some(Boolean)) {
+      updateTracking(db, orderId, patch, source);
+      done.push('tracking');
+    }
+    if (o.stage === 'new' && o.payment_status !== 'pending' && o.payment_status !== 'unpaid') {
+      startPacking(db, orderId, source);
+      done.push('packing');
+    }
+    return done.join(', ') || (status ? `no change: ${status}` : 'no change');
+  }
   // Already delivered by the time we hear of it: the delivered message is enough.
   quietShipping = meaning === 'delivered';
   try {
-    if (o.stage === 'new') {
+    if (isUnshipped(o.stage)) {
       shipOrder(db, orderId, { ...patch, source });
       done.push('shipped');
     } else if (Object.values(patch).some(Boolean)) {
@@ -842,7 +922,7 @@ export function applyCourierUpdate(db: Db, orderId: number, u: CourierUpdate, no
     quietShipping = false;
   }
   if (meaning === 'out_for_delivery') outForDelivery(db, orderId, source);
-  if (meaning === 'delivered') deliverOrder(db, orderId, source);
+  if (meaning === 'delivered') deliverOrder(db, orderId, source, iso(), true);
   if (meaning === 'ndr' || meaning === 'rto') {
     if (getOrderRow(db, orderId)!.stage === 'shipped') setException(db, orderId, meaning, status, source);
   }
@@ -871,7 +951,7 @@ export function findShipmentOrder(db: Db, m: { awb?: string | null; ref?: string
   if (phone && awb) {
     // Only when exactly one recent order from this number is still waiting for its AWB.
     const rows = db
-      .prepare("SELECT id FROM orders WHERE phone = ? AND awb IS NULL AND history_only = 0 AND stage IN ('new', 'shipped') AND placed_at >= ? LIMIT 2")
+      .prepare("SELECT id FROM orders WHERE phone = ? AND awb IS NULL AND history_only = 0 AND stage IN ('new', 'packing', 'shipped') AND placed_at >= ? LIMIT 2")
       .all(phone, iso(new Date(now.getTime() - 21 * 86_400_000))) as { id: number }[];
     if (rows.length === 1) return rows[0].id;
   }

@@ -37,7 +37,7 @@ export function reservedStock(db: Db): Map<number, number> {
   const lines = db
     .prepare(
       `SELECT oi.item_id, oi.sku, oi.name, oi.quantity FROM order_items oi JOIN orders o ON o.id = oi.order_id
-       WHERE o.stage = 'new' AND o.history_only = 0`,
+       WHERE o.stage IN ('new', 'packing') AND o.history_only = 0`,
     )
     .all() as { item_id: number | null; sku: string; name: string; quantity: number }[];
   const { needs } = stockNeeds(db, lines);

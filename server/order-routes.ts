@@ -7,6 +7,7 @@ import { HttpError, parse, parseId } from './http.ts';
 import {
   cancelOrder,
   confirmPayment,
+  startPacking,
   createOfflineOrder,
   deliverOrder,
   getOrder,
@@ -191,6 +192,21 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
     res.json(out);
   });
 
+  // Every paid New order given here moves to Packing at once; the rest are left and listed.
+  r.post('/start-packing', (req, res) => {
+    const { ids } = parse(z.object({ ids: z.array(z.number().int().positive()).min(1).max(200) }), req.body);
+    const moved: number[] = [];
+    for (const id of new Set(ids)) {
+      try {
+        startPacking(db, id, 'app');
+        moved.push(id);
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+      }
+    }
+    res.json({ moved: moved.length, skipped: new Set(ids).size - moved.length });
+  });
+
   r.get('/packing', (_req, res) => {
     res.json(packingList(db));
   });
@@ -346,7 +362,7 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   });
 
   r.post('/:id/move', (req, res) => {
-    const { stage } = parse(z.object({ stage: z.enum(['new', 'shipped', 'delivered']) }), req.body);
+    const { stage } = parse(z.object({ stage: z.enum(['new', 'packing', 'shipped', 'delivered']) }), req.body);
     const o = moveOrder(db, parseId(req), stage, 'app');
     void runOrderJob(db, opts.woo);
     res.json(o);
@@ -367,7 +383,7 @@ export function homeStats(db: Db): HomeStats {
   const n = (sql: string, ...p: string[]) => (db.prepare(sql).get(...p) as { n: number }).n;
   const week = new Date(Date.now() - 7 * 86_400_000).toISOString();
   return {
-    orders_new: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'new'"),
+    orders_new: n("SELECT COUNT(*) AS n FROM orders WHERE stage IN ('new', 'packing')"),
     orders_payment_pending: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'new' AND payment_status = 'pending'"),
     orders_shipped: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'shipped'"),
     orders_exceptions: n("SELECT COUNT(*) AS n FROM orders WHERE stage = 'shipped' AND exception IS NOT NULL"),

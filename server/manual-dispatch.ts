@@ -6,6 +6,7 @@ import type { Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { getOrderRow, logEvent, shipOrder, updateTracking } from './orders.ts';
 import { guessCourier } from '../shared/shipping.ts';
+import { isUnshipped } from '../shared/orders.ts';
 import type { AwbMatch, AwbMatchResult, ManualDispatchResult } from '../shared/orders.ts';
 
 /** Ships each order as a manual dispatch: no AWB yet, stock taken, the customer told once the AWB is in. */
@@ -17,8 +18,11 @@ export function markManualDispatch(db: Db, ids: number[]): ManualDispatchResult 
     if (!o) continue;
     try {
       shipOrder(db, id, { source: 'app' });
-      db.prepare('UPDATE orders SET manual_dispatch = 1 WHERE id = ?').run(id);
-      logEvent(db, id, 'manual_dispatch', 'Manual dispatch: AWB to come from the courier receipt', 'app');
+      // A booked order already has its AWB: nothing to wait for.
+      if (!o.awb) {
+        db.prepare('UPDATE orders SET manual_dispatch = 1 WHERE id = ?').run(id);
+        logEvent(db, id, 'manual_dispatch', 'Manual dispatch: AWB to come from the courier receipt', 'app');
+      }
       shipped.push(o.number);
     } catch (err) {
       skipped.push({ number: o.number, reason: err instanceof HttpError ? err.message : String(err) });
@@ -163,8 +167,8 @@ export function applyAwbs(db: Db, picks: { order_id: number; awb: string; courie
     if (o.awb) throw new HttpError(409, `#${o.number} already has AWB ${o.awb}`);
     const clash = db.prepare('SELECT number FROM orders WHERE UPPER(awb) = ? AND id != ?').get(p.awb.toUpperCase(), o.id) as { number: string } | undefined;
     if (clash) throw new HttpError(409, `AWB ${p.awb} is already on #${clash.number}`);
-    // A courier receipt means it has gone: an order still in New moves to Shipped first.
-    if (o.stage === 'new') {
+    // A courier receipt means it has gone: an order not yet shipped moves to Shipped first.
+    if (isUnshipped(o.stage)) {
       const r = markManualDispatch(db, [o.id]);
       if (!r.shipped.length) throw new HttpError(409, `#${o.number} couldn't move to Shipped: ${r.skipped[0]?.reason ?? 'unknown reason'}`);
     }

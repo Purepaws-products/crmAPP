@@ -97,12 +97,12 @@ describe('WooCommerce import', () => {
     const o = woo({ line_items: [{ sku: 'OGB', name: 'OGB', quantity: 3, price: 300, total: '900' }, { sku: 'CMBO_BEEF', name: 'Bold Beef Trio', quantity: 1, price: 850, total: '850' }] });
     importWooOrders(db, [o], NOW);
     assert.equal(orderOf(db, o.id).stage, 'new');
-    const shipped = { ...o, meta_data: [{ key: '_bt_shipping_provider', value: 'nimbuspost' }, { key: '_bt_shipping_awb', value: 'AWB123' }] };
+    const shipped = { ...o, status: 'shipped', meta_data: [{ key: '_bt_shipping_provider', value: 'nimbuspost' }, { key: '_bt_shipping_awb', value: 'AWB123000000' }] };
     importWooOrders(db, [shipped], NOW);
     const after = orderOf(db, o.id);
     assert.equal(after.stage, 'shipped');
     assert.equal(after.courier, 'nimbuspost');
-    assert.equal(after.awb, 'AWB123');
+    assert.equal(after.awb, 'AWB123000000');
     assert.equal(after.stock_status, 'ok');
     // 3 OGB + 1 from the combo = 4: all 3 from OGB001 (expires first) then 1 from OGB002.
     assert.equal(onHand(db, id(db, 'OGB')), 9);
@@ -132,9 +132,9 @@ describe('pipeline', () => {
     const o = woo({ status: 'on-hold' });
     importWooOrders(db, [o], NOW);
     const ord = orderOf(db, o.id);
-    assert.throws(() => shipOrder(db, ord.id, { source: 'app', courier: 'shiprocket', awb: 'X1' }), /Payment is still pending/);
+    assert.throws(() => shipOrder(db, ord.id, { source: 'app', courier: 'shiprocket', awb: 'X1000000' }), /Payment is still pending/);
     confirmPayment(db, ord.id, 'app');
-    const s = shipOrder(db, ord.id, { source: 'app', courier: 'shiprocket', awb: 'X1' });
+    const s = shipOrder(db, ord.id, { source: 'app', courier: 'shiprocket', awb: 'X1000000' });
     assert.equal(s.stage, 'shipped');
     assert.deepEqual(s.notifications.map((n) => n.event), ['order_confirmed', 'order_shipped']);
     // Each change is queued for the store: processing (payment), then shipped.
@@ -150,7 +150,7 @@ describe('pipeline', () => {
     importWooOrders(db, [o], NOW);
     const board = listOrders(db, { now: NOW });
     assert.equal(board.orders.find((x) => x.number === o.number)!.stock_ready, false);
-    const s = shipOrder(db, orderOf(db, o.id).id, { source: 'app', courier: 'other', courier_name: 'DTDC', awb: 'D1' });
+    const s = shipOrder(db, orderOf(db, o.id).id, { source: 'app', courier: 'other', courier_name: 'DTDC', awb: 'D1000000' });
     assert.equal(s.stock_status, 'short');
     assert.match(s.events.at(-1)!.note!, /Short 2 GJB/);
   });
@@ -170,8 +170,8 @@ describe('pipeline', () => {
     const db = setup();
     const x = createOfflineOrder(db, { ...offline(db), customer_name: 'Shop A' });
     const y = createOfflineOrder(db, { ...offline(db), customer_name: 'Shop B' });
-    shipOrder(db, x.id, { source: 'app', courier: 'shiprocket', awb: 'A1', at: '2026-12-01T06:00:00.000Z' });
-    shipOrder(db, y.id, { source: 'app', courier: 'shiprocket', awb: 'A2', at: '2026-12-01T06:00:00.000Z' });
+    shipOrder(db, x.id, { source: 'app', courier: 'shiprocket', awb: 'A1000000', at: '2026-12-01T06:00:00.000Z' });
+    shipOrder(db, y.id, { source: 'app', courier: 'shiprocket', awb: 'A2000000', at: '2026-12-01T06:00:00.000Z' });
     setException(db, y.id, 'ndr', 'Customer not reachable', 'app');
     assert.equal(autoDeliver(db, new Date('2026-12-05T05:59:00Z')), 0, 'not yet 96 hours');
     assert.equal(autoDeliver(db, new Date('2026-12-05T06:01:00Z')), 1);
@@ -223,7 +223,7 @@ describe('WooCommerce write-back', () => {
     const o = woo();
     importWooOrders(db, [o], NOW);
     const ord = orderOf(db, o.id);
-    shipOrder(db, ord.id, { source: 'app', courier: 'shiprocket', awb: 'S1', tracking_url: 'https://track.example/S1' });
+    shipOrder(db, ord.id, { source: 'app', courier: 'shiprocket', awb: 'S1000000', tracking_url: 'https://track.example/S1000000' });
     const denied: WooWriter = async () => ({ status: 401, body: null });
     assert.equal(await processWooOutbox(db, denied), 0);
     assert.equal(wooWriteState(db).state, 'denied');
@@ -236,7 +236,7 @@ describe('WooCommerce write-back', () => {
     assert.equal(await processWooOutbox(db, ok), 1);
     assert.equal(wooWriteState(db).state, 'ok');
     assert.equal(calls.length, 2);
-    assert.match(calls[0], new RegExp(`POST orders/${o.id}/notes .*AWB S1`));
+    assert.match(calls[0], new RegExp(`POST orders/${o.id}/notes .*AWB S1000000`));
     assert.equal(calls[1], `PUT orders/${o.id} {"status":"shipped"}`);
     assert.equal(getOrder(db, ord.id)!.woo_pending, 0);
   });
@@ -253,13 +253,13 @@ describe('courier webhook', () => {
       fetch(`${base}/hooks/logistics/${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     try {
       const o = createOfflineOrder(db, offline(db));
-      shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR999' });
-      assert.equal((await post('wrong-token', { awb: 'SR999', current_status: 'DELIVERED' })).status, 404);
+      shipOrder(db, o.id, { source: 'app', courier: 'shiprocket', awb: 'SR999000000' });
+      assert.equal((await post('wrong-token', { awb: 'SR999000000', current_status: 'DELIVERED' })).status, 404);
       assert.equal(getOrder(db, o.id)!.stage, 'shipped');
       const token = webhookToken(secret);
-      await post(token, { awb: 'SR999', current_status: 'OUT FOR DELIVERY' });
+      await post(token, { awb: 'SR999000000', current_status: 'OUT FOR DELIVERY' });
       assert.ok(getOrder(db, o.id)!.events.some((e) => e.kind === 'out_for_delivery'));
-      const res = await post(token, { awb: 'SR999', current_status: 'DELIVERED' });
+      const res = await post(token, { awb: 'SR999000000', current_status: 'DELIVERED' });
       assert.equal(res.status, 200);
       assert.equal(getOrder(db, o.id)!.stage, 'delivered');
       assert.equal(getOrder(db, o.id)!.delivered_by, 'courier');
@@ -303,7 +303,7 @@ describe('store payments', () => {
     const ord = orderOf(db, o.id);
     assert.equal(ord.payment_status, 'paid');
     assert.equal(ord.payment_ref, 'UPI · ref 412345678901 · screenshot sent');
-    assert.equal(shipOrder(db, ord.id, { source: 'app', courier: 'nimbuspost', awb: 'X1' }).stage, 'shipped');
+    assert.equal(shipOrder(db, ord.id, { source: 'app', courier: 'nimbuspost', awb: 'X1000000' }).stage, 'shipped');
   });
 
   test('an unpaid UPI order turns paid when the customer confirms; a cancelled unpaid one is not paid', () => {

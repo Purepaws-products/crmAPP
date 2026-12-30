@@ -26,7 +26,7 @@ export function ManualDispatchAsk({ ids, onClose }: { ids: number[]; onClose: ()
       onClose={onClose}
       footer={
         <>
-          <button className="btn" onClick={onClose} disabled={ship.isPending}>No, keep in New orders</button>
+          <button className="btn" onClick={onClose} disabled={ship.isPending}>No, not yet</button>
           <button className="btn btn-primary" onClick={yes} disabled={ship.isPending}>{ship.isPending ? 'Moving…' : 'Yes, move to Shipped'}</button>
         </>
       }
@@ -34,7 +34,7 @@ export function ManualDispatchAsk({ ids, onClose }: { ids: number[]; onClose: ()
       <p><strong>{one ? 'Is this order a manual dispatch?' : `Are these ${ids.length} orders manual dispatches?`}</strong></p>
       <p className="subtle">
         Yes moves {one ? 'it' : 'them'} to Shipped now and takes the stock. Add the AWB later with <strong>AWBs from receipts</strong> in the Shipped
-        column: the customer gets the tracking details then. No leaves {one ? 'it' : 'them'} in New orders.
+        column: the customer gets the tracking details then. No leaves {one ? 'it' : 'them'} where {one ? 'it is' : 'they are'}.
       </p>
     </Modal>
   );

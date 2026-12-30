@@ -52,15 +52,15 @@ describe('chat menu', () => {
 
   test('tracking on Instagram: order number, then the last 4 digits of the phone', () => {
     const db = setup();
-    order(db, '#4521', PHONE, 'shipped', { courier_name: 'Delhivery', awb: 'AWB123', tracking_url: 'https://track.example/AWB123', shipped_at: '2026-12-21T05:00:00Z' });
+    order(db, '#4521', PHONE, 'shipped', { courier_name: 'Delhivery', awb: 'AWB123000000', tracking_url: 'https://track.example/AWB123000000', shipped_at: '2026-12-21T05:00:00Z' });
     const c = ig();
     say(db, c, 'hi');
     assert.match(all(tap(db, c, 'track')), /order number/);
     assert.match(all(say(db, c, '4521')), /last 4 digits/);
     assert.match(all(say(db, c, '0000')), /doesn't match/);
     const ok = say(db, c, '2345');
-    assert.match(all(ok), /Order #4521: Shipped on 21 Dec[\s\S]*Delhivery[\s\S]*AWB123/);
-    assert.equal(ok.messages[0].link?.url, 'https://track.example/AWB123');
+    assert.match(all(ok), /Order #4521: Shipped on 21 Dec[\s\S]*Delhivery[\s\S]*AWB123000000/);
+    assert.equal(ok.messages[0].link?.url, 'https://track.example/AWB123000000');
     assert.ok(ids(ok).includes('p:late_case'));
   });
 

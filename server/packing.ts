@@ -1,26 +1,17 @@
-// The packing list (shared/packing.ts): what New orders need as single packs, and marking orders packed.
-// Packed is only a note for the packing table: stock, the customer and the store change at shipping, as before.
+// The packing list (shared/packing.ts): what unshipped orders need as single packs, and marking orders packed.
+// Marking a paid New order packed moves it to Packing; stock and the store change at shipping.
 import { transaction, type Db } from './db.ts';
 import { HttpError } from './http.ts';
 import { bundleComponents, getItem, getItemBySku, onHand } from './inventory.ts';
-import { getOrderRow, logEvent, type OrderRow } from './orders.ts';
+import { getOrderRow, logEvent, packedSignature, startPacking, type OrderRow } from './orders.ts';
+import { isUnshipped } from '../shared/orders.ts';
 import { flavourOf, meatOf, type PackingList, type PackLine, type PackOrder, type PackProduct } from '../shared/packing.ts';
 
 type Line = { item_id: number | null; sku: string; name: string; quantity: number };
 const linesOf = (db: Db, orderId: number) => db.prepare('SELECT item_id, sku, name, quantity FROM order_items WHERE order_id = ? ORDER BY id').all(orderId) as unknown as Line[];
 
-/** What was in the order when it was packed; a different answer later means it has to be packed again. */
-export const packedSignature = (lines: Line[]) => {
-  const sums = new Map<string, number>();
-  for (const l of lines) {
-    const k = (l.sku || l.name).trim().toLowerCase();
-    sums.set(k, (sums.get(k) ?? 0) + l.quantity);
-  }
-  return JSON.stringify([...sums].sort(([a], [b]) => (a < b ? -1 : 1)));
-};
-
 export function packingList(db: Db): PackingList {
-  const rows = db.prepare("SELECT * FROM orders WHERE stage = 'new' ORDER BY placed_at, id").all() as unknown as OrderRow[];
+  const rows = db.prepare("SELECT * FROM orders WHERE stage IN ('new', 'packing') ORDER BY placed_at, id").all() as unknown as OrderRow[];
   const products = new Map<string, PackProduct>();
   const known = (id: number) => {
     const key = `item:${id}`;
@@ -74,14 +65,15 @@ export function packingList(db: Db): PackingList {
   return { products: [...products.values()], orders, history: rows.length - orders.length };
 }
 
-/** Marks New orders packed, or takes the mark off. All or none. */
+/** Marks unshipped orders packed, or takes the mark off. All or none. */
 export function setPacked(db: Db, ids: number[], packed: boolean, now = new Date()) {
   transaction(db, () => {
     for (const id of new Set(ids)) {
       const o = getOrderRow(db, id);
       if (!o) throw new HttpError(404, 'Order not found');
-      if (o.stage !== 'new') throw new HttpError(409, `#${o.number} is already ${o.stage}. Refresh the list.`);
+      if (!isUnshipped(o.stage)) throw new HttpError(409, `#${o.number} is already ${o.stage}. Refresh the list.`);
       db.prepare('UPDATE orders SET packed_at = ?, packed_items = ?, updated_at = ? WHERE id = ?').run(packed ? now.toISOString() : null, packed ? packedSignature(linesOf(db, id)) : null, now.toISOString(), id);
+      if (packed && o.stage === 'new' && o.payment_status !== 'pending' && o.payment_status !== 'unpaid') startPacking(db, id, 'app');
       logEvent(db, id, packed ? 'packed' : 'unpacked', null, 'app', now.toISOString());
     }
   });

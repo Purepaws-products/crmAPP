@@ -8,8 +8,10 @@ import {
   EXCEPTION_LABELS,
   OFFLINE_CHANNELS,
   PAYMENT_LABELS,
+  isUnshipped,
   isZoho,
   normalizeIndianPhone,
+  validAwb,
   type OfflineChannel,
   type OrderCard,
   type OrderChannel,
@@ -45,6 +47,8 @@ const itemSummary = (o: OrderCard) => o.items.map((i) => `${fmtNumber(i.quantity
 export function OrderClock({ o }: { o: OrderCard }) {
   if (o.stage === 'shipped' && o.shipped_at) {
     if (o.exception) return <span className="order-clock bad"><AlertTriangle aria-hidden /> {EXCEPTION_LABELS[o.exception]}</span>;
+    if (!validAwb(o.awb, o.phone))
+      return <span className="order-clock" title="Without an AWB it is never marked delivered by itself"><Clock aria-hidden /> Shipped {fmtRelative(o.shipped_at)}</span>;
     if (o.auto_deliver_off) return <span className="order-clock" title="Moved back from Delivered"><Clock aria-hidden /> Auto-delivery off</span>;
     const due = new Date(o.shipped_at).getTime() + AUTO_DELIVER_HOURS * 3_600_000;
     const hours = Math.ceil((due - Date.now()) / 3_600_000);
@@ -57,7 +61,7 @@ export function OrderClock({ o }: { o: OrderCard }) {
   if (o.stage === 'delivered' && o.delivered_at)
     return <span className="order-clock"><Clock aria-hidden /> Delivered {fmtRelative(o.delivered_at)}{o.delivered_by === 'auto' ? ' (auto)' : ''}</span>;
   const old = Date.now() - new Date(o.placed_at).getTime() > 48 * 3_600_000;
-  return <span className={`order-clock${old && o.stage === 'new' ? ' warn' : ''}`}><Clock aria-hidden /> Placed {fmtRelative(o.placed_at)}</span>;
+  return <span className={`order-clock${old && isUnshipped(o.stage) ? ' warn' : ''}`}><Clock aria-hidden /> Placed {fmtRelative(o.placed_at)}</span>;
 }
 
 export function OrderCardView({
@@ -98,14 +102,16 @@ export function OrderCardView({
       <div className="oc-meta">{[o.phone, o.city].filter(Boolean).join(' · ') || <span className="subtle">No phone</span>}</div>
       <div className="oc-items">{itemSummary(o) || <span className="subtle">No items</span>}</div>
       {o.batches.length > 0 && (
-        <div className="oc-batches num">{o.stage === 'new' ? 'From ' : 'Batches '}{o.batches.join(', ')}</div>
+        <div className="oc-batches num">{isUnshipped(o.stage) ? 'From ' : 'Batches '}{o.batches.join(', ')}</div>
       )}
       {courier && (
         <div className="oc-courier"><Truck aria-hidden /> {courier}{o.awb ? <span className="num"> · {o.awb}</span> : null}</div>
       )}
       <div className="oc-foot">
         <PaymentBadge status={o.payment_status} />
-        {o.stage === 'new' && !o.history_only && o.stock_ready != null && (
+        {o.stage === 'packing' && o.packed && <span className="badge won">Packed</span>}
+        {o.stage === 'packing' && validAwb(o.awb, o.phone) && <span className="badge" title="Booked with the courier. Mark it shipped when it is collected">AWB ready</span>}
+        {isUnshipped(o.stage) && !o.history_only && o.stock_ready != null && (
           <span className={o.stock_ready ? 'badge won' : 'badge stock-out'}>{o.stock_ready ? 'Stock ready' : 'Stock short'}</span>
         )}
         {o.stock_status === 'short' && <span className="badge stock-out">Shipped short</span>}

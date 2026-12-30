@@ -29,6 +29,13 @@ export const WA_TEMPLATES: WaTemplateSpec[] = [
     sample: ['Asha', '#4821', '2× Original Smoked Beef Jerky', '₹600'],
   },
   {
+    name: 'kj_order_packing',
+    category: 'utility',
+    purpose: 'Order being packed',
+    body: "Hi {{1}}, thank you for your order {{2}} with Kochin Jerky Company. We've received it and our team is packing it now: {{3}}.\n\nWe'll send you the tracking details as soon as it ships. Reply here if you need anything.",
+    sample: ['Asha', '#4821', '2× Original Smoked Beef Jerky'],
+  },
+  {
     name: 'kj_order_shipped',
     category: 'utility',
     purpose: 'Order shipped',
@@ -134,6 +141,7 @@ export const WA_TEMPLATES: WaTemplateSpec[] = [
 /** Order events and the template each one sends. */
 export const ORDER_EVENT_TEMPLATES: Record<string, string> = {
   order_confirmed: 'kj_order_confirmed',
+  order_packing: 'kj_order_packing',
   order_shipped: 'kj_order_shipped',
   out_for_delivery: 'kj_out_for_delivery',
   order_delivered: 'kj_order_delivered',
@@ -149,8 +157,8 @@ export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; descripti
   },
   order_updates: {
     label: 'Order updates',
-    description: 'Confirmed, shipped with tracking, out for delivery, delivered, and failed delivery',
-    templates: ['kj_order_confirmed', 'kj_order_shipped', 'kj_out_for_delivery', 'kj_order_delivered', 'kj_ndr_alert'],
+    description: 'Confirmed, being packed, shipped with tracking, out for delivery, delivered, and failed delivery. Parcel updates only go once the order has an AWB',
+    templates: ['kj_order_confirmed', 'kj_order_packing', 'kj_order_shipped', 'kj_out_for_delivery', 'kj_order_delivered', 'kj_ndr_alert'],
   },
   payment_reminder: {
     label: 'Payment reminders',
@@ -192,6 +200,7 @@ export const WA_AUTOMATION_INFO: Record<WaAutomation, { label: string; descripti
 
 export const WA_EVENT_LABELS: Record<string, string> = {
   order_confirmed: 'Order confirmed',
+  order_packing: 'Being packed',
   order_shipped: 'Order shipped',
   out_for_delivery: 'Out for delivery',
   order_delivered: 'Order delivered',

@@ -726,7 +726,8 @@ table.batch-lines .select { min-width: 180px; }
 .seg-wide button { flex: 1; height: 32px; }
 .modal-total { margin-right: auto; align-self: center; font-family: var(--font-display); font-size: 22px; font-weight: 600; }
 
-.board-orders { grid-auto-columns: minmax(300px, 1fr); }
+.board-orders { grid-auto-columns: minmax(260px, 1fr); }
+.column-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .order-card {
   background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-card); padding: 12px; width: 100%; text-align: left;
   cursor: pointer; box-shadow: 0 1px 2px rgb(0 0 0 / 4%); display: flex; flex-direction: column; gap: 4px; font: inherit; color: inherit;

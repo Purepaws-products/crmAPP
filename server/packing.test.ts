@@ -89,14 +89,15 @@ describe('packing list', () => {
     assert.equal(packingSummary(packingList(db), { scope: 'online' }).groups[0].rows[0].make, null);
   });
 
-  test('packed orders leave the totals, come back when their items change, and stay in New', () => {
+  test('packed orders move to Packing, leave the totals, and come back when their items change', () => {
     const db = setup();
     const id = sell(db, [['FHB', 2]]);
     const lead = getOrder(db, id)!;
     setPacked(db, [id], true, NOW);
     assert.deepEqual(totals(db), {});
-    assert.equal(getOrder(db, id)!.stage, 'new');
-    assert.equal(getOrder(db, id)!.notifications.length, lead.notifications.length, 'the customer is told nothing');
+    assert.equal(getOrder(db, id)!.stage, 'packing');
+    assert.equal(getOrder(db, id)!.packed, true);
+    assert.deepEqual(getOrder(db, id)!.notifications.slice(lead.notifications.length).map((n) => n.event), ['order_packing']);
     db.prepare('UPDATE order_items SET quantity = 3 WHERE order_id = ?').run(id);
     const back = packingList(db).orders[0];
     assert.deepEqual([back.packed_at, back.changed], [null, true]);

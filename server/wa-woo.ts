@@ -47,7 +47,7 @@ function due(db: Db, now: Date) {
     .prepare(
       `SELECT o.id, p.attempts, p.uncertain, p.last_try FROM orders o LEFT JOIN wa_woo_push p ON p.order_id = o.id
        WHERE o.channel = 'whatsapp' AND o.external_id IS NULL AND o.history_only = 0 AND o.payment_status = 'paid'
-         AND o.stage = 'new' AND o.placed_at >= ? AND COALESCE(p.attempts, 0) < ?
+         AND o.stage IN ('new', 'packing') AND o.placed_at >= ? AND COALESCE(p.attempts, 0) < ?
        ORDER BY o.id LIMIT 20`,
     )
     .all(since(db, now), MAX_ATTEMPTS) as unknown as PushRow[];

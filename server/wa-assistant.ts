@@ -104,7 +104,8 @@ interface OrderRow {
 }
 
 const STAGE_TEXT: Record<string, string> = {
-  new: 'being packed (not shipped yet)',
+  new: 'received, waiting to be packed (not shipped yet)',
+  packing: 'being packed (not shipped yet)',
   shipped: 'shipped',
   delivered: 'delivered',
   cancelled: 'cancelled',

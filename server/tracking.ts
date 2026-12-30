@@ -11,7 +11,7 @@ import { HttpError } from './http.ts';
 import { MAX_BILL_BYTES, sniffBill } from './bills.ts';
 import { courierByName, safeLink } from '../shared/shipping.ts';
 import { BOT_WHATSAPP, ESCALATION_PHONE, ESCALATION_DISPLAY } from '../shared/contact.ts';
-import { COURIER_LABELS, type Courier } from '../shared/orders.ts';
+import { COURIER_LABELS, isUnshipped, validAwb, type Courier } from '../shared/orders.ts';
 
 export const awbDir = (uploadsRoot: string) => path.join(uploadsRoot, 'awb');
 
@@ -96,15 +96,16 @@ export function trackingReplyText(db: Db, phone: string, now = new Date()): stri
   const recent = new Date(now.getTime() - 7 * 86_400_000).toISOString();
   const orders = db
     .prepare(
-      `SELECT id, number, customer_name, stage, exception, courier, courier_name, awb, tracking_url, shipped_at, delivered_at FROM orders
+      `SELECT id, number, customer_name, phone, stage, exception, courier, courier_name, awb, tracking_url, shipped_at, delivered_at FROM orders
        WHERE phone = ? AND history_only = 0 AND placed_at >= ?
-         AND (stage IN ('new', 'shipped') OR (stage = 'delivered' AND delivered_at >= ?))
+         AND (stage IN ('new', 'packing', 'shipped') OR (stage = 'delivered' AND delivered_at >= ?))
        ORDER BY placed_at DESC LIMIT 3`,
     )
     .all(phone, since, recent) as {
     id: number;
     number: string;
     customer_name: string;
+    phone: string | null;
     stage: string;
     exception: string | null;
     courier: Courier | null;
@@ -118,11 +119,13 @@ export function trackingReplyText(db: Db, phone: string, now = new Date()): stri
   const first = orders[0].customer_name.trim().split(/\s+/)[0] || 'there';
   const blocks = orders.map((o) => {
     const info = shippingInfo(db, o);
+    const stage = o.stage === 'shipped' && !o.exception && !validAwb(o.awb, o.phone) ? 'packing' : o.stage;
+    const unsent = isUnshipped(stage);
     const status =
-      o.stage === 'delivered'
+      stage === 'delivered'
         ? `Delivered on ${day(o.delivered_at)}`
-        : o.stage === 'new'
-          ? "Being packed. We'll send the tracking details as soon as it ships"
+        : unsent
+          ? `${stage === 'packing' ? 'Being packed' : 'Received'}. We'll send the tracking details as soon as it ships`
           : o.exception === 'ndr'
             ? "The courier couldn't deliver it. Reply here with a good time or the corrected address"
             : o.exception === 'rto'
@@ -130,9 +133,9 @@ export function trackingReplyText(db: Db, phone: string, now = new Date()): stri
               : `Shipped on ${day(o.shipped_at)}`;
     return [
       `Order ${o.number}: ${status}`,
-      o.stage !== 'new' && info.courier ? `Courier: ${info.courier}` : null,
-      o.stage !== 'new' && info.awb ? `Tracking number: ${info.awb}` : null,
-      o.stage === 'shipped' && info.link ? `Track it: ${info.link}` : null,
+      !unsent && info.courier ? `Courier: ${info.courier}` : null,
+      !unsent && info.awb ? `Tracking number: ${info.awb}` : null,
+      stage === 'shipped' && info.link ? `Track it: ${info.link}` : null,
     ]
       .filter(Boolean)
       .join('\n');
@@ -172,9 +175,11 @@ export function trackingPage(db: Db, o: PageOrder) {
     | { created_at: string }
     | undefined;
   const cancelled = o.stage === 'cancelled';
+  const left = !!o.shipped_at && (o.stage !== 'shipped' || !!o.exception || validAwb(o.awb));
   const steps = [
     { label: 'Order placed', at: o.placed_at, done: true },
-    { label: 'Shipped', at: o.shipped_at, done: !!o.shipped_at },
+    { label: 'Packing', at: null, done: o.stage !== 'new' },
+    { label: 'Shipped', at: o.shipped_at, done: left },
     { label: 'Out for delivery', at: ofd?.created_at ?? null, done: !!ofd || o.stage === 'delivered' },
     { label: 'Delivered', at: o.delivered_at, done: o.stage === 'delivered' },
   ];
@@ -190,11 +195,13 @@ export function trackingPage(db: Db, o: PageOrder) {
         ? 'The courier couldn’t deliver this order'
         : o.exception === 'rto'
           ? 'This order is on its way back to us'
-          : o.stage === 'shipped'
+          : o.stage === 'shipped' && left
             ? ofd
               ? 'Out for delivery'
               : 'On its way'
-            : 'Being packed';
+            : o.stage === 'new'
+              ? 'Order received'
+              : 'Being packed';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Order ${esc(o.number)} · ${brand}</title>
 <style>
@@ -236,7 +243,7 @@ ${
       }</div>`
 }
 ${
-  o.awb || courier
+  left && (o.awb || courier)
     ? `<div class="card"><dl>${courier ? `<dt>Courier</dt><dd>${esc(courier)}</dd>` : ''}${o.awb ? `<dt>Tracking number</dt><dd>${esc(o.awb)}</dd>` : ''}</dl>
 ${
   safeLink(o.tracking_url)
