@@ -38,7 +38,7 @@ export const words = (s: string) =>
     .map((w) => canon.get(w) ?? canon.get(stem(w)) ?? stem(w));
 
 /** One letter added, missing, changed or two swapped. */
-function near(a: string, b: string) {
+export function near(a: string, b: string) {
   if (a === b) return true;
   if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
   let i = 0;

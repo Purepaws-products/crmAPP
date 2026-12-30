@@ -37,6 +37,8 @@ const BRAND = 'Kochin Jerky Company';
 
 export const shopOn = (db: Db) => getSetting(db, 'wa_shop_on') === '1';
 const catalogId = (db: Db) => getSetting(db, 'wa_catalog_id') || null;
+/** Customers can be shown the catalog, whether or not they can also pay inside WhatsApp. */
+export const catalogReady = (db: Db) => shopOn(db) || !!catalogId(db);
 const payConfig = (db: Db) => getSetting(db, 'wa_pay_config') || null;
 
 function shopMissing(db: Db): string[] {
@@ -353,20 +355,32 @@ const textMsg = (phone: string, body: string) => ({ messaging_product: 'whatsapp
 
 const lineText = (lines: WaCartLine[]) => lines.map((l) => `${l.quantity}× ${l.name} · ${rupees(l.unit_price * l.quantity)}`).join('\n');
 
-/** The catalog, as a message with a "View catalog" button. */
-export function sendCatalog(db: Db, phone: string, text = 'Here’s our menu. Tap View catalog, add what you like to the cart and send it to us. You can pay by UPI right here in WhatsApp.') {
-  const first = shopProducts(db)[0];
-  say(
-    db,
-    phone,
-    'shop_catalog',
-    interactive(phone, {
-      type: 'catalog_message',
-      body: { text },
-      action: { name: 'catalog_message', ...(first ? { parameters: { thumbnail_product_retailer_id: first.sku } } : {}) },
-      footer: { text: BRAND },
-    }),
-  );
+/**
+ * The jerky in the catalog, as a product list the customer can add to the cart from. Only what the
+ * app sells is listed, so anything else in the Meta catalog (merchandise, old duplicates) stays out.
+ * Without a catalog ID or matching ids, WhatsApp's own "View catalog" button is sent instead.
+ * If Meta refuses either, the customer gets the prices and the website link as text.
+ */
+export function sendCatalog(db: Db, phone: string, text = 'Here’s our menu. Tap below, add what you like to the cart and send it to us.', skus?: string[]) {
+  const siteIds = Object.entries(JSON.parse(getSetting(db, 'wa_woo_ids') || '{}') as Record<string, string>);
+  const retailerId = new Map(siteIds.map(([id, sku]) => [sku, id]));
+  const all = shopProducts(db);
+  const picked = skus?.length ? all.filter((p) => skus.includes(p.sku)) : all;
+  const listed = (picked.length ? picked : all).filter((p) => retailerId.has(p.sku)).slice(0, 30);
+  const sections = [
+    { title: 'Jerky', rows: listed.filter((p) => !/^CMBO/i.test(p.sku)) },
+    { title: 'Combo packs', rows: listed.filter((p) => /^CMBO/i.test(p.sku)) },
+  ]
+    .filter((x) => x.rows.length)
+    .map((x) => ({ title: x.title, product_items: x.rows.map((p) => ({ product_retailer_id: retailerId.get(p.sku) })) }));
+  const catalog = catalogId(db);
+  const message =
+    catalog && sections.length
+      ? { type: 'product_list', header: { type: 'text', text: BRAND }, body: { text }, action: { catalog_id: catalog, sections } }
+      : { type: 'catalog_message', body: { text }, action: { name: 'catalog_message' }, footer: { text: BRAND } };
+  const store = (getSetting(db, 'social_shop_url') ?? process.env.WOO_URL ?? '').trim();
+  const fallback = [`Here's our menu:`, ...all.map((p) => `• ${p.name}: ${rupees(p.price)}`), ...(store ? ['', `Order here: ${store}`] : [])].join('\n');
+  say(db, phone, 'shop_catalog', { ...interactive(phone, message), _fallback: fallback.slice(0, 4000) });
   kick();
 }
 

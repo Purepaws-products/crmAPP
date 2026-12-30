@@ -94,6 +94,8 @@ export interface BotMessage {
   link?: { title: string; url: string };
   /** WhatsApp only: the shop catalog with its "View catalog" button. */
   catalog?: boolean;
+  /** With catalog: show only these SKUs. */
+  products?: string[];
 }
 
 export interface BotStatus {

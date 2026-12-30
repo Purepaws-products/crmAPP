@@ -14,7 +14,8 @@
 import { getSetting, type Db } from './db.ts';
 import { automationOn, enqueue, getContact, sendDue, type WaTransport } from './whatsapp.ts';
 import { rupees, waSettings } from './whatsapp.ts';
-import { sendCatalog, shippingRules, shopOn, IN_STATES } from './wa-shop.ts';
+import { catalogReady, deliveryCharge, itemForRetailerId, sendCatalog, shippingRules, shopOn, IN_STATES } from './wa-shop.ts';
+import { findPlace, findProducts, intentOf, justProducts, sellable, tidy, type Intent, type Mention, type Product } from './bot-brain.ts';
 import { shippingInfo } from './tracking.ts';
 import { TRACKING_QUESTION } from './tracking.ts';
 import { PERSON_QUESTION } from './wa-assistant.ts';
@@ -47,8 +48,10 @@ export interface BotContext {
   /** WhatsApp: their phone, so their own orders can be shown straight away. */
   phone: string | null;
   name: string | null;
-  /** WhatsApp shop on: products are shown with the catalog. */
+  /** WhatsApp: products are shown with the catalog. */
   catalog: boolean;
+  /** Payment inside WhatsApp is on, so a catalog cart is handled by the shop. Same as catalog when not said. */
+  shop?: boolean;
   /** The Claude assistant is on for this channel. */
   claude: boolean;
   /** The team replied in the last 2 hours: typed messages are left to them. */
@@ -147,7 +150,7 @@ const DAMAGED = /\b(damag\w*|broken|torn|leak\w*|spoil\w*|smell\w*|fung\w*|mou?l
 const WRONG = /\b(wrong|missing|incomplete|less|short|not\s+the\s+same|different\s+(item|product))\b/i;
 const PAYMENT = /\b(refund\w*|deducted|debited|double\s+(charged|payment)|charged\s+twice|paid\s+but|payment\s+(failed|pending|issue|problem|not)|money\s+(gone|cut|taken|deducted))\b/i;
 const CHANGE = /\b(cancel\w*|change|modify|edit|address)\b/i;
-const COMPLAINT = /\b(complain\w*|problem|issue|return|replace\w*|not\s+happy|disappointed)\b/i;
+const COMPLAINT = /\b(complain\w*|rude|bad service|problem|issue|return|replace\w*|not\s+happy|disappointed)\b/i;
 
 // ---------- facts from the app ----------
 
@@ -268,7 +271,7 @@ interface Turn {
 const say = (t: Turn, m: BotMessage) => t.out.push(m);
 
 /** Ordering in the chat: WhatsApp only, when switched on and the website is ready for it. */
-const canOrder = (t: Turn) => t.ctx.channel === 'whatsapp' && !t.ctx.catalog && chatOrderReady(t.db);
+const canOrder = (t: Turn) => t.ctx.channel === 'whatsapp' && !(t.ctx.shop ?? t.ctx.catalog) && chatOrderReady(t.db);
 
 function mainMenuButtons(t: Turn): BotButton[] {
   const c = botContent(t.db);
@@ -277,7 +280,7 @@ function mainMenuButtons(t: Turn): BotButton[] {
 
 function mainMenu(t: Turn, text = 'How can we help? Pick an option below 👇') {
   t.s.state = null;
-  t.s.data = {};
+  t.s.data = t.s.data.last ? { last: t.s.data.last } : {};
   say(t, { text, buttons: mainMenuButtons(t) });
 }
 
@@ -292,7 +295,8 @@ function showShop(t: Turn) {
   const list = productList(t.db);
   const head = list ? `Here's what we make:\n${list}` : 'Here are our products.';
   if (t.ctx.catalog) {
-    say(t, { text: `${head}\n\nTap View catalog to order right here on WhatsApp and pay by UPI.`, catalog: true });
+    const how = (t.ctx.shop ?? true) ? 'Tap below to order right here on WhatsApp and pay by UPI.' : 'Tap below, add what you like to the cart and send it to us.';
+    say(t, { text: `${head}\n\n${how}`, catalog: true });
     say(t, { text: 'Anything else?', buttons: [B.delivery, B.faq, B.menu].filter((b) => b !== B.faq || botContent(t.db).faqs.length) });
     return;
   }
@@ -599,9 +603,183 @@ function tapped(t: Turn, id: string) {
   mainMenu(t);
 }
 
+// ---------- answering what was asked ----------
+
+const PRICE_WORDS = /\b(price|prices|cost|costs|rate|rates|how much|mrp|rupees)\b/;
+const BUY_WORDS = /\b(i want|i need|id like|i would like|ill take|i will take|give me|send me|send|order|buy|book|add|want)\b/;
+const CATALOG_WORDS = /\b(catalog|catalogue|brochure|price list|menu|items|products?|flavou?rs?|varieties|what (all )?(do )?you (sell|have))\b/;
+const OTHER_MEAT = /\b(mutton|pork|fish|prawns?|shrimp|duck|turkey|lamb|goat|rabbit|quail|bacon|veg|vegetarian|vegan|paneer|soya chunks)\b/;
+const RECOMMEND = /\b(recommend\w*|suggest\w*|best ?seller|which (one )?(is )?(the )?best|which (one )?should i)\b/;
+const SPICE = /\b(spiciest|hottest|mild|how (spicy|hot)|(not|less) (too )?spicy|very spicy)\b/;
+const HOURS = /\b(are you open|open (today|now|on)|timings?|working hours|opening hours)\b/;
+const PRAISE = /\b(love[d]?|awesome|amazing|delicious|tasty|excellent|superb)\b/;
+const WHO = /\b(are you (a )?(bot|robot|human|real)|who are you|who is this|your name)\b/;
+
+const priceLine = (p: Product) => `• ${p.name}${p.grams ? ` (${p.grams} g)` : ''}: ${rupees(p.price)}`;
+
+/** Offers to take the order for the products just talked about. */
+function offer(t: Turn, products: Product[], text: string) {
+  t.s.data = { ...t.s.data, last: products.map((p) => p.sku).slice(0, 10) };
+  if (canOrder(t)) {
+    const can = new Set(orderableProducts(t.db).map((p) => p.sku));
+    const picks = products.filter((p) => can.has(p.sku));
+    const buttons = picks.length && picks.length <= 8 ? picks.map((p) => ({ id: `co:p:${p.sku}`, title: picks.length === 1 ? 'Order this' : p.name, description: rupees(p.price) })) : [B.order];
+    return say(t, { text: `${text}\n\nWant some? Tap to order right here.`, buttons: [...buttons, B.menu] });
+  }
+  if (t.ctx.catalog) {
+    say(t, { text, catalog: true, products: products.map((p) => p.sku) });
+    return;
+  }
+  const url = shopUrl(t.db, t.ctx.channel);
+  say(t, url ? { text, link: { title: 'Shop now', url }, buttons: [B.delivery, B.menu] } : { text, buttons: [B.delivery, B.menu] });
+}
+
+function quote(t: Turn, mentions: Mention[]) {
+  const found = [...new Map(mentions.flatMap((m) => m.options).map((p) => [p.sku, p])).values()];
+  offer(t, found, found.map(priceLine).join('\n'));
+}
+
+/** "2 flaming hot chicken": straight into the cart when it's clear which packs they mean. */
+function takeOrder(t: Turn, mentions: Mention[]) {
+  const clear = mentions.every((m) => m.options.length === 1);
+  const can = new Set(canOrder(t) ? orderableProducts(t.db).map((p) => p.sku) : []);
+  if (!clear || !mentions.every((m) => can.has(m.options[0].sku))) return quote(t, mentions);
+  const cart = cartOf(t);
+  for (const m of mentions) {
+    const sku = m.options[0].sku;
+    const qty = Math.min(MAX_QTY, Math.max(1, m.qty ?? 1));
+    const have = cart.find((l) => l.sku === sku);
+    if (have) have.qty = Math.min(MAX_QTY, have.qty + qty);
+    else cart.push({ sku, qty });
+  }
+  t.s.data = { ...t.s.data, cart, pick: null, last: mentions.map((m) => m.options[0].sku) };
+  showCart(t, 'Added ✅\n\n');
+}
+
+/** The delivery charge for the state they named or the PIN code they sent. */
+function deliveryTo(t: Turn, state: string, lead = '') {
+  const zones = shippingRules(t.db).zones;
+  const where = IN_STATES[state] ?? state;
+  const zone = zones.find((z) => z.states.includes(state)) ?? zones.find((z) => z.states.length === 0);
+  if (!zone?.rules.length) return say(t, { text: `${lead}${deliveryText(t.db)}`, buttons: [B.shop, B.menu] });
+  const rules = [...zone.rules].sort((a, b) => a.min - b.min);
+  const charge = rules.length === 1 && !rules[0].min ? (deliveryCharge(zones, state, 1) ? rupees(rules[0].cost) : 'free') : null;
+  const table = rules.map((r) => `• ${r.cost ? rupees(r.cost) : 'Free'}${r.max != null ? ` on orders ${rupees(r.min)}–${rupees(r.max)}` : r.min > 0 ? ` on orders from ${rupees(r.min)}` : ''}`).join('\n');
+  const text = `${lead}Yes, we deliver to ${where}. ${charge ? `Delivery is ${charge}.` : `Delivery charges:\n${table}`}`;
+  say(t, { text: `${text}\n\n${botContent(t.db).delivery_note}`.trim(), buttons: [canOrder(t) ? B.order : B.shop, B.track, B.menu] });
+}
+
+/** A fact the app doesn't know: say so and get the team, rather than guess. */
+function askTeam(t: Turn, about: string, asked: string) {
+  // Kept so the team can make it a question the bot answers next time.
+  if (t.ctx.sessionChannel !== 'try') t.db.prepare('INSERT INTO bot_unanswered (channel, user_key, text, created_at) VALUES (?, ?, ?, ?)').run(t.ctx.channel, t.ctx.user, asked.slice(0, 500), iso(t.now));
+  t.handoff = `Asked about ${about}`;
+  say(t, { text: `Good question! Let our team confirm that for you. ${whenTeamReplies(t)}`, buttons: [B.shop, B.menu] });
+}
+
+function meats(t: Turn) {
+  const made = [...new Set(sellable(t.db).flatMap((p) => p.name.match(/\b(beef|chicken)\b/gi) ?? []).map((m) => m.toLowerCase()))].sort();
+  if (!made.length) return showShop(t);
+  say(t, { text: `Sorry, we don't have that. We make ${made.join(' and ')} jerky.`, buttons: [B.shop, B.menu] });
+}
+
+function recommend(t: Turn) {
+  const all = sellable(t.db);
+  const sampler = all.filter((p) => p.combo).sort((a, b) => b.price - a.price)[0];
+  const picks = [...all.filter((p) => /flaming hot|original/i.test(p.name) && !p.combo).slice(0, 2), ...(sampler ? [sampler] : [])];
+  if (!picks.length) return showShop(t);
+  offer(t, picks, `Like heat? Go for Flaming Hot. Prefer it mild? Try Original Smoked.${sampler ? ` Can't decide? The ${sampler.name} lets you try several.` : ''}\n\n${picks.map(priceLine).join('\n')}`);
+}
+
+function spice(t: Turn) {
+  const all = sellable(t.db).filter((p) => !p.combo);
+  const kinds: [RegExp, string][] = [[/ghost/i, 'Hottest: Ghost'], [/flaming hot/i, 'Hot: Flaming Hot'], [/barbecue/i, 'Mild and sweet: Sweet Barbecue'], [/original/i, 'Mild and smoky: Original Smoked']];
+  const lines = kinds.filter(([re]) => all.some((p) => re.test(p.name))).map(([, s]) => `• ${s}`);
+  if (!lines.length) return showShop(t);
+  say(t, { text: `From hottest to mildest:\n${lines.join('\n')}`, buttons: [canOrder(t) ? B.order : B.shop, B.menu] });
+}
+
+const UNKNOWN: Partial<Record<Intent, string>> = {
+  location: 'our location or a shop to visit', offers: 'discounts or offers', samples: 'samples', minimum: 'the minimum order',
+  halal: 'halal', nutrition: 'nutrition', ingredients: 'ingredients',
+};
+
+/** What the classifier made of a message none of the rules caught. */
+function guessed(t: Turn, intent: Intent, text: string): boolean {
+  const about = UNKNOWN[intent];
+  // With Claude switched on for unclear messages, it answers these from the team's notes.
+  if (about && botContent(t.db).claude_fallback && t.ctx.claude) return false;
+  if (about) askTeam(t, about, text);
+  else if (intent === 'catalog') showShop(t);
+  else if (intent === 'price') showShop(t);
+  else if (intent === 'delivery') tapped(t, 'delivery');
+  else if (intent === 'track') startTracking(t);
+  else if (intent === 'recommend') recommend(t);
+  else if (intent === 'spice') spice(t);
+  else if (intent === 'about')
+    say(t, { text: 'Jerky is meat that is seasoned and dried into a chewy, high-flavour snack. Ours is fully cooked and ready to eat straight from the pack.', buttons: [B.shop, B.faq, B.menu] });
+  else if (intent === 'hello') mainMenu(t);
+  else if (intent === 'bye') say(t, { text: 'Bye! 👋 Message us any time.', buttons: [B.menu] });
+  else if (intent === 'who') say(t, { text: "I'm Kochin Jerky's automatic assistant. I can show products and prices, take you through an order and track parcels. Type \"talk to a person\" for our team.", buttons: [B.shop, B.track, B.menu] });
+  else return false;
+  return true;
+}
+
+/** Questions about products, prices, delivery and tracking, and the FAQs. False when it isn't one. */
+function answer(t: Turn, text: string): boolean {
+  const c = botContent(t.db);
+  const q = tidy(text);
+  const place = findPlace(text);
+  const products = sellable(t.db);
+  const mentions = findProducts(text, products);
+  const asksPrice = PRICE_WORDS.test(q);
+  const mine = /\b(my|the) (order|parcel|package)\b|\bnot (yet )?(received|reached|come|got)\b|\btrack/.test(q);
+  const toPlace = (place.state || place.abroad) && /\b(deliver\w*|ship\w*|courier|send|charges?|available)\b/.test(q);
+
+  if (WHO.test(q)) return guessed(t, 'who', text);
+  if (!mine && place.abroad && toPlace) return (say(t, { text: 'Right now we deliver within India only. For an order to another country, leave a message and our team will see what can be done.', buttons: [B.message, B.menu] }), true);
+  if (!mine && place.state && (toPlace || asksPrice || DELIVERY_COST.test(q) || (place.pin && q.length <= 20))) {
+    const both = /\b(price|prices|rate|rates)\b.*(\band\b|&)/.test(q);
+    const lead = mentions.length ? `${[...new Set(mentions.flatMap((m) => m.options))].map(priceLine).join('\n')}\n\n` : both && productList(t.db) ? `${productList(t.db)}\n\n` : '';
+    return (deliveryTo(t, place.state, lead), true);
+  }
+  if (DELIVERY_COST.test(q) && !mine) return (tapped(t, 'delivery'), true);
+  if (canOrder(t) && REORDER.test(q)) return (orderAgain(t), true);
+
+  const faq = matchFaq(q, c.faqs);
+  const counted = mentions.length > 0 && mentions.every((m) => m.qty != null);
+  if (mentions.length && !asksPrice && (counted || BUY_WORDS.test(q)) && !TRACKING_QUESTION.test(q.replace(/\bsend\b/g, ''))) return (takeOrder(t, mentions), true);
+  // "Is it ready to eat?" about a named product still gets the FAQ.
+  if (mentions.length && (asksPrice || (!faq && justProducts(text, products)))) return (quote(t, mentions), true);
+
+  // "how much?" and "2 of those" follow on from the last product talked about.
+  const last = (t.s.data.last ?? []).map((sku: string) => products.find((p) => p.sku === sku)).filter(Boolean) as Product[];
+  if (!mentions.length && last.length) {
+    const n = /^(?:(?:i )?(?:want|need|send|give me|ill take) )?(\d{1,2})(?: (?:packs?|of (?:those|these|them|it)|please))*$/.exec(q);
+    if (n && last.length === 1) return (takeOrder(t, [{ options: last, qty: Number(n[1]) }]), true);
+    if (/^(and )?(how much|price|cost|rate)( is (it|that|this))?( please)?\??$/.test(q)) return (quote(t, [{ options: last, qty: null }]), true);
+  }
+
+  if (mine && (TRACKING_QUESTION.test(q) || /\b(where|when|status)\b/.test(q))) return (startTracking(t), true);
+  if (canOrder(t) && ORDER_WORDS.test(q) && !matchFaq(q, c.faqs.filter((f) => !/order/i.test(f.question)))) return (startOrder(t), true);
+  if (OTHER_MEAT.test(q)) return (meats(t), true);
+  if (HOURS.test(q) && !faq) return (say(t, { text: `Our team is available ${hoursText(t.db)}. You can order from us any time.`, buttons: [B.shop, B.menu] }), true);
+  if (PRAISE.test(q) && !faq) return (say(t, { text: 'Thank you so much! 😊 That made our day.', buttons: [B.shop, B.menu] }), true);
+  if (/\bminimum\b/.test(q) && !faq?.keywords.includes('minimum')) return guessed(t, 'minimum', text);
+  if (faq) {
+    say(t, { text: faq.answer, buttons: [B.faq, B.menu] });
+    return true;
+  }
+  if (TRACKING_QUESTION.test(q) && !/\b(do|can) you\b/.test(q)) return (startTracking(t), true);
+  if (SPICE.test(q)) return (spice(t), true);
+  if (RECOMMEND.test(q)) return (recommend(t), true);
+  if (CATALOG_WORDS.test(q) || SHOP.test(q)) return (showShop(t), true);
+  return false;
+}
+
 /** Works out what a typed message is about. Returns false when it couldn't tell. */
 function typed(t: Turn, text: string): boolean {
-  const c = botContent(t.db);
+  const q = tidy(text);
   if (MENU_WORDS.test(text)) {
     mainMenu(t, t.s.isNew ? 'How can we help? Pick an option below 👇' : 'Hi again! How can we help? 👇');
     return true;
@@ -616,27 +794,31 @@ function typed(t: Turn, text: string): boolean {
     return true;
   }
   const number = orderNumberIn(text);
-  if (number && (TRACKING_QUESTION.test(text) || /^\s*#?[A-Z]{0,4}-?\d{4,7}\s*$/i.test(text) || /order/i.test(text)) && !DAMAGED.test(text) && !WRONG.test(text)) {
+  const bare = /^\s*#?[A-Z]{0,4}-?\d{4,7}\s*$/i.test(text);
+  // Six digits on their own are usually a PIN code, unless an order has that number.
+  const isPin = bare && !!findPlace(text).pin && !findOrder(t.db, text.trim());
+  if (number && !isPin && (TRACKING_QUESTION.test(q) || bare || /order/i.test(q)) && !DAMAGED.test(q) && !WRONG.test(q)) {
     gotOrderNumber(t, number);
     return true;
   }
-  if (DAMAGED.test(text)) return (openCase(t, 'damaged'), true);
-  if (WRONG.test(text) && /\b(item|product|pack|order|received|got|sent)\b/i.test(text)) return (openCase(t, 'wrong'), true);
-  if (PAYMENT.test(text)) return (openCase(t, 'payment'), true);
-  if (/\b(cancel\w*)\b/i.test(text) || (CHANGE.test(text) && /\border\b/i.test(text))) return (openCase(t, 'change'), true);
-  if (COMPLAINT.test(text)) return (tapped(t, 'problem'), true);
-  if (BULK.test(text)) return (openCase(t, 'bulk'), true);
-  if (DELIVERY_COST.test(text)) return (tapped(t, 'delivery'), true);
-  if (TRACKING_QUESTION.test(text)) return (startTracking(t), true);
-  if (canOrder(t) && REORDER.test(text)) return (orderAgain(t), true);
-  if (canOrder(t) && ORDER_WORDS.test(text) && !matchFaq(text, c.faqs.filter((f) => !/order/i.test(f.question)))) return (startOrder(t), true);
-  const faq = matchFaq(text, c.faqs);
-  if (faq) {
-    say(t, { text: faq.answer, buttons: [B.faq, B.menu] });
-    return true;
-  }
-  if (SHOP.test(text)) return (showShop(t), true);
-  return false;
+  if (DAMAGED.test(q) || /\b(was|came|arrived|received)\b.*\bopen(ed)?\b/.test(q)) return (openCase(t, 'damaged'), true);
+  if (WRONG.test(q) && /\b(item|product|pack|order|received|got|sent)\b/.test(q)) return (openCase(t, 'wrong'), true);
+  if (PAYMENT.test(q)) return (openCase(t, 'payment'), true);
+  if (/\b(cancel\w*)\b/.test(q) || (CHANGE.test(q) && /\border\b/.test(q))) return (openCase(t, 'change'), true);
+  if (COMPLAINT.test(q)) return (tapped(t, 'problem'), true);
+  if (BULK.test(q) && !/\bcombo|hamper/.test(q)) return (openCase(t, 'bulk'), true);
+  if (answer(t, text)) return true;
+  const intent = intentOf(text);
+  return intent ? guessed(t, intent, text) : false;
+}
+
+/** A plain question asked while the bot is otherwise waiting: answered without losing its place. */
+function sideQuestion(t: Turn, text: string) {
+  if (!/\?|\b(price|how|what|which|do you|can you|is it|catalog\w*|menu|deliver\w*|where|when)\b/.test(tidy(text))) return false;
+  const { state } = t.s;
+  const answered = answer(t, text);
+  t.s.state = state;
+  return answered;
 }
 
 /**
@@ -696,8 +878,9 @@ export function botReply(db: Db, ctx: BotContext, input: BotInput, now = new Dat
     return result();
   }
   if (s.state === 'case_open') {
-    // The team has the case: only "menu" brings the bot back.
+    // The team has the case: "menu" brings the bot back, and plain questions are still answered.
     if (MENU_WORDS.test(text) && /menu|option|start/i.test(text)) mainMenu(t);
+    else if (!ctx.teamActive && !DAMAGED.test(text) && !PAYMENT.test(text) && !/\border\b/i.test(text)) sideQuestion(t, text);
     return result();
   }
   if ((s.state === 'co_qty' || s.state === 'co_addr') && text) {
@@ -816,7 +999,8 @@ export function runWhatsAppBot(db: Db, now = new Date()) {
         user: m.phone,
         phone: m.phone,
         name: getContact(db, m.phone)?.name ?? null,
-        catalog: shopOn(db),
+        catalog: catalogReady(db),
+        shop: shopOn(db),
         claude: automationOn(db, 'ai_reply'),
         teamActive: !!db.prepare("SELECT 1 FROM notifications WHERE phone = ? AND event = 'reply' AND created_at >= ?").get(m.phone, iso(new Date(now.getTime() - 2 * 3_600_000))),
       };
@@ -837,18 +1021,24 @@ export function runWhatsAppBot(db: Db, now = new Date()) {
       const cartOpen = db
         .prepare("SELECT 1 FROM wa_carts WHERE phone = ? AND status IN ('awaiting_address', 'awaiting_payment') AND updated_at >= ?")
         .get(m.phone, iso(new Date(now.getTime() - 2 * 3_600_000)));
-      if (WA_SKIP_TYPES.has(m.type) || address || contact?.opted_out_at || (cartOpen && !m.payload)) {
+      // With payment in WhatsApp off, a cart from the catalog is taken up by the bot.
+      const cart = m.type === 'order' && !ctx.shop && !contact?.opted_out_at;
+      // While the shop waits for an address or payment, only questions are answered.
+      if (cartOpen && !m.payload && m.type === 'text' && !address && !contact?.opted_out_at) {
+        const side = botSide(db, ctx, m.text ?? '', now, m.id);
+        if (side.messages.length) {
+          send(db, m, side.messages);
+          answered++;
+        } else skip();
+        continue;
+      }
+      if (!cart && (WA_SKIP_TYPES.has(m.type) || address || contact?.opted_out_at || (cartOpen && !m.payload))) {
         skip();
         continue;
       }
-      const r = botReply(db, ctx, { text: m.text, payload: m.payload, media: WA_MEDIA.has(m.type) }, now, m.id);
+      const r = cart ? catalogCart(db, ctx, m.text ?? '', now, m.id) : botReply(db, ctx, { text: m.text, payload: m.payload, media: WA_MEDIA.has(m.type) }, now, m.id);
       if (r.to_claude) continue; // the assistant answers it
-      r.messages.forEach((msg, i) => {
-        if (msg.catalog) return sendCatalog(db, m.phone, clip(msg.text, 1024));
-        renderWhatsApp(m.phone, msg).forEach((payload, j) =>
-          enqueue(db, { event: 'menu_bot', phone: m.phone, idem: `bot:${m.id}:${i}:${j}`, automation: 'menu_bot', force: true, payload }),
-        );
-      });
+      send(db, m, r.messages);
       if (r.handoff)
         db.prepare("INSERT OR IGNORE INTO wa_ai_runs (phone, inbound_id, outcome, reply, reason, created_at) VALUES (?, ?, 'handoff', ?, ?, ?)").run(
           m.phone,
@@ -864,6 +1054,46 @@ export function runWhatsAppBot(db: Db, now = new Date()) {
     waRunning = false;
   }
   return answered;
+}
+
+function send(db: Db, m: { id: number; phone: string }, messages: BotMessage[]) {
+  messages.forEach((msg, i) => {
+    if (msg.catalog) return sendCatalog(db, m.phone, clip(msg.text, 1024), msg.products);
+    renderWhatsApp(m.phone, msg).forEach((payload, j) => enqueue(db, { event: 'menu_bot', phone: m.phone, idem: `bot:${m.id}:${i}:${j}`, automation: 'menu_bot', force: true, payload }));
+  });
+}
+
+function botSide(db: Db, ctx: BotContext, text: string, now: Date, lastIn: number) {
+  const s = loadSession(db, ctx, now);
+  const t: Turn = { db, now, ctx, s, out: [], handoff: null };
+  sideQuestion(t, text);
+  saveSession(db, ctx, s, now, lastIn);
+  return { messages: t.out };
+}
+
+/** A cart sent from the catalog: on to checkout in the chat, or to the team with the website link. */
+function catalogCart(db: Db, ctx: BotContext, text: string, now: Date, lastIn: number): BotResult {
+  const s = loadSession(db, ctx, now);
+  const t: Turn = { db, now, ctx, s, out: [], handoff: null };
+  const lines: ChatLine[] = [];
+  for (const [, qty, id] of text.split(' · ')[0].matchAll(/(\d+)× ([^,\s]+)/g)) {
+    const item = itemForRetailerId(db, id);
+    if (item?.sku) lines.push({ sku: item.sku, qty: Math.min(MAX_QTY, Math.max(1, Number(qty))) });
+  }
+  const can = new Set(canOrder(t) ? orderableProducts(db).map((p) => p.sku) : []);
+  if (lines.length && lines.every((l) => can.has(l.sku))) {
+    s.data = { ...s.data, cart: lines, addr: null };
+    showCart(t, 'Got your picks 👍\n\n');
+  } else {
+    const products = new Map(sellable(db).map((p) => [p.sku, p]));
+    const list = lines.map((l) => `${l.qty} × ${products.get(l.sku)?.name ?? l.sku}`).join('\n');
+    t.handoff = 'Sent a cart from the catalog';
+    const url = shopUrl(db, 'whatsapp');
+    const body = `Thank you, we've got your cart 🙏${list ? `\n${list}` : ''}\n\n${whenTeamReplies(t)}`;
+    say(t, url ? { text: `${body}\nYou can also order on our website right away.`, link: { title: 'Shop now', url } } : { text: body, buttons: [B.menu] });
+  }
+  saveSession(db, ctx, s, now, lastIn);
+  return { messages: t.out, handoff: t.handoff, to_claude: false, silent: false };
 }
 
 let nudgeWa: (() => void) | null = null;
@@ -893,7 +1123,8 @@ export function tryBot(db: Db, channel: BotChannel, key: string, input: BotInput
     user: key,
     phone: channel === 'whatsapp' ? (opts.phone ?? null) : null,
     name: null,
-    catalog: channel === 'whatsapp' && shopOn(db),
+    catalog: channel === 'whatsapp' && catalogReady(db),
+    shop: channel === 'whatsapp' && shopOn(db),
     claude: false,
     teamActive: false,
   }, input);

@@ -599,7 +599,8 @@ export async function sendDue(db: Db, transport: WaTransport, now = new Date(), 
         continue;
       }
       try {
-        const { id } = await transport.send(fixLanguage(db, JSON.parse(m.payload)));
+        const { _fallback, ...body } = JSON.parse(m.payload);
+        const { id } = await transport.send(fixLanguage(db, body));
         db.prepare("UPDATE notifications SET status = 'sent', provider_id = ?, sent_at = ?, status_at = ?, attempts = attempts + 1, error = NULL WHERE id = ?").run(
           id,
           iso(now),
@@ -619,6 +620,7 @@ export async function sendDue(db: Db, transport: WaTransport, now = new Date(), 
         } else {
           db.prepare("UPDATE notifications SET status = 'failed', attempts = attempts + 1, error = ?, status_at = ? WHERE id = ?").run(e.message, iso(now), m.id);
           out.failed++;
+          sendFallback(db, m.id);
           // A bad key fails everything; stop until someone fixes it.
           if (e.status === 401 || e.code === 190) break;
         }
@@ -628,6 +630,13 @@ export async function sendDue(db: Db, transport: WaTransport, now = new Date(), 
     sending = false;
   }
   return out;
+}
+
+/** A message Meta refused that carries a plain-text stand-in (the catalog): send the text instead. */
+function sendFallback(db: Db, id: number) {
+  const row = db.prepare('SELECT phone, payload FROM notifications WHERE id = ?').get(id) as { phone: string | null; payload: string | null } | undefined;
+  const text = row?.payload ? (JSON.parse(row.payload) as { _fallback?: string })._fallback : null;
+  if (row?.phone && text) enqueue(db, { event: 'menu_bot', phone: row.phone, idem: `fallback:${id}`, automation: null, force: true, payload: textReply(row.phone, text) });
 }
 
 // ---------- offers (broadcasts) ----------
@@ -736,6 +745,7 @@ export function handleWebhook(db: Db, body: any) {
             at,
             row.id,
           );
+          sendFallback(db, row.id);
         } else if ((RANK[st.status] ?? -1) > (RANK[row.status] ?? 99)) {
           db.prepare('UPDATE notifications SET status = ?, status_at = ? WHERE id = ?').run(st.status, at, row.id);
         }
