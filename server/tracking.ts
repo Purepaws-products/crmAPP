@@ -75,7 +75,10 @@ export function courierLabel(o: { courier: Courier | null; courier_name: string 
 
 export function shippingInfo(db: Db, o: { id: number; courier: Courier | null; courier_name: string | null; awb: string | null; tracking_url: string | null }): ShippingInfo {
   const page = trackingPageUrl(db, o.id);
-  return { courier: courierLabel(o), awb: o.awb, link: safeLink(o.tracking_url) || page, page };
+  const courier = courierLabel(o);
+  // The courier's own tracking page (customers paste the number there), else our page.
+  const site = o.awb ? courierByName(courier)?.site : null;
+  return { courier, awb: o.awb, link: safeLink(o.tracking_url) || site || page, page };
 }
 
 // ---------- answering "where is my order?" ----------
@@ -221,6 +224,7 @@ export function trackingPage(db: Db, o: PageOrder) {
   dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0}
   dt{color:#737373;font-size:14px} dd{margin:0;font-weight:500;overflow-wrap:anywhere}
   .btn{display:block;text-align:center;height:48px;line-height:48px;border-radius:8px;background:#b9121b;color:#fff;font-weight:600;text-decoration:none;margin-top:16px}
+  .copy{display:block;width:100%;height:48px;border-radius:8px;border:1px solid #171717;background:#fff;color:#171717;font:600 16px 'Helvetica Neue',Helvetica,Arial,sans-serif;margin-top:16px;cursor:pointer}
   .note{color:#737373;font-size:14px;margin:12px 0 0}
   img{display:block;width:100%;border-radius:8px;margin-top:12px}
   .items{color:#525252;font-size:14px;margin:0}
@@ -244,7 +248,8 @@ ${
 }
 ${
   left && (o.awb || courier)
-    ? `<div class="card"><dl>${courier ? `<dt>Courier</dt><dd>${esc(courier)}</dd>` : ''}${o.awb ? `<dt>Tracking number</dt><dd>${esc(o.awb)}</dd>` : ''}</dl>
+    ? `<div class="card"><dl>${courier ? `<dt>Courier</dt><dd>${esc(courier)}</dd>` : ''}${o.awb ? `<dt>Tracking number</dt><dd id="awb">${esc(o.awb)}</dd>` : ''}</dl>
+${o.awb ? `<button type="button" class="copy" onclick="var b=this;navigator.clipboard.writeText(document.getElementById('awb').textContent).then(function(){b.textContent='Copied'})">Copy tracking number</button>` : ''}
 ${
   safeLink(o.tracking_url)
     ? `<a class="btn" href="${esc(safeLink(o.tracking_url)!)}" rel="noopener">Track with ${esc(courier ?? 'the courier')}</a>`

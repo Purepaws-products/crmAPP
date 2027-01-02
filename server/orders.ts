@@ -22,7 +22,7 @@ import { automationOn, enqueue, firstName as waFirstName, rupees, templatePayloa
 import { ORDER_EVENT_TEMPLATES } from '../shared/whatsapp.ts';
 import { queueOrderEmail, type OrderEmailEvent } from './order-email.ts';
 import { emailConfigFromEnv } from './email.ts';
-import { courierLabel, trackingPageUrl } from './tracking.ts';
+import { courierLabel, shippingInfo, trackingPageUrl } from './tracking.ts';
 import {
   AUTO_DELIVER_HOURS,
   CHANNEL_LABELS,
@@ -389,7 +389,7 @@ export function queueNotification(db: Db, orderId: number, event: NotificationEv
     name: o.customer_name,
     idem: `${orderId}:${event}`,
     automation: 'order_updates',
-    payload: notificationPayload(o, itemsOf(db, orderId), event, o.tracking_url || trackingPageUrl(db, orderId)),
+    payload: notificationPayload(o, itemsOf(db, orderId), event, shippingInfo(db, o).link),
     order_id: orderId,
   });
 }

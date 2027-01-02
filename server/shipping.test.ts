@@ -97,7 +97,7 @@ describe('shipping details to the customer', () => {
     const wa = getOrder(db, o.id)!.notifications.find((n) => n.event === 'order_shipped')!;
     const params = (wa.payload as any).template.components[0].parameters.map((p: any) => p.text);
     assert.deepEqual(params.slice(2, 4), ['DTDC', 'D123456789']);
-    assert.match(params[4], /^https:\/\/crm\.example\.com\/t\/[\w-]{12}$/, 'our tracking page when there is no courier link');
+    assert.equal(params[4], 'https://www.dtdc.com/track-your-shipment/', 'the courier\'s own tracking page');
 
     updateTracking(db, o.id, { tracking_url: 'https://track.example.com/D123456789' }, 'app');
     assert.equal(waEvents(db, o.id).filter((e) => e === 'order_shipped').length, 1, 'only once');
@@ -365,7 +365,7 @@ describe('WhatsApp tracking replies', () => {
     assert.match(r.body, /Shipped on/);
     assert.match(r.body, /Courier: DTDC/);
     assert.match(r.body, /Tracking number: D99887766/);
-    assert.match(r.body, /Track it: https:\/\/crm\.example\.com\/t\//);
+    assert.match(r.body, /Track it: https:\/\/www\.dtdc\.com\/track-your-shipment\//);
 
     handleWebhook(db, inbound('919847055555', 'tracking please'));
     assert.equal(replies(db).length, 1, 'once per 6 hours');

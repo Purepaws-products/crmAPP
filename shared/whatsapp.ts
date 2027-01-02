@@ -39,7 +39,7 @@ export const WA_TEMPLATES: WaTemplateSpec[] = [
     name: 'kj_order_shipped',
     category: 'utility',
     purpose: 'Order shipped',
-    body: 'Hi {{1}}, your order {{2}} is on its way with {{3}} (tracking number {{4}}). Track it here: {{5}}\n\nThank you for ordering from Kochin Jerky Company.',
+    body: 'Hi {{1}}, your order {{2}} is on its way with {{3}}.\n\nTracking number:\n{{4}}\n\nTrack it here: {{5}}\n\nThank you for ordering from Kochin Jerky Company.',
     sample: ['Asha', '#4821', 'Delhivery', '1234567890', 'https://www.delhivery.com/track/package/1234567890'],
   },
   {

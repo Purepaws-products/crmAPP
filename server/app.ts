@@ -27,6 +27,7 @@ import {
   updateWorkflow,
 } from './workflows.ts';
 import { unsubscribePage } from './unsubscribe-page.ts';
+import { connectorRouter } from './connector.ts';
 import { erpRouter } from './erp-routes.ts';
 import { homeStats, logisticsWebhook, ordersRouter } from './order-routes.ts';
 import { trackingRouter } from './tracking.ts';
@@ -202,6 +203,8 @@ export interface AppOptions {
   contentCaller?: ContentCaller | null;
   contentFetch?: typeof fetch;
   publicUrl?: string | null;
+  /** For tests; otherwise CONNECTOR_PASSWORD. */
+  connectorPassword?: string | null;
   /** Image services for the content studio (tests pass fakes). */
   contentImages?: ImageService[];
 }
@@ -254,6 +257,10 @@ export function createApp(db: Db, opts: AppOptions = {}) {
   // Bounces and spam complaints from the email service.
   app.use('/hooks/resend', resendWebhook(db, process.env.RESEND_WEBHOOK_SECRET?.trim() || null));
   app.use('/stop-mail', stopMailRouter(db, auth.secret));
+  // The Claude app connector (/mcp and its sign-in). Off until a separate password of 12+ characters is set.
+  const connectorPassword = opts.connectorPassword !== undefined ? opts.connectorPassword : process.env.CONNECTOR_PASSWORD?.trim() || null;
+  if (connectorPassword && connectorPassword.length >= 12)
+    app.use(connectorRouter(db, { password: connectorPassword, secret: auth.secret, publicUrl: opts.publicUrl !== undefined ? opts.publicUrl : process.env.PUBLIC_URL?.replace(/\/+$/, '') || null }));
   app.use(express.json({ limit: '200kb' }));
 
   // Public unsubscribe page, linked from every workflow email. GET only shows a confirmation so that
