@@ -75,7 +75,7 @@ export const useSetCategory = () =>
   useAccMutation((v: { ids: number[]; account_id: number; learn: boolean }) => request<CatResult>('/accounts/bank-lines/categorize', json('POST', v)));
 export const useIgnoreLines = () => useAccMutation((v: { ids: number[]; ignore: boolean }) => request<{ updated: number }>('/accounts/bank-lines/ignore', json('POST', v)));
 export const usePostLines = () =>
-  useAccMutation((v: { ids?: number[]; bank_account_id?: number }) => request<{ posted: number; errors: { id: number; error: string }[] }>('/accounts/bank-lines/post', json('POST', v)));
+  useAccMutation((v: { ids?: number[]; bank_account_id?: number }) => request<{ posted: number; matched: number; errors: { id: number; error: string }[] }>('/accounts/bank-lines/post', json('POST', v)));
 export const useUnpostLine = () => useAccMutation((id: number) => request<void>(`/accounts/bank-lines/${id}/unpost`, json('POST', {})));
 export const useRules = () => useQuery({ queryKey: ['acc', 'rules'], queryFn: () => request<Rule[]>('/accounts/rules') });
 export const useSaveRule = () =>

@@ -1,4 +1,4 @@
-import { ChartSpline, Radar, BarChart3, BookOpenCheck, Boxes, CookingPot, Images, KanbanSquare, Lightbulb, Megaphone, MapPinned, MessageCircle, MessagesSquare, Package, TriangleAlert, Truck, Users, Workflow, type LucideIcon } from 'lucide-react';
+import { IndianRupee, ChartSpline, Radar, BarChart3, BookOpenCheck, Boxes, CookingPot, Images, KanbanSquare, Lightbulb, Megaphone, MapPinned, MessageCircle, MessagesSquare, Package, TriangleAlert, Truck, Users, Workflow, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -27,6 +27,7 @@ export const NAV: NavItem[] = [
   { to: '/inventory', label: 'Inventory', icon: Boxes, group: 'Production', hint: 'Stock, lots and expiry' },
   { to: '/production', label: 'Production', icon: CookingPot, hint: 'Batches and recipes' },
   { to: '/purchases', label: 'Purchases', icon: Truck, hint: 'Suppliers and bills' },
-  { to: '/accounts', label: 'Accounts', icon: BookOpenCheck, group: 'Finance', hint: 'Books, bank, GST and reports' },
+  { to: '/money', label: 'Money', icon: IndianRupee, group: 'Finance', hint: 'What you can spend, plan and profit rules' },
+  { to: '/accounts', label: 'Accounts', icon: BookOpenCheck, hint: 'Books, bank, GST and reports' },
   { to: '/errors', label: 'Error log', icon: TriangleAlert, group: 'System', hint: 'What went wrong and how to fix it' },
 ];

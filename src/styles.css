@@ -1873,3 +1873,30 @@ tr.biz-open > td { background: rgb(23 23 23 / 2%); }
 .stock-strip span { width: 4px; height: 12px; background: #8a8a8a; border-radius: 1px; }
 .stock-strip span.out { background: var(--red); height: 6px; align-self: flex-end; }
 details > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); padding: 4px 0; }
+
+/* ---------- money screen ---------- */
+.money-block { margin-bottom: 16px; }
+.money-safe { font-family: var(--font-display); font-size: 56px; line-height: 60px; font-weight: 500; color: var(--red); margin: 4px 0; }
+.money-how { margin-top: 12px; }
+.money-how summary { cursor: pointer; font-weight: 500; }
+.money dl { margin: 12px 0 0; }
+.money dl div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.money dd { margin: 0; font-weight: 500; }
+.money-gaps { border-color: var(--red); background: var(--red-wash); }
+.money-gaps ul, .money-list { margin: 8px 0 0; padding-left: 20px; }
+.money-gaps svg { vertical-align: -2px; }
+.money-bucket { margin-top: 12px; }
+.money-bucket > div:first-child { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-size: 13px; }
+.money-keep { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 16px !important; }
+.money-rules { list-style: none; margin: 0 0 16px; padding: 0; }
+.money-rules li { display: grid; grid-template-columns: 84px 1fr; gap: 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.money-rules li .badge { justify-content: center; }
+.badge.money-bad { background: var(--danger-wash); color: var(--danger); }
+.money-field { display: grid; grid-template-columns: 1fr 88px; gap: 12px; align-items: center; margin-top: 10px; font-size: 13px; }
+.money-form { display: flex; flex-direction: column; gap: 12px; }
+.money-form label:not(.btn) { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 500; }
+.money-form .input { height: 44px; font-size: 16px; width: 100%; }
+.money-form .money-amount { font-size: 24px; }
+.money-file { height: 44px; overflow: hidden; }
+.money-double { margin: 0; color: var(--danger); }
+@media (max-width: 800px) { .money-add { width: 100%; height: 44px; } }

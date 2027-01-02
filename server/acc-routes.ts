@@ -15,6 +15,7 @@ import { createAsset, depreciationSchedule, listAssets, postDepreciation } from 
 import { budgetFromLastYear, budgetVsActual, setBudgets } from './acc-budgets.ts';
 import { bookCompositionTax, compositionRate, gstr4, setCompositionRate, tdsSummary } from './acc-tax.ts';
 import { insights } from './acc-insights.ts';
+import { matchTypedExpenses, moneyOverview, setRules, similarPayments, suggestRules, todayIST } from './money.ts';
 import { buildReport, caPacket, reportPdf, reportSheet, tbReport } from './acc-exports.ts';
 import { xlsx } from './file-writers.ts';
 import { createBankAccount, importStatement, listBankAccounts, listBankLines, listStatements, MAX_STATEMENT_BYTES, statementFile } from './acc-bank.ts';
@@ -180,7 +181,8 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
   r.post('/bank-lines/post', (req, res) => {
     const b = parse(z.object({ ids: ids.optional(), bank_account_id: z.number().int().positive().optional() }), req.body);
     const list = b.ids ?? (db.prepare("SELECT id FROM acc_bank_lines WHERE status = 'categorized' AND (? IS NULL OR bank_account_id = ?)").all(b.bank_account_id ?? null, b.bank_account_id ?? null) as { id: number }[]).map((x) => x.id);
-    res.json(list.length ? postLines(db, list, ACTOR) : { posted: 0, errors: [] });
+    const already = matchTypedExpenses(db, list, ACTOR); // typed in earlier: match, don't book again
+    res.json({ ...(list.length ? postLines(db, list, ACTOR) : { posted: 0, errors: [] }), matched: already });
   });
   r.post('/bank-lines/:id/unpost', (req, res) => {
     unpostLine(db, parseId(req), ACTOR);
@@ -358,6 +360,25 @@ export function accountsRouter(db: Db, uploadsDir: string | null) {
   r.put('/gst/rate', (req, res) => (setCompositionRate(db, parse(z.object({ rate: z.number() }), req.body).rate), res.json({ rate: compositionRate(db) })));
   r.post('/gst/book', (req, res) => res.status(201).json(bookCompositionTax(db, parse(z.object({ quarter_from: day }), req.body).quarter_from, ACTOR)));
   r.get('/tds', (req, res) => res.json(tdsSummary(db, parse(fyQ, req.query).fy)));
+
+  // ---------- money screen ----------
+  r.get('/money', (_req, res) => {
+    autopost(db); // pick up new orders and purchases (does nothing until the books start date is set)
+    res.json(moneyOverview(db, todayIST()));
+  });
+  r.get('/money/suggest', (_req, res) => res.json(suggestRules(db, todayIST())));
+  r.get('/money/similar', (req, res) => {
+    const q = parse(z.object({ amount: z.coerce.number().int().positive(), date: day }), req.query);
+    res.json(similarPayments(db, q.amount, q.date));
+  });
+  r.put('/money/rules', (req, res) => {
+    const share = z.number().min(0).max(95);
+    setRules(db, parse(z.object({
+      materials_pct: share, delivery_pct: share, ads_pct: share, running_pct: share, profit_pct: share,
+      growth_pct: z.number().min(0).max(200), cushion_months: z.number().min(0).max(24),
+    }), req.body), ACTOR);
+    res.status(204).end();
+  });
 
   // ---------- insights and exports ----------
   r.get('/insights', (req, res) => res.json(insights(db, parse(z.object({ as_of: day.default(new Date().toISOString().slice(0, 10)) }), req.query).as_of)));

@@ -99,9 +99,10 @@ function BankDetail({ bankId }: { bankId: number }) {
       },
       onError: (e) => toast(e.message),
     });
-  const postDone = (r: { posted: number; errors: { error: string }[] }) => {
+  const postDone = (r: { posted: number; matched: number; errors: { error: string }[] }) => {
     setSelected(new Set());
-    toast(r.errors.length ? `${r.posted} posted; ${r.errors.length} failed: ${r.errors[0].error}` : `${r.posted} lines posted to the books`);
+    const m = r.matched ? ` · ${r.matched} matched to expenses you had already added` : '';
+    toast(r.errors.length ? `${r.posted} posted; ${r.errors.length} failed: ${r.errors[0].error}${m}` : `${r.posted} lines posted to the books${m}`);
   };
 
   const onFile = (file: File | undefined) => {
