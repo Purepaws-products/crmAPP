@@ -143,6 +143,16 @@ export interface ManualDispatchResult {
   skipped: { number: string; reason: string }[];
 }
 
+/** What can be done to several selected orders at once: move to a stage, or mark packed. */
+export const BULK_ACTIONS = ['new', 'packing', 'packed', 'shipped', 'delivered', 'cancelled'] as const;
+export type BulkAction = (typeof BULK_ACTIONS)[number];
+
+export interface BulkResult {
+  /** Order ids the action was applied to. */
+  done: number[];
+  skipped: { id: number; number: string; reason: string }[];
+}
+
 /** An order an AWB from a receipt may belong to. */
 export interface AwbOption {
   order_id: number;

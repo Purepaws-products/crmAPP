@@ -24,6 +24,7 @@ import {
   whatsappEnabled,
 } from './orders.ts';
 import { orderLabels } from './labels.ts';
+import { bulkOrders } from './order-bulk.ts';
 import { packingList, setPacked } from './packing.ts';
 import { runOrderJob, wooWriteState } from './order-sync.ts';
 import { runShippingSync, shippingStatus, type ShippingProvider } from './shipping-sync.ts';
@@ -38,7 +39,7 @@ import { applyAwbs, markManualDispatch, matchAwbs } from './manual-dispatch.ts';
 import { attachInboxPhoto, keepPhoto, matchSlips, readSlipPhoto, requireReader } from './awb-vision.ts';
 import type { ContentCaller } from './content-ai.ts';
 import { httpZohoSource, requireZoho, runZohoSync, zohoStatus, type ZohoConfig, type ZohoSource } from './zoho.ts';
-import { AUTO_DELIVER_HOURS, COURIERS, OFFLINE_CHANNELS, ORDER_CHANNELS, ORDER_SCOPES, ORDER_STAGES, PAYMENT_STATUSES, type HomeStats, type OrderSettings } from '../shared/orders.ts';
+import { AUTO_DELIVER_HOURS, BULK_ACTIONS, COURIERS, OFFLINE_CHANNELS, ORDER_CHANNELS, ORDER_SCOPES, ORDER_STAGES, PAYMENT_STATUSES, type HomeStats, type OrderSettings } from '../shared/orders.ts';
 
 const text = (max = 500) =>
   z
@@ -137,6 +138,14 @@ export function ordersRouter(db: Db, opts: OrderRouteOptions) {
   r.post('/labels', (req, res) => {
     const { ids } = parse(z.object({ ids: z.array(z.number().int().positive()).min(1).max(200) }), req.body);
     res.json(orderLabels(db, ids));
+  });
+
+  // One action on the orders ticked on the board or the list.
+  r.post('/bulk', (req, res) => {
+    const { ids, action } = parse(z.object({ ids: z.array(z.number().int().positive()).min(1).max(200), action: z.enum(BULK_ACTIONS) }), req.body);
+    const out = bulkOrders(db, ids, action);
+    if (out.done.length) void runOrderJob(db, opts.woo);
+    res.json(out);
   });
 
   // Orders handed to a courier counter by hand: shipped now, AWB later from the receipt.

@@ -1,3 +1,4 @@
+import { bulkOrders } from './order-bulk.ts';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -530,5 +531,29 @@ describe('unsafe tracking links', () => {
       server.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('one action on several selected orders', () => {
+  test('each follows the single-order rules; the rest are listed with the reason', () => {
+    const db = setup();
+    const a = newOrder(db);
+    const b = newOrder(db);
+    db.prepare("UPDATE orders SET payment_status = 'pending' WHERE id = ?").run(b.id);
+
+    let r = bulkOrders(db, [a.id, b.id, a.id], 'packing');
+    assert.deepEqual(r.done, [a.id]);
+    assert.match(r.skipped[0].reason, /Payment is still pending/);
+
+    r = bulkOrders(db, [a.id, b.id], 'delivered');
+    assert.deepEqual(r.skipped.map((s) => s.reason), ['Not shipped yet', 'Not shipped yet']);
+
+    assert.deepEqual(bulkOrders(db, [a.id], 'packed').done, [a.id]);
+    assert.deepEqual(bulkOrders(db, [a.id], 'shipped').done, [a.id]);
+    assert.equal(getOrder(db, a.id)!.stage, 'shipped');
+    assert.ok(!waEvents(db, a.id).includes('order_shipped'), 'nothing about the parcel without an AWB');
+    assert.equal(bulkOrders(db, [a.id], 'shipped').skipped[0].reason, 'Already Shipped');
+
+    assert.deepEqual(bulkOrders(db, [a.id, b.id], 'cancelled').done, [a.id, b.id]);
   });
 });

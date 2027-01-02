@@ -70,19 +70,24 @@ export function OrderCardView({
   onDragStart,
   onDragEnd,
   dragging,
+  selected,
+  onSelect,
 }: {
   o: OrderCard;
   onOpen: () => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
   dragging?: boolean;
+  selected?: boolean;
+  /** Given, the card has a tick box; Ctrl or ⌘ click ticks it too. */
+  onSelect?: () => void;
 }) {
   const courier = courierText(o);
   const movable = !!onDragStart && o.stage !== 'cancelled';
-  return (
+  const card = (
     <button
-      className={`order-card${o.exception ? ' has-exception' : ''}${dragging ? ' dragging' : ''}${movable ? ' movable' : ''}`}
-      onClick={onOpen}
+      className={`order-card${o.exception ? ' has-exception' : ''}${dragging ? ' dragging' : ''}${movable ? ' movable' : ''}${selected ? ' selected' : ''}`}
+      onClick={(e) => (onSelect && (e.ctrlKey || e.metaKey) ? onSelect() : onOpen())}
       draggable={movable}
       onDragStart={(e) => {
         e.dataTransfer.setData('text/plain', String(o.id));
@@ -124,6 +129,13 @@ export function OrderCardView({
         <OrderClock o={o} />
       </div>
     </button>
+  );
+  if (!onSelect) return card;
+  return (
+    <div className="card-pick">
+      <input type="checkbox" className="pick" checked={!!selected} onChange={onSelect} aria-label={`Select order #${o.number}`} />
+      {card}
+    </div>
   );
 }
 

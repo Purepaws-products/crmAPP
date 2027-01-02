@@ -38,6 +38,7 @@ import {
   useShippingStatus,
   useShippingSync,
   useManualDispatch,
+  useBulkOrders,
   useSetPacked,
   useStartPacking,
   useSyncOrders,
@@ -48,6 +49,7 @@ import { AwbReader } from '../components/ManualDispatch.tsx';
 import { ChannelBadge, NewOrderModal, OrderCardView, OrderClock, PaymentBadge, ShipModal, TrackingFields, ZohoBadge, courierText, trackingValues } from '../components/OrderParts.tsx';
 import { LabelButton } from '../components/LabelButton.tsx';
 import { PackingListView } from './PackingList.tsx';
+import { BulkBar, SelectAll, useSelection, type Selection } from '../components/BulkBar.tsx';
 import { useOpenLead } from '../components/LeadDrawer.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -110,8 +112,18 @@ export function OrdersPage() {
   const move = useMoveOrder();
   const packAll = useStartPacking();
   const handOver = useManualDispatch();
+  const bulk = useBulkOrders();
   const raw = params.get('order');
   const openId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
+  const sel = useSelection();
+  // Never act on orders that are no longer on screen.
+  useEffect(() => sel.clear(), [scope, view, channel, query, sel.clear]);
+  useEffect(() => {
+    if (openId != null || !sel.picked.size) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && sel.clear();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openId, sel.picked.size, sel.clear]);
 
   // Search on the server, a beat after typing stops.
   useEffect(() => {
@@ -140,6 +152,9 @@ export function OrdersPage() {
     [scoped],
   );
   const [newCol, packingCol, shippedCol] = columns;
+  useEffect(() => {
+    if (view === 'board' && data) sel.keep(scoped.map((o) => o.id));
+  }, [view, data, scoped, sel.keep]);
   const readyIds = newCol.items.filter((o) => !awaitingPayment(o) && !o.history_only).slice(0, 200).map((o) => o.id);
   const bookedIds = packingCol.items.filter((o) => validAwb(o.awb, o.phone) && !awaitingPayment(o)).slice(0, 200).map((o) => o.id);
   const labelIds = (items: OrderCard[]) => items.filter((o) => !awaitingPayment(o)).slice(0, 200).map((o) => o.id);
@@ -165,7 +180,33 @@ export function OrdersPage() {
     const o = data?.orders.find((x) => x.id === Number(e.dataTransfer.getData('text/plain')));
     setDragId(null);
     setOverStage(null);
-    if (o && stage !== 'cancelled') move.to(o, stage);
+    if (!o || stage === 'cancelled') return;
+    // Dragging one of several ticked cards moves them all.
+    if (sel.picked.size > 1 && sel.picked.has(o.id)) dropMany(stage);
+    else move.to(o, stage);
+  };
+  const dropMany = (stage: Exclude<OrderStage, 'cancelled'>) => {
+    const ids = [...sel.picked.keys()];
+    if (ids.length > 200) return toast('Select 200 orders or fewer');
+    const extra =
+      stage === 'shipped'
+        ? '\n\nStock is taken. Customers get tracking details only where there is a valid AWB.'
+        : stage === 'delivered'
+          ? '\n\nCustomers with a valid AWB are told their order was delivered.'
+          : stage === 'packing'
+            ? '\n\nCustomers of new orders are told their order is being packed.'
+            : '\n\nStock taken at shipping is returned, and the courier and AWB are cleared.';
+    if (!window.confirm(`Move these ${ids.length} orders to ${ORDER_STAGE_LABELS[stage]}?${extra}`)) return;
+    bulk.mutate(
+      { ids, action: stage },
+      {
+        onSuccess: (r) => {
+          sel.keep(r.skipped.map((s) => s.id));
+          toast(`${r.done.length} moved to ${ORDER_STAGE_LABELS[stage]}${r.skipped.length ? `. Not moved: ${r.skipped.map((s) => `#${s.number} (${s.reason})`).join('; ')}` : ''}`);
+        },
+        onError: (e) => toast(e.message),
+      },
+    );
   };
 
   const runZoho = () =>
@@ -254,7 +295,7 @@ export function OrdersPage() {
       </div>
 
       {view === 'list' ? (
-        <OrderList scope={scope} onOpen={openOrder} />
+        <OrderList scope={scope} onOpen={openOrder} sel={sel} />
       ) : view === 'packing' ? (
         <PackingListView scope={scope} onOpen={openOrder} />
       ) : (
@@ -277,7 +318,7 @@ export function OrdersPage() {
               </span>
             )}
             {data && data.cancelled > 0 && <span className="subtle">{data.cancelled} cancelled in 30 days</span>}
-            <span className="subtle hide-sm">Drag a card to move it</span>
+            <span className="subtle hide-sm">Drag a card to move it, or tick several</span>
             <span className="subtle show-sm">Swipe between stages. Open an order to move it</span>
           </div>
 
@@ -304,6 +345,7 @@ export function OrdersPage() {
                 >
                   <header className="column-header">
                     <div className="column-title">
+                      <SelectAll orders={items} sel={sel} label={`Select every order in ${ORDER_STAGE_LABELS[stage]}`} />
                       <span className="stage-swatch" aria-hidden />
                       <span>{ORDER_STAGE_LABELS[stage]}</span>
                       <span className="column-count num">{items.length}</span>
@@ -345,6 +387,8 @@ export function OrdersPage() {
                         o={o}
                         onOpen={() => openOrder(o.id)}
                         dragging={dragId === o.id}
+                        selected={sel.picked.has(o.id)}
+                        onSelect={() => sel.toggle(o)}
                         onDragStart={() => setDragId(o.id)}
                         onDragEnd={() => {
                           setDragId(null);
@@ -360,6 +404,7 @@ export function OrdersPage() {
         </>
       )}
 
+      {view !== 'packing' && <BulkBar sel={sel} />}
       {adding && <NewOrderModal onClose={() => setAdding(false)} onCreated={(id) => openOrder(id)} />}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       {openId != null && <OrderDrawer key={openId} id={openId} onClose={() => openOrder(null)} move={move} />}
@@ -386,7 +431,7 @@ function StageText({ stage }: { stage: OrderStage }) {
   );
 }
 
-function OrderList({ scope, onOpen }: { scope: OrderScope; onOpen: (id: number) => void }) {
+function OrderList({ scope, onOpen, sel }: { scope: OrderScope; onOpen: (id: number) => void; sel: Selection }) {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [stage, setStage] = useState<OrderStage | ''>('');
@@ -399,6 +444,8 @@ function OrderList({ scope, onOpen }: { scope: OrderScope; onOpen: (id: number) 
     return () => clearTimeout(t);
   }, [search]);
   useEffect(() => setPage(1), [scope, stage]);
+  // A new search or filter starts a new selection; turning the page keeps it.
+  useEffect(() => sel.clear(), [query, stage, sel.clear]);
   const { data, isLoading, isError, isFetching } = useOrderList({ scope, search: query, stage, page });
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   const from = data && data.total ? (data.page - 1) * data.page_size + 1 : 0;
@@ -426,6 +473,7 @@ function OrderList({ scope, onOpen }: { scope: OrderScope; onOpen: (id: number) 
             <table className={`table order-table${isFetching ? ' is-fetching' : ''}`}>
               <thead>
                 <tr>
+                  <th className="pick-cell"><SelectAll orders={data.rows} sel={sel} label="Select every order on this page" /></th>
                   <th>Order</th>
                   <th>Customer</th>
                   <th className="hide-sm">Channel</th>
@@ -437,10 +485,13 @@ function OrderList({ scope, onOpen }: { scope: OrderScope; onOpen: (id: number) 
               </thead>
               <tbody>
                 {data.rows.length === 0 && (
-                  <tr><td colSpan={7} className="subtle" style={{ textAlign: 'center', height: 96 }}>No orders match</td></tr>
+                  <tr><td colSpan={8} className="subtle" style={{ textAlign: 'center', height: 96 }}>No orders match</td></tr>
                 )}
                 {data.rows.map((r) => (
                   <tr key={r.id} className="clickable" tabIndex={0} onClick={() => onOpen(r.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(r.id)}>
+                    <td className="pick-cell" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" className="pick" checked={sel.picked.has(r.id)} onChange={() => sel.toggle(r)} aria-label={`Select order #${r.number}`} />
+                    </td>
                     <td>
                       <span className="ticket">#{r.number}</span>
                       <div className="subtle num nowrap">{shortDate(r.placed_at)}</div>

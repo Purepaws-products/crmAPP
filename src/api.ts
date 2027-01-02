@@ -54,6 +54,8 @@ import type { AdBalance } from '../shared/ad-balance.ts';
 import type {
   AwbMatchResult,
   ManualDispatchResult,
+  BulkAction,
+  BulkResult,
   HomeStats,
   OfflineOrderInput,
   OrderBoard,
@@ -679,6 +681,14 @@ export function useManualDispatch() {
   const invalidate = useInvalidateOrders();
   return useMutation({
     mutationFn: (ids: number[]) => request<ManualDispatchResult>('/orders/manual-dispatch', { method: 'POST', body: JSON.stringify({ ids }) }),
+    onSettled: invalidate,
+  });
+}
+/** Moves, marks packed or cancels the selected orders; the server says which it left alone and why. */
+export function useBulkOrders() {
+  const invalidate = useInvalidateOrders();
+  return useMutation({
+    mutationFn: (v: { ids: number[]; action: BulkAction }) => request<BulkResult>('/orders/bulk', { method: 'POST', body: JSON.stringify(v) }),
     onSettled: invalidate,
   });
 }
