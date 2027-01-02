@@ -71,11 +71,11 @@ describe('who buys', () => {
     const db = openDb(':memory:');
     const m = fakeMeta(PEOPLE);
     await syncAudience(db, cfg, m.get, { now: NOW });
-    assert.equal(m.asked.length, 9, 'three splits, a year per request');
+    assert.equal(m.asked.length, 11, 'three splits a year per request, then device and hour for a year');
     assert.equal(await syncAudience(db, cfg, m.get, { now: NOW }), 0, 'already read today');
     const november = new Date('2026-11-20T06:00:00Z');
     await syncAudience(db, cfg, m.get, { now: november, force: true });
-    assert.equal(m.asked.length, 12);
+    assert.equal(m.asked.length, 16);
     assert.equal(audienceProfile(db).goal_total, 58, 'October was replaced, not added');
   });
 

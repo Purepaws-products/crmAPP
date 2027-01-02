@@ -144,6 +144,11 @@ const PURCHASE = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purc
 const ADD_TO_CART = ['omni_add_to_cart', 'add_to_cart', 'offsite_conversion.fb_pixel_add_to_cart'];
 const CHECKOUT = ['omni_initiated_checkout', 'initiate_checkout', 'offsite_conversion.fb_pixel_initiate_checkout'];
 
+// Depth of attention: reached the website, watched 3 seconds of a video, liked/commented/shared.
+const LANDING = ['landing_page_view', 'omni_landing_page_view'];
+const VIDEO = ['video_view'];
+const ENGAGE = ['post_engagement'];
+
 /** Purchases and add-to-carts from an insights row's actions. */
 export const metaActions = (actions: unknown) => {
   const list = Array.isArray(actions) ? (actions as Action[]) : undefined;
@@ -221,7 +226,8 @@ export async function syncMetaAds(db: Db, cfg: MetaAdsConfig, get: MetaGet = htt
 
     // Results per ad per day, 30 days per request.
     const today = dateIn(tz, now);
-    const historyDone = getSetting(db, 'meta_ads_history_done') === cfg.accountId;
+    // v2: read the whole history once more, to fill the columns added for the Insights screen.
+    const historyDone = getSetting(db, 'meta_ads_history_done') === `${cfg.accountId}|2`;
     let since = historyDone ? addDays(today, -7) : addDays(today, -cfg.historyDays);
     const nameOnly = db.prepare(
       `INSERT INTO ad_objects (platform, id, level, parent_id, campaign_id, name, updated_at) VALUES ('meta', ?, ?, ?, ?, ?, ?)
@@ -229,8 +235,8 @@ export async function syncMetaAds(db: Db, cfg: MetaAdsConfig, get: MetaGet = htt
     );
     const del = db.prepare("DELETE FROM ad_daily WHERE platform = 'meta' AND date BETWEEN ? AND ?");
     const ins = db.prepare(
-      `INSERT OR REPLACE INTO ad_daily (platform, ad_id, date, spend, impressions, reach, link_clicks, purchases, purchase_value, add_to_cart, checkouts)
-       VALUES ('meta', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO ad_daily (platform, ad_id, date, spend, impressions, reach, link_clicks, purchases, purchase_value, add_to_cart, checkouts, landing_views, video_views, engagements)
+       VALUES ('meta', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     let stored = 0;
     while (since <= today) {
@@ -251,13 +257,14 @@ export async function syncMetaAds(db: Db, cfg: MetaAdsConfig, get: MetaGet = htt
           ins.run(
             r.ad_id, r.date_start, Number(r.spend) || 0, Number(r.impressions) || 0, Number(r.reach) || 0, Number(r.inline_link_clicks) || 0,
             pickAction(r.actions, PURCHASE), pickAction(r.action_values, PURCHASE), pickAction(r.actions, ADD_TO_CART), pickAction(r.actions, CHECKOUT),
+            pickAction(r.actions, LANDING), pickAction(r.actions, VIDEO), pickAction(r.actions, ENGAGE),
           );
           stored++;
         }
       });
       since = addDays(until, 1);
     }
-    setSetting(db, 'meta_ads_history_done', cfg.accountId);
+    setSetting(db, 'meta_ads_history_done', `${cfg.accountId}|2`);
     setSetting(db, 'meta_ads_last_sync', at);
     setSetting(db, 'meta_ads_last_error', '');
     console.log(`Meta ads synced: ${ads.length} ads, ${stored} ad-days from ${historyDone ? 'the last 7 days' : 'the full history'}.`);

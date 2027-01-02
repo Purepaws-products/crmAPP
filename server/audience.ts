@@ -28,6 +28,13 @@ const BREAKDOWNS = [
   { key: 'region', fields: 'region', a: 'region', b: null },
   { key: 'placement', fields: 'publisher_platform,platform_position', a: 'publisher_platform', b: 'platform_position' },
 ] as const;
+// Added for the Insights screen. Meta keeps these for a shorter time and may refuse them, so each is
+// read on its own and a refusal never loses the splits above.
+const EXTRA = [
+  { key: 'device', fields: 'impression_device', a: 'impression_device', b: null },
+  { key: 'hour', fields: 'hourly_stats_aggregated_by_advertiser_time_zone', a: 'hourly_stats_aggregated_by_advertiser_time_zone', b: null },
+] as const;
+const EXTRA_MONTHS = 12;
 
 const monthStart = (date: string, back: number) => {
   const d = new Date(`${date.slice(0, 7)}-01T00:00:00Z`);
@@ -59,9 +66,11 @@ export async function syncAudience(db: Db, cfg: MetaAdsConfig, get: MetaGet = ht
     );
     const del = db.prepare("DELETE FROM ad_audience WHERE platform = 'meta' AND breakdown = ? AND month BETWEEN ? AND ?");
     let stored = 0;
-    for (const b of BREAKDOWNS) {
+    const extraDone = getSetting(db, 'ad_audience_extra') === cfg.accountId;
+    const refused: string[] = [];
+    const read = async (b: { key: string; fields: string; a: string; b: string | null }, months: number) => {
       // A year per request, whole months, so a re-read replaces exactly what it read.
-      for (let back = done ? 1 : HISTORY_MONTHS; back >= 0; back -= 12) {
+      for (let back = months; back >= 0; back -= 12) {
         const since = monthStart(today, back);
         const until = back - 12 >= 0 ? dayBefore(monthStart(today, back - 12)) : today;
         const range = encodeURIComponent(JSON.stringify({ since, until }));
@@ -80,7 +89,12 @@ export async function syncAudience(db: Db, cfg: MetaAdsConfig, get: MetaGet = ht
           }
         });
       }
-    }
+    };
+    for (const b of BREAKDOWNS) await read(b, done ? 1 : HISTORY_MONTHS);
+    for (const b of EXTRA)
+      await read(b, extraDone ? 1 : EXTRA_MONTHS - 1).catch((err) => refused.push(`${b.key}: ${err instanceof Error ? err.message : String(err)}`));
+    if (!refused.length) setSetting(db, 'ad_audience_extra', cfg.accountId);
+    else console.error('Meta extra splits refused:', refused.join('; '));
     setSetting(db, 'ad_audience_history', cfg.accountId);
     setSetting(db, 'ad_audience_at', now.toISOString());
     setSetting(db, 'ad_audience_error', '');

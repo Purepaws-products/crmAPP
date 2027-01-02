@@ -99,6 +99,7 @@ export function MarketingPage() {
               </button>
             ))}
           </div>}
+          <Link className="btn" to="/marketing/insights">Insights</Link>
           <Link className="btn" to="/marketing/analysis"><ChartNoAxesCombined aria-hidden /> Analysis</Link>
           {s?.connected && (
             <Link className="btn" to={isMeta ? '/marketing/tests' : '/marketing/google-tests'}><FlaskConical aria-hidden /> Creative tests</Link>

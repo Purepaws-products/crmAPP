@@ -33,6 +33,9 @@ import { GOOGLE_INCOMES, GOOGLE_LIMITS, GOOGLE_MAX_CPC, type GoogleIncome } from
 import { blockSearches, confirmPurchase, draftFromPlan, googlePlan, setAreaTier } from './google-plan.ts';
 import { AREA_TIERS } from '../shared/google-plan.ts';
 import { adAnalytics } from './ad-analytics.ts';
+import { audienceIntel, claudeIdeas, ideaList, incomeMap, performance } from './ad-intel.ts';
+import { claudeContentCaller, type ContentCaller } from './content-ai.ts';
+import { GRAINS } from '../shared/ad-intel.ts';
 import { GoogleAdsError, googleAdsConfigFromEnv, googleAdsStatus, googleSyncRunning, httpGoogleMutate, httpGooglePost, httpGoogleSearch, syncGoogleAds, type GoogleMutate, type GooglePost, type GoogleSearch } from './google-ads.ts';
 import { googleBalance, metaBalance, setGoogleBalance } from './ad-balance.ts';
 import { MetaAdsError, httpMetaGet, httpMetaPost, metaAdsConfigFromEnv, metaAdsStatus, metaSyncRunning, syncMetaAds, type MetaGet, type MetaPost } from './meta-ads.ts';
@@ -58,6 +61,7 @@ export interface MarketingRouteOptions {
   googlePost?: GooglePost;
   metaPost?: MetaPost;
   env?: NodeJS.ProcessEnv;
+  ideaCaller?: ContentCaller;
   analysisCaller?: AnalysisCaller;
   /** Email sender for the report; defaults to Resend from the environment. */
   emailSender?: Sender | null;
@@ -165,6 +169,43 @@ export function marketingRouter(db: Db, opts: MarketingRouteOptions) {
   /** Google details: search terms, keywords, splits, search share and the setup check. */
   r.get('/google/insights', (_req, res) => {
     res.json(googleInsights(db));
+  });
+
+  // ---------- Insights: periods, audience, income map and test ideas ----------
+  const both = () => ({ meta: status(), google: gStatus() });
+  r.get('/intel/performance', (req, res) => {
+    const { grain } = parse(z.object({ grain: z.enum(GRAINS).default('week') }), req.query);
+    res.json(performance(db, grain, both()));
+  });
+  r.get('/intel/audience', (req, res) => {
+    const { months } = parse(z.object({ months: z.coerce.number().int().min(0).max(36).default(12) }), req.query);
+    res.json(audienceIntel(db, months));
+  });
+  r.get('/intel/map', (_req, res) => {
+    res.json(incomeMap(db));
+  });
+  const ideaCaller = (): ContentCaller | null => opts.ideaCaller ?? (analysisReady(env) ? claudeContentCaller(env.ANTHROPIC_API_KEY!.trim()) : null);
+  r.get('/intel/ideas', (_req, res) => {
+    res.json(ideaList(db, both(), !!ideaCaller()));
+  });
+  r.post('/intel/ideas/claude', async (_req, res) => {
+    const call = ideaCaller();
+    if (!call) throw new HttpError(400, 'Add a Claude API key on the server (ANTHROPIC_API_KEY) to get ideas from Claude.');
+    try {
+      await claudeIdeas(db, call, both());
+    } catch (err) {
+      console.error('Claude test ideas failed:', err instanceof Error ? err.message : err);
+      throw new HttpError(502, `Claude's ideas couldn't be written: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    res.json(ideaList(db, both(), true));
+  });
+  /** States as Meta's own location keys, to fill a new test from an idea. */
+  r.get('/intel/places', async (req, res) => {
+    const states = String(req.query.states ?? '').split('|').filter(Boolean).slice(0, 8);
+    if (!states.length) return void res.json([]);
+    const { get } = metaWrite();
+    const found = await meta502(() => Promise.all(states.map(async (n) => (await searchLocations(get, n)).find((l) => l.type === 'region' && stateName(l.name) === n))));
+    res.json(found.filter(Boolean));
   });
 
   /** Who buys: ad results by age, gender and placement, and store orders by state. */

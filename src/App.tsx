@@ -34,6 +34,7 @@ const OrdersPage = lazy(() => import('./pages/OrdersPage.tsx').then((m) => ({ de
 // The staff stock app is a separate phone screen at /stock.
 const StockApp = lazy(() => import('./pages/StockApp.tsx').then((m) => ({ default: m.StockApp })));
 const MarketingPage = lazy(() => import('./pages/MarketingPage.tsx').then((m) => ({ default: m.MarketingPage })));
+const AdIntelPage = lazy(() => import('./pages/AdIntel.tsx').then((m) => ({ default: m.AdIntelPage })));
 const MarketingAnalysisPage = lazy(() => import('./pages/MarketingAnalysis.tsx').then((m) => ({ default: m.MarketingAnalysisPage })));
 const BuyerMapPage = lazy(() => import('./pages/BuyerMap.tsx').then((m) => ({ default: m.BuyerMapPage })));
 const AdTestsPage = lazy(() => import('./pages/MarketingTests.tsx').then((m) => ({ default: m.AdTestsPage })));
@@ -110,7 +111,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
           <nav className="nav">
             {NAV.map(({ to, label, icon: Icon, group }) => [
               group && <span key={group} className="nav-group hide-sm">{group}</span>,
-              <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive && !(to === '/marketing' && pathname === '/marketing/buyers-map') ? ' active' : ''}`}>
+              <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive && !(to === '/marketing' && (pathname === '/marketing/buyers-map' || pathname === '/marketing/insights')) ? ' active' : ''}`}>
                 <Icon aria-hidden />
                 <span>{label}</span>
                 {to === '/errors' && !!errors.data?.open && <span className="nav-count" aria-label={`${errors.data.open} to fix`}>{errors.data.open}</span>}
@@ -174,6 +175,7 @@ function Workspace({ showSignOut }: { showSignOut: boolean }) {
                 </Suspense>
               }
             />
+            <Route path="/marketing/insights" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdIntelPage /></Suspense>} />
             <Route path="/marketing/analysis" element={<Suspense fallback={<div className="loading">Loading…</div>}><MarketingAnalysisPage /></Suspense>} />
             <Route path="/marketing/tests" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdTestsPage /></Suspense>} />
             <Route path="/marketing/tests/:id" element={<Suspense fallback={<div className="loading">Loading…</div>}><AdTestPage /></Suspense>} />

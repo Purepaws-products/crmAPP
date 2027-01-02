@@ -1,0 +1,54 @@
+/* Ads → Insights. Uses the app's tokens and cards; one 16px rhythm between blocks. */
+.ai-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+.ai .seg { flex-wrap: wrap; }
+.ai .seg button { height: 32px; }
+.ai-block, .ai > .card { margin-bottom: 16px; }
+.ai-note { margin: 0 0 16px; max-width: 65ch; }
+.ai-arrow { width: 13px; height: 13px; vertical-align: -2px; }
+.ai-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-left: auto; }
+.ai-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ai-legend i, .ai-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.ai-key { margin-right: 6px; }
+.ai table.ai-wide td, .ai table.ai-wide th { padding-left: 10px; padding-right: 10px; white-space: nowrap; }
+
+.ai-cal-scroll { overflow-x: auto; }
+.ai-cal { display: grid; grid-template-rows: repeat(7, 12px); grid-auto-flow: column; grid-auto-columns: minmax(12px, 1fr); gap: 3px; min-width: 780px; margin-bottom: 8px; }
+.ai-cal i { border-radius: 2px; background: var(--raised); }
+
+.ai-patterns { margin: 0; padding-left: 18px; display: grid; gap: 8px; max-width: 75ch; }
+.ai-grid { width: 100%; border-collapse: separate; border-spacing: 2px; font-size: 13px; }
+.ai-grid th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 6px 8px; }
+.ai-grid td { text-align: center; padding: 10px 8px; border-radius: 4px; background: var(--raised); }
+
+button.kpi.ai-tier { text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.kpi.ai-tier.on { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
+.ai .kpis:has(.ai-tier) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ai-map { width: 100%; max-height: 520px; }
+.ai-map path { stroke: #fff; stroke-width: 1; cursor: pointer; vector-effect: non-scaling-stroke; }
+.ai-map path:hover, .ai-map path:focus-visible, .ai-map path.on { stroke: var(--ink); stroke-width: 1.5; outline: none; }
+.ai-map circle { fill: var(--ink); stroke: #fff; stroke-width: 1.5; }
+.ai-scale { display: flex; align-items: center; gap: 4px; justify-content: center; margin-top: 8px; }
+.ai-scale i { width: 18px; height: 10px; border-radius: 2px; }
+
+.ai-ideas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
+.ai-idea { display: flex; flex-direction: column; gap: 10px; padding: 20px; }
+.ai-idea-top { display: flex; justify-content: space-between; align-items: center; }
+.ai-idea h3 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; }
+.ai-idea p { margin: 0; color: var(--ink-2); }
+.ai-idea dl { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13px; }
+.ai-idea dt { color: var(--muted); }
+.ai-idea dd { margin: 0; }
+.ai-go { margin-top: auto; align-self: flex-start; }
+.badge.ai-conf-strong { background: var(--good-wash); color: var(--good); }
+.badge.ai-conf-some { background: var(--warn-wash); color: var(--warn); }
+.badge.ai-conf-thin { background: var(--raised); color: var(--ink-2); }
+.ai-claude-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.ai-claude-head h2 { font-size: 18px; margin: 0; }
+
+@media (max-width: 1100px) {
+  .ai-ideas { grid-template-columns: 1fr; }
+  .ai .kpis:has(.ai-tier) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .ai .kpis, .ai .kpis:has(.ai-tier) { grid-template-columns: 1fr; }
+}

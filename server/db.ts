@@ -553,6 +553,9 @@ function migrate(db: DatabaseSync) {
   db.exec(SCHEMA_ADS);
   const adCols = new Set((db.prepare('PRAGMA table_info(ad_objects)').all() as { name: string }[]).map((c) => c.name));
   if (!adCols.has('url_tags')) db.exec('ALTER TABLE ad_objects ADD COLUMN url_tags TEXT');
+  const dailyCols = new Set((db.prepare('PRAGMA table_info(ad_daily)').all() as { name: string }[]).map((c) => c.name));
+  for (const name of ['landing_views', 'video_views', 'engagements'])
+    if (!dailyCols.has(name)) db.exec(`ALTER TABLE ad_daily ADD COLUMN ${name} REAL NOT NULL DEFAULT 0`);
   const actionCols = new Set((db.prepare('PRAGMA table_info(ad_actions)').all() as { name: string }[]).map((c) => c.name));
   const gAdCols = new Set((db.prepare('PRAGMA table_info(google_test_ads)').all() as { name: string }[]).map((c) => c.name));
   if (!gAdCols.has('campaign_id')) db.exec('ALTER TABLE google_test_ads ADD COLUMN campaign_id TEXT'); // picture tests: each ad its own

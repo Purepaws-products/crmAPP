@@ -1,5 +1,6 @@
 // Ads step 4: creative tests. Build a test here, create it in Meta (paused), start it when ready,
 // and watch which creative brings store orders. Test mode may pause losers; it never spends more.
+import { fetchStatePlaces, useAdIdeaList } from '../intel-api.ts';
 import { useEffect, useState, type FormEvent } from 'react';
 import { usePosts } from '../content-api.ts';
 import { istDate, type Post } from '../../shared/content.ts';
@@ -70,7 +71,7 @@ export function AdTestsPage() {
   const status = useMarketingStatus();
   const tests = useAdTests();
   const [params] = useSearchParams();
-  const [adding, setAdding] = useState(params.has('who'));
+  const [adding, setAdding] = useState(params.has('who') || params.has('idea'));
   const connected = status.data?.connected;
 
   return (
@@ -194,6 +195,20 @@ function TestForm({
   const toast = useToast();
   const [params] = useSearchParams();
   const [filling, setFilling] = useState(false);
+  // Arriving from "Set up this test" on Ad insights.
+  const wanted = params.get('idea');
+  const ideas = useAdIdeaList(!!wanted).data;
+  const idea = wanted && ideas ? [...ideas.ideas, ...(ideas.claude?.ideas ?? [])].find((i) => i.id === wanted) : undefined;
+  const fillIdea = !!idea && !initial.name;
+  useEffect(() => {
+    if (!fillIdea) return;
+    const a = idea.audience;
+    setS((x) => ({ ...x, name: idea.title.slice(0, 80), age_min: a.age_min, age_max: a.age_max, gender: a.gender, daily_budget: idea.daily_budget, days: idea.days }));
+    if (a.states.length)
+      fetchStatePlaces(a.states)
+        .then((places) => places.length && setS((x) => ({ ...x, locations: places })))
+        .catch((e) => toast(`Pick the states yourself: ${e instanceof Error ? e.message : String(e)}`));
+  }, [fillIdea]); // eslint-disable-line react-hooks/exhaustive-deps
   const fillWho = async () => {
     if (!who) return;
     setFilling(true);
@@ -238,6 +253,12 @@ function TestForm({
         <span>First day</span>
         <input className="input" type="date" min={indiaToday()} value={s.start_date} onChange={(e) => set('start_date', e.target.value)} />
       </label>
+      {idea && (
+        <div className="field wide">
+          <span>The idea</span>
+          <small className="subtle">{idea.plan} Make one creative for each: {idea.angles.join(' / ')}.</small>
+        </div>
+      )}
       {who && (
         <div className="field wide">
           <span>Best audience so far</span>
